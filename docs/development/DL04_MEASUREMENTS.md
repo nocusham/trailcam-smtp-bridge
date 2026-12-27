@@ -1,6 +1,6 @@
 # DL04 measurements and automatic capture
 
-[Step 6.1 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) compared two readers in the [earlier checkout](https://github.com/nocusham/ucon-trailcam-smtp/tree/a60ed3386e98eb07239f3084b5e2825a57a34fbc). Current inventory and original probes record one native read. Existing paired recordings can still be reviewed offline. The installed worker does not start a recorder. Every new network test needs separate authorization.
+[Step 6.1 of #41](https://github.com/nocusham/trailcam-smtp-bridge/issues/41) compared two readers in the [earlier checkout](https://github.com/nocusham/trailcam-smtp-bridge/tree/a60ed3386e98eb07239f3084b5e2825a57a34fbc). Current inventory and original probes record one native read. Existing paired recordings can still be reviewed offline. The installed worker does not start a recorder. Every new network test needs separate authorization.
 
 ## Prepare once on the test VM
 

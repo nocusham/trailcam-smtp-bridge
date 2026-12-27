@@ -8,8 +8,8 @@ Du bist ein unabhängiger Senior Software Engineer, Security Reviewer und Releas
 
 ## Repository und Ausgangslage
 
-- Repository: https://github.com/nocusham/ucon-trailcam-smtp
-- Prüfbranch: `refactor/repository-layout`; Draft-PR #1: https://github.com/nocusham/ucon-trailcam-smtp/pull/1
+- Repository: https://github.com/nocusham/trailcam-smtp-bridge
+- Prüfbranch: `refactor/repository-layout`; Draft-PR #1: https://github.com/nocusham/trailcam-smtp-bridge/pull/1
 - Technisch abgenommener Ausgangscommit: `e29b269514fc10cd7880d9269076250daadc5ea4`. Prüfe den aktuellen Branch-HEAD zu Beginn, notiere den vollständigen SHA und arbeite auf einem festgelegten Snapshot. Falls seit diesem Ausgangscommit Änderungen vorliegen, ermittle deren Umfang; prüfe nicht versehentlich main.
 - Main und laufender L3-Referenzdienst: `163f46ba2e355654a477a62073441dd61bbecb5a`. Geplantes Mindestende L3: 04.12.2026 17:11:34 MEZ. Diese Referenz darf nicht verändert werden.
 - Anwendung: selbst gehostete SMTP-Bridge für Ucon-4G-Wildkameras; UBIA-Backend für Authentifizierung, Ereignisabfrage und Relay weiterhin nötig, Originalbilder von SD-Karte. Referenzkamera DEATTI DL04; H4 ist eine historische Bezeichnung, kein separat validiertes Modell.

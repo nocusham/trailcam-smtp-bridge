@@ -1,6 +1,6 @@
 # Guided DL04 read-only field check
 
-Use this [checkout guide](../../archive/tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). The [first field comparison](TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads and a fresh session after idle. The camera recorded both disconnects. The revised logout has offline coverage and relay resource release remains unconfirmed. The installed worker requires an explicit [native DL04 profile](../CONFIGURATION.md#dl04-reader-selection). For a service read use the [separate recorded check](DL04_SERVICE.md).
+Use this [checkout guide](../../archive/tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/trailcam-smtp-bridge/issues/41). The [first field comparison](TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads and a fresh session after idle. The camera recorded both disconnects. The revised logout has offline coverage and relay resource release remains unconfirmed. The installed worker requires an explicit [native DL04 profile](../en/CONFIGURATION.md#camera-profiles). For a service read use the [separate recorded check](DL04_SERVICE.md).
 
 **Give the account to one client at a time.** The operator has seen the official app ask for a new login after a script signed in. Treat the whole account as exclusive, including its other cameras. The reverse direction and the server's precise invalidation rules are unverified. The guide cannot stop clients on other machines.
 
@@ -31,7 +31,7 @@ Press Enter through the prompts. Stay at the computer. The rehearsal simulates t
 
 Use an authorized DEATTI DL04 already in photo mode with its card installed, a private scene and an isolated checkout. Check the computer clock. Record the firmware and app versions privately if already known. Avoid opening the app to check them during the online run. Allow about 20 minutes plus time for the optional phone comparison and card copy. [Earlier DL04 observations](DEVELOPMENT_HISTORY.md#h4-field-observations-2026-11-25) suggest that waking the camera can generate a recording and use battery and mobile data.
 
-Create a separate [private credential file](../CREDENTIALS.md) outside the checkout, owned by the test user with mode `0600` or `0400`. Use one literal `KEY=value` per line. This probe uses only the explicitly selected file. There is no shell expansion, implicit file lookup or fallback to environment credentials.
+Create a separate [private credential file](../en/CONFIGURATION.md#credentials) outside the checkout, owned by the test user with mode `0600` or `0400`. Use one literal `KEY=value` per line. This probe uses only the explicitly selected file. There is no shell expansion, implicit file lookup or fallback to environment credentials.
 
 | Key | Source |
 | --- | --- |

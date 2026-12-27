@@ -1,0 +1,79 @@
+[English](../en/INSTALLATION.md) | Deutsch
+
+# Installation
+
+## Voraussetzungen
+
+Verwende Linux x86-64 und ein Konto ohne Root-Rechte. Diesem Konto gehört die Installation, unter ihm läuft später der Dienst. Du brauchst Python 3.12 oder neuer mit `venv` und `pip`, IANA-Zeitzonendaten, Bash, Git, `tar` und `sha256sum`. Nur wenn es für `kcp` kein passendes Wheel gibt, sind ein C-Compiler und die passenden Python-Entwicklungsheader nötig. Beim Erstellen und Installieren können Pakete heruntergeladen werden.
+
+Für die automatische Verarbeitung von UBox-Clips muss der Dienst das Systemprogramm `ffmpeg` über seinen `PATH` finden. Die getesteten Kameras benötigen einen HEVC-Decoder. Prüfe mit `ffmpeg -version` unter dem Dienstkonto, ob FFmpeg verfügbar ist.
+
+## Private Installation aus dem Quellcode
+
+Beim [Quellcode-Modell (Option 1)](../development/RELEASE_ROADMAP.md#private-dl04-source-builds) gibt es keine öffentlichen Release-ZIPs oder Release-Tags. Halte Quellverzeichnis, erzeugtes ZIP und Installation getrennt. Wenn du das Repository schon im Schnellstart geklont hast, überspringe den ersten Block.
+
+```bash
+git clone https://github.com/nocusham/trailcam-smtp-bridge trailcam-src
+cd trailcam-src
+git rev-parse HEAD
+git status --porcelain
+```
+
+Vergleiche die vollständige Commit-ID mit der geprüften Version. Beginne im unveränderten Quellverzeichnis. `python3` muss auf den gewünschten Interpreter zeigen. Nutze für [Schema 4](OPERATIONS.md#sqlite-schema-4) ein neues Verzeichnis. Die Vorgabe ist `~/trailcam-smtp-bridge`. Das übergeordnete Verzeichnis muss existieren. Das Installationsprogramm lehnt vorhandene Ziele ab, auch leere Verzeichnisse und symbolische Links ohne gültiges Ziel.
+
+```bash
+INSTALL="$HOME/trailcam-smtp-bridge"
+(
+    set -euo pipefail
+    umask 077
+    REF_PY="$(command -v python3)"
+    COMMIT="$(git rev-parse --verify 'HEAD^{commit}')"
+    test -z "$(git status --porcelain)"
+    if [[ -e "$INSTALL" || -L "$INSTALL" ]]; then
+        printf '%s\n' 'Choose an unused installation path.' >&2
+        exit 1
+    fi
+    BUILD="$(mktemp -d "$HOME/trailcam-build.XXXXXXXX")"
+    BUNDLE="$BUILD/application.zip"
+    SHA256="$(bash deploy/build-local.sh "$REF_PY" "$BUNDLE")"
+    printf 'Commit %s\nZIP %s\nSHA-256 %s\n' "$COMMIT" "$BUNDLE" "$SHA256"
+    PYTHON="$REF_PY" bash install.sh --bundle "$BUNDLE" --commit "$COMMIT" \
+        --sha256 "$SHA256" --directory "$INSTALL"
+    python3 -m deploy.program_backup inspect-fresh --directory "$INSTALL"
+)
+```
+
+Das Skript baut das ZIP aus dem eingecheckten Stand `HEAD`. Bewahre die ausgegebene Prüfsumme zusammen mit genau diesem ZIP und der Commit-ID auf. Ein erneuter Build kann eine andere Prüfsumme ergeben. Das Installationsprogramm prüft das Paket und lädt die festgelegten Abhängigkeiten separat. Führe `inspect-fresh` vor der ersten Änderung und vor dem ersten Start aus. Prüfe bei einem Abbruch das unvollständige Ziel und wähle für den nächsten Versuch einen freien Pfad.
+
+**Der Dienst bleibt gestoppt.** Die Installation greift weder auf Anbieter noch auf Kameras zu und versendet keine E-Mails. Bewahre das passende Quellverzeichnis und einen Python-Interpreter außerhalb der Installation für die Wartung auf. Setze `INSTALL` in jeder neuen Shell wieder auf den absoluten Installationspfad.
+
+## Private Verzeichnisse und Dateien
+
+| Relativ zu `$INSTALL` | Rechte | Inhalt |
+| --- | --- | --- |
+| `.venv/`, `config/` | `0700` | Laufzeitumgebung und private Einstellungen |
+| `data/`, `media/`, `logs/` | `0700` | Warteschlange und Sperrdatei ab der ersten Nutzung, verwaltete Bilder und optionale Protokolle |
+| `backups/`, `artifacts/` | `0700` | Sicherungsgruppen und aufbewahrtes Programmpaket |
+| `config/config.toml`, `config/.env` | `0600` | Kamera- und Versandeinstellungen, Zugangsdaten |
+| `install-info.json`, `artifacts/current.zip` | `0600` | Installationsnachweis und genau das installierte ZIP |
+
+Auch das Installationsverzeichnis selbst hat die Rechte `0700`. Halte den gesamten Verzeichnisbaum aus der Versionsverwaltung heraus.
+
+## Kameras und UIDs ermitteln
+
+Trage nur die benötigten [Zugangsdaten](CONFIGURATION.md#zugangsdaten) ein. Stoppe laufende Dienste für das jeweilige Konto und schließe die zugehörige Handy-App. Führe für jedes deiner Konten den passenden Befehl aus.
+
+```bash
+"$INSTALL/.venv/bin/trailcam-smtp-bridge" devices --provider ucon \
+    --secrets-file "$INSTALL/config/.env" --tz Europe/Berlin
+"$INSTALL/.venv/bin/trailcam-smtp-bridge" devices --provider ubox \
+    --secrets-file "$INSTALL/config/.env" --tz Europe/Berlin
+```
+
+`devices` meldet sich an und liest ausschließlich die Geräteliste aus der Cloud. Der Befehl braucht weder TOML-Datei noch Warteschlange, öffnet keine Relay-Verbindung, weckt keine Kamera und versendet keine E-Mails. `--tz` bestimmt die Zeitzone für die Anzeige der letzten Aktivität. Ergänze einen der Befehle um `--toml`, um private `[[cameras]]`-Blöcke mit `enabled = false` zu erhalten. Prüfe vor dem Aktivieren UID, Alias, Kamerazeitzone und Routen mit Platzhaltern. Halte die gesamte Ausgabe einschließlich der erzeugten TOML-Blöcke privat.
+
+## Debian und Proxmox LXC
+
+Verwende für den Dienst einen unprivilegierten Container mit systemd als PID 1 und darin ein normales Benutzerkonto. Prüfe `python3 --version` (ab 3.12) und installiere dazu passend `python3-venv`, `python3-pip` und für UBox `ffmpeg`. Damit eine Benutzer-Unit nach dem Abmelden weiterläuft und nach einem Neustart automatisch startet, kann die Administration für das Installationskonto `loginctl enable-linger "$SERVICE_USER"` ausführen. Die [früheren LXC-Tests](../development/LXC.md) dokumentieren den geprüften Aufbau.
+
+Als Nächstes [Kameras und Routen einrichten](CONFIGURATION.md) und [den Dienst testen](OPERATIONS.md#testlauf-und-dauerbetrieb).

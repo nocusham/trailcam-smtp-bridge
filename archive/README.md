@@ -1,6 +1,6 @@
 # Archived milestone probes and historical tests
 
-This directory preserves completed milestone probes, one-off verification helpers, and historical research tests moved out of the active workspace under [#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58).
+This directory preserves completed milestone probes, one-off verification helpers, and historical research tests moved out of the active workspace under [#58](https://github.com/nocusham/trailcam-smtp-bridge/issues/58).
 
 Issue #58 also removed the ten legacy root-level Python files (nine wrappers and their bootstrap). Git history preserves them.
 
@@ -15,7 +15,7 @@ Issue #58 also removed the ten legacy root-level Python files (nine wrappers and
 
 | Path | Historical purpose | Status |
 | --- | --- | --- |
-| [research/xg23/](research/xg23/README.md) | Early December 2026 standalone XEGA XG-23 offline KCP/SD prototype and 25 synthetic tests (step 1 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41)). | Superseded by `src/trailcam_smtp_bridge/camera/` and `tools/ubox_probe.py`. Preserved with all MIT/provenance notices intact. |
+| [research/xg23/](research/xg23/README.md) | Early December 2026 standalone XEGA XG-23 offline KCP/SD prototype and 25 synthetic tests (step 1 of [#41](https://github.com/nocusham/trailcam-smtp-bridge/issues/41)). | Superseded by `src/trailcam_smtp_bridge/camera/` and `tools/ubox_probe.py`. Preserved with all MIT/provenance notices intact. |
 | `tools/s56_ubia.py` and `tests/test_s56_ubia.py` | S5.6 UBIA cloud-poll observation evaluator and its offline tests. | Milestone complete; installed synthetic smoke verification remains active in [`tests/s56_installed_check.py`](../tests/s56_installed_check.py). |
 | `deploy/audit_runtime.py` and `tests/test_runtime_audit.py` | Phase A one-off AST diff helper comparing the refactored runtime against legacy prototype commit `163f46ba2e35`. | Milestone complete. |
 | `tools/dl04_*.py` and `tests/test_dl04_*.py` (`dl04_fixture.py`, `dl04_namespace.py`) | Completed DL04 steps 4–9 field, SD-card, PCAP-timing, inventory, original comparison, series, service, worker, ACK-feedback, and endurance trial probes plus their unit tests. | Superseded by the native runtime (`src/trailcam_smtp_bridge/camera/`), core DL04 runtime tests in `tests/`, and the active read-only readiness probe in [`tools/dl04_session.py`](../tools/dl04_session.py) / [`tools/dl04_record.py`](../tools/dl04_record.py). |

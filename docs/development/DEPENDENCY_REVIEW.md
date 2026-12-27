@@ -1,13 +1,13 @@
 # DL04 dependency review
 
-**2026-12-18 · [Phase D](RELEASE_ROADMAP.md#phase-d-implementation-decision) · [#31](https://github.com/nocusham/ucon-trailcam-smtp/issues/31)**
+**2026-12-18 · [Phase D](RELEASE_ROADMAP.md#phase-d-implementation-decision) · [#31](https://github.com/nocusham/trailcam-smtp-bridge/issues/31)**
 
-The owner selected [private DL04 source builds](RELEASE_ROADMAP.md#private-dl04-source-builds) on Linux x86-64. This completes Phase D for that scope. The service sources match [the step 10 merge](https://github.com/nocusham/ucon-trailcam-smtp/commit/c965881813bc6561963ae7a4135b863bf89ffe6c). The operator builds the wheel and ZIP locally. The installer obtains the dependencies separately. The [private installation guide](../../deploy/README.md#private-source-installation) shows the build, digest check and inspection of a fresh installation. The checkout recorder has a separate test environment. Public release archives, bundled dependencies and preinstalled images require a fresh review. Publication and production activation remain subject to [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36).
+The owner selected [private DL04 source builds](RELEASE_ROADMAP.md#private-dl04-source-builds) on Linux x86-64. This completes Phase D for that scope. The service sources match [the step 10 merge](https://github.com/nocusham/trailcam-smtp-bridge/commit/c965881813bc6561963ae7a4135b863bf89ffe6c). The operator builds the wheel and ZIP locally. The installer obtains the dependencies separately. The [private installation guide](../en/INSTALLATION.md#private-source-installation) shows the build, digest check and inspection of a fresh installation. The checkout recorder has a separate test environment. Public release archives, bundled dependencies and preinstalled images require a fresh review. Publication and production activation remain subject to [#36](https://github.com/nocusham/trailcam-smtp-bridge/issues/36).
 
 ## What ships
 
 - The application wheel contains the project runtime, metadata and [project license](../../LICENSE). Its [DL04 codec](../../src/trailcam_smtp_bridge/camera/_p4p.py) retains the complete upstream [MIT notice and disclaimer](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/LICENSE). The wheel check compares each packaged module with the source, including that notice.
-- The [locally built ZIP](../../deploy/README.md#private-source-installation) contains the project wheel, templates, selected deployment helpers, pins, documentation, license and manifest. It contains no dependency wheels. The package installer resolves dependencies separately. The [XG-23 research and notices](../../archive/research/xg23/README.md#provenance-and-privacy) remain outside both application artifacts.
+- The [locally built ZIP](../en/INSTALLATION.md#private-source-installation) contains the project wheel, templates, selected deployment helpers, pins, documentation, license and manifest. It contains no dependency wheels. The package installer resolves dependencies separately. The [XG-23 research and notices](../../archive/research/xg23/README.md#provenance-and-privacy) remain outside both application artifacts.
 - The recorder is a development tool. Use [its separate requirements](../../tools/requirements-capture.txt) in the private test environment. Existing test environments need a deliberate update before new recordings.
 
 ## Artifacts and advisory checks
@@ -48,6 +48,6 @@ The wheel metadata supplies no SDK-wide license expression or license classifier
 
 ## Repeat the check
 
-Run the [package check](../../deploy/README.md#development-bundle) from a trusted checkout as a regular user with a supported interpreter and a fresh absolute report path. Inspect the commit and dependency versions, the package and recorder input hashes, any isolated build versions and every returned advisory. The report contains the digest of that run's development ZIP. Use a private directory for reports and logs. A clean advisory check alone does not establish that the artifacts match this review.
+Run the [package check](../../deploy/README.md#offline-verification-gates) from a trusted checkout as a regular user with a supported interpreter and a fresh absolute report path. Inspect the commit and dependency versions, the package and recorder input hashes, any isolated build versions and every returned advisory. The report contains the digest of that run's development ZIP. Use a private directory for reports and logs. A clean advisory check alone does not establish that the artifacts match this review.
 
 For an independent check of a directory containing all 24 reviewed downloads, run `sha256sum --check "$CHECKOUT/docs/development/dependency-inputs-2026-12-18.sha256"` from that directory. The filenames are relative. A different artifact, a changed version or a new target needs a fresh review. Keep the original evidence intact.

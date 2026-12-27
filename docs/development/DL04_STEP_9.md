@@ -1,10 +1,10 @@
 # DEATTI DL04 delivery acceptance plan
 
-**Historical plan for [step 9](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#proposed-step-9-checks), proposed on 2026-12-16.** The owner [accepted the recorded runs](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#step-9-acceptance) on `b38f3aff167e` with the SDK installed. The [results](TEST_EVIDENCE.md#step-9-acceptance) supersede the proposed status below. This plan grants no further live access and does not cover the SDK-free build.
+**Historical plan for [step 9](https://github.com/nocusham/trailcam-smtp-bridge/issues/41#proposed-step-9-checks), proposed on 2026-12-16.** The owner [accepted the recorded runs](https://github.com/nocusham/trailcam-smtp-bridge/issues/41#step-9-acceptance) on `b38f3aff167e` with the SDK installed. The [results](TEST_EVIDENCE.md#step-9-acceptance) supersede the proposed status below. This plan grants no further live access and does not cover the SDK-free build.
 
 The goal is reliable private operation with the optional native reader. Each uniquely matched event in the approved trial should deliver exactly one verified original to the test inbox. Restarting the worker must leave previously delivered images alone.
 
-[Step 8 implementation](https://github.com/nocusham/ucon-trailcam-smtp/pull/51) · [Ucon review](UBOX_UCON_APP_ANALYSIS.md#dl04-relay-and-photo-selection) · [Documentation PR](https://github.com/nocusham/ucon-trailcam-smtp/pull/52)
+[Step 8 implementation](https://github.com/nocusham/trailcam-smtp-bridge/pull/51) · [Ucon review](UBOX_UCON_APP_ANALYSIS.md#dl04-relay-and-photo-selection) · [Documentation PR](https://github.com/nocusham/trailcam-smtp-bridge/pull/52)
 
 ## Before any live test
 
@@ -21,7 +21,7 @@ Verify the [separate delivery trial](DL04_TRIAL.md) offline first. Keep the exis
 | Load and failure | Simulate startup failure, stalled or one-way recording, clock drift, storage exhaustion, interrupted transfer and process death. Preserve partial captures. Separate multiple bindings under one login. Measure HTTPS check cost as the PCAP grows and test the current 4,096-row journal read limit. |
 | Mail and alerts | Simulate acceptance, definite failure before submission, uncertain acceptance and failed database commit. Check the Message-ID reservation before submission and the whole uncertain message across restart. Test alert priority, shared pacing, retries and a single recovery notice separately. |
 
-The [step 8 capture reviewer](https://github.com/nocusham/ucon-trailcam-smtp/blob/f5e338e5affec4829d635006115d683689d0adaf/tools/dl04_pcap.py) has no separate SMTP classification. A general `checked` result cannot verify mail coverage. The [ordinary service cycle](../../src/trailcam_smtp_bridge/service_cycle.py) can dispatch previously verified images after a cloud error. The stricter trial rules must take effect before dispatch.
+The [step 8 capture reviewer](https://github.com/nocusham/trailcam-smtp-bridge/blob/f5e338e5affec4829d635006115d683689d0adaf/tools/dl04_pcap.py) has no separate SMTP classification. A general `checked` result cannot verify mail coverage. The [ordinary service cycle](../../src/trailcam_smtp_bridge/service_cycle.py) can dispatch previously verified images after a cloud error. The stricter trial rules must take effect before dispatch.
 
 In the [synthetic event list comparison](TEST_EVIDENCE.md#dl04-event-list-errors), HTTP 200 with API code `10004` kept the session. HTTP 401 cleared it. Both held the cursor. Stop the live trial immediately on either result. Do not retry login in the same run, force expiry or change login behavior.
 

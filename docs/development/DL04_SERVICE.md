@@ -1,6 +1,6 @@
 # One recorded DL04 service download
 
-[Step 8 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) checks the [native service adapter](INTERNAL_CAMERA_LIBRARY.md#service-integration) against the original from a completed [field run](DL04_READ_SESSION.md). The [checkout tool](../../archive/tools/dl04_service.py) uses a fresh queue, profile, media directory and historical export under one private recording directory. It has no SMTP, production queue or retry option. The installed worker and historical CLI do not start a recorder.
+[Step 8 of #41](https://github.com/nocusham/trailcam-smtp-bridge/issues/41) checks the [native service adapter](INTERNAL_CAMERA_LIBRARY.md#service-integration) against the original from a completed [field run](DL04_READ_SESSION.md). The [checkout tool](../../archive/tools/dl04_service.py) uses a fresh queue, profile, media directory and historical export under one private recording directory. It has no SMTP, production queue or retry option. The installed worker and historical CLI do not start a recorder.
 
 ## Choose a single check
 
@@ -29,7 +29,7 @@ py="$trial/venv/bin/python"
 "$py" -E -s -B -m unittest tests.test_dl04_service tests.test_native_download tests.test_dl04_record
 ```
 
-Supply paths privately. Use a protected [secrets file](../CREDENTIALS.md) with `UCON_ACCOUNT`, `UCON_PASSWORD` and `DL04_UID`. Pass it only via `--secrets-file`. Provide the zone actually used by the camera when it wrote the still. The following example selects automatic mode. It only checks local inputs.
+Supply paths privately. Use a protected [secrets file](../en/CONFIGURATION.md#credentials) with `UCON_ACCOUNT`, `UCON_PASSWORD` and `DL04_UID`. Pass it only via `--secrets-file`. Provide the zone actually used by the camera when it wrote the still. The following example selects automatic mode. It only checks local inputs.
 
 ```bash
 read -r -p 'Completed field directory: ' field_dir

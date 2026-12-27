@@ -1,6 +1,8 @@
 # Development documentation
 
-Start with the [repository layout](REPOSITORY_LAYOUT.md) to find the code and the [runtime architecture](ARCHITECTURE.md) to follow an event through delivery. The [test guide](../../tests/README.md) covers offline checks.
+For setup and operation, start with [README.md](../../README.md) or [README.de.md](../../README.de.md). The matching installation, configuration and operations guides live in [docs/en/](../en/) and [docs/de/](../de/). The [build and verification contract](../../deploy/README.md) complements the English development material in `docs/development/`.
+
+Use the [repository layout](REPOSITORY_LAYOUT.md) to find the code and the [runtime architecture](ARCHITECTURE.md) to follow an event through delivery. The [test guide](../../tests/README.md) covers offline checks.
 
 ## Design and release decisions
 

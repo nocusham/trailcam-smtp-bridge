@@ -270,18 +270,18 @@ Once the provider supplies a TLS configuration that passes standard trust and ho
 
 Source and project status at the reviewed commit
 
-- [Commit 2c379c44724b046b31f9632a648f96cc12d519e0](https://github.com/nocusham/ucon-trailcam-smtp/commit/2c379c44724b046b31f9632a648f96cc12d519e0)
-- [README](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/README.md)
-- [Release roadmap](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/docs/RELEASE_ROADMAP.md)
-- [Default SMTP message size](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/docs/RELEASE_ROADMAP.md#default-smtp-message-size)
-- [Historical SMTP evidence and server verification](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/docs/development/TEST_EVIDENCE.md#server-verification-on-port-5465)
-- [Checkout launcher](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/smtp_probe.py)
-- [SMTP probe](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/tools/smtp_probe.py)
-- [SMTP settings](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/src/ucon_trailcam_smtp/smtp_settings.py)
-- [SMTP transport](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/src/ucon_trailcam_smtp/smtp_transport.py)
-- [Message construction](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/src/ucon_trailcam_smtp/mail_message.py)
-- [SMTP message size measurement](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/src/ucon_trailcam_smtp/smtp_size.py)
-- [Credentials](https://github.com/nocusham/ucon-trailcam-smtp/blob/2c379c44724b046b31f9632a648f96cc12d519e0/docs/CREDENTIALS.md)
+- [Commit 2c379c44724b046b31f9632a648f96cc12d519e0](https://github.com/nocusham/trailcam-smtp-bridge/commit/2c379c44724b046b31f9632a648f96cc12d519e0)
+- [README](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/README.md)
+- [Release roadmap](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/docs/RELEASE_ROADMAP.md)
+- [Default SMTP message size](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/docs/RELEASE_ROADMAP.md#default-smtp-message-size)
+- [Historical SMTP evidence and server verification](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/docs/development/TEST_EVIDENCE.md#server-verification-on-port-5465)
+- [Checkout launcher](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/smtp_probe.py)
+- [SMTP probe](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/tools/smtp_probe.py)
+- [SMTP settings](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/src/ucon_trailcam_smtp/smtp_settings.py)
+- [SMTP transport](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/src/ucon_trailcam_smtp/smtp_transport.py)
+- [Message construction](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/src/ucon_trailcam_smtp/mail_message.py)
+- [SMTP message size measurement](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/src/ucon_trailcam_smtp/smtp_size.py)
+- [Credentials](https://github.com/nocusham/trailcam-smtp-bridge/blob/2c379c44724b046b31f9632a648f96cc12d519e0/docs/CREDENTIALS.md)
 
 Background references from the test brief
 

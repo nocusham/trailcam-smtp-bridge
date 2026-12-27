@@ -1,6 +1,6 @@
 # Compare DL04 SD lists
 
-> **Historical paired procedure.** These SDK comparisons and their commands belong to the [earlier checkout](https://github.com/nocusham/ucon-trailcam-smtp/tree/a60ed3386e98eb07239f3084b5e2825a57a34fbc). The [current tools](../../tools/README.md) perform one native read and retain offline analysis of existing pairs. This record grants no authorization for another live test.
+> **Historical paired procedure.** These SDK comparisons and their commands belong to the [earlier checkout](https://github.com/nocusham/trailcam-smtp-bridge/tree/a60ed3386e98eb07239f3084b5e2825a57a34fbc). The [current tools](../../tools/README.md) perform one native read and retain offline analysis of existing pairs. This record grants no authorization for another live test.
 
 The [step 5 tool](../../archive/tools/dl04_inventory.py) compares a fixed historical interval in two separate sessions with the same authorized DL04. Reuse an existing [field run](DL04_READ_SESSION.md) and its private card copy. No new walk, phone recording, stopwatch or card removal is needed.
 
@@ -88,7 +88,7 @@ Review the [measurements and capture](DL04_MEASUREMENTS.md#review-offline). Requ
 | --- | --- |
 | `listing.pages`, `total`, `unique`, `duplicates` | Response frames, advertised total, distinct records and repeated rows before time filtering. Repeated pages alone cannot establish pagination. `multiple_pages_required` identifies totals above the single-page limit. |
 | `deferred_pages`, `final_rows`, `zero_based_order` | On the observed layout, the first two pages carried 126 rows each with total zero. The last 13 rows carried the total of 265. The order check compares byte 5 to a zero-based index and does not determine completeness. |
-| `total_adapter` | The checkout SDK reference buffered intermediate pages and used the final total in copies of their headers. This preserves all record bytes. Only the [native service route](../CONFIGURATION.md#dl04-reader-selection) handles this observed shape without the adapter. |
+| `total_adapter` | The checkout SDK reference buffered intermediate pages and used the final total in copies of their headers. This preserves all record bytes. Only the [native service route](../en/CONFIGURATION.md#camera-profiles) handles this observed shape without the adapter. |
 | `card_records_equal`, `card_padded_equal` | Compare all record identities to the card for the selection and padded request. `card_only` and `reader_only` count selected differences. Investigate these separately even when both readers agree. Only the established still check gates the second session. |
 | `card_differences` | Appears when selected keys differ. `unique_seconds` counts seconds with differing keys and exactly one entry on each side in the full selection. For these seconds only, `length_changed`, `event_changed` and `status_changed` count differences in the raw fields. Several fields can differ together. |
 | `ambiguous_seconds`, `unpaired_card`, `unpaired_reader` | The first counts shared seconds with differences on both sides and more than one candidate on either side. The other two count all differences left unpaired, including ambiguous entries and entries without a counterpart in that second. No nearest-time matching is applied. |
