@@ -72,6 +72,8 @@ Fill in only the [provider credentials](CONFIGURATION.md#credentials) you use. S
 
 `devices` logs in and reads the cloud device list only. It needs no TOML or queue, opens no relay, never wakes a camera and sends no mail. `--tz` formats the table's last activity. Append `--toml` to either command for private `[[cameras]]` blocks with `enabled = false`. Check each UID, alias, camera clock and placeholder route before enabling. Keep all output private, including generated TOML.
 
+The commented second route shows how to add another mailbox or a [third-party image portal](CONFIGURATION.md#third-party-image-portals). Replace the example server and addresses, then put the password under `SMTP_PORTAL_PASSWORD` in `config/.env`.
+
 ## Debian and Proxmox LXC
 
 Use an unprivileged container with systemd as PID 1 for service operation. Inside it, use a regular account. Check `python3 --version` (3.12+) and install matching `python3-venv`, `python3-pip` and, for UBox, `ffmpeg`. For a user unit that survives logout and starts after reboot, have an administrator run `loginctl enable-linger "$SERVICE_USER"` for the installation owner. See the [historical LXC checks](../development/LXC.md).

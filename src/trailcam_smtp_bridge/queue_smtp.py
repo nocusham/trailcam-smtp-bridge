@@ -9,7 +9,6 @@ import sqlite3
 import time
 from contextlib import closing
 from copy import deepcopy
-from email.utils import getaddresses
 from io import BytesIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -249,12 +248,6 @@ def prepare(row, load_image, build_message, sender, recipient, *, camera_name=No
                else f'Wildkamera - {filename} - {when}')
     msg.replace_header('Subject', subject)
     return msg
-
-
-def validate_destination(mode, host, recipient):
-    if mode == 'grouped' and (host.lower().rstrip('.') == 'smtp.revierwelt.de' or any(
-            addr.lower().endswith('@revierwelt.de') for _, addr in getaddresses([recipient]))):
-        raise DeliveryError('Revierwelt requires SMTP_MODE=single')
 
 
 def grouped_message(prepared, camera_name, *, timezone=DEFAULT_TIMEZONE):
@@ -578,14 +571,17 @@ def main():
             send = None
             route = None
             if args.send:
-                sender, recipient, host, port, security, username, password = read_smtp_settings()
-                validate_destination(args.mode, host, recipient)
+                sender, recipient, host, port, security, username, password, allow_insecure_auth = read_smtp_settings()
                 targets = db.execute('SELECT route_name,recipient_key FROM smtp_route_bindings '
                                      'WHERE camera_uid=?', cameras[0]).fetchall()
                 if len(targets) != 1 or targets[0][1] != recipient.lower():
                     raise DeliveryError('Use python -m trailcam_smtp_bridge.camera_smtp '
                                         'to select a configured route')
-                send = lambda msg: send_message(msg, host, port, security, username, password)
+
+                def send(msg):
+                    send_message(msg, host, port, security, username, password,
+                                 allow_insecure_auth=allow_insecure_auth)
+
                 route = dict(route_name=targets[0][0], host=host, port=port, security=security, sender=sender,
                              recipient=recipient, mode=args.mode)
             else:

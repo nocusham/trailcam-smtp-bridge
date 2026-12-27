@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from deploy.config_compatibility import check_config
+from trailcam_smtp_bridge.camera_smtp import DeliveryError
 from trailcam_smtp_bridge.local_credentials import CredentialError
 
 
@@ -43,6 +44,20 @@ class ConfigCompatibilityTests(unittest.TestCase):
     def test_valid_configuration(self):
         self.assertEqual(check_config(self.config,self.secrets),
                          {'enabled_cameras':1,'alerts_enabled':False})
+
+    def test_plain_smtp_needs_opt_in_and_private_file_secret_for_updates(self):
+        plain = CONFIG + 'security = "none"\n'
+        for invalid in (plain, plain + 'allow_insecure_auth = false', CONFIG + 'allow_insecure_auth = true',
+                        CONFIG + 'password = "REPLACE_WITH_PASSWORD"'):
+            self.config.write_text(invalid)
+            with self.subTest(config=invalid), self.assertRaises(DeliveryError):
+                check_config(self.config, self.secrets)
+        self.config.write_text(plain + 'allow_insecure_auth = true')
+        self.assertEqual(check_config(self.config, self.secrets), {'enabled_cameras': 1, 'alerts_enabled': False})
+        self.secrets.write_text(SECRETS.replace('SMTP_PASSWORD=synthetic', 'SMTP_PASSWORD='))
+        with patch.dict(os.environ, {'SMTP_PASSWORD': 'REPLACE_WITH_PASSWORD'}), \
+                self.assertRaisesRegex(ValueError, 'Missing camera SMTP'):
+            check_config(self.config, self.secrets)
 
     def test_optional_footer_uses_the_same_strict_parser_during_updates(self):
         table = '\n[cameras.image_footer]\n'

@@ -65,11 +65,15 @@ echo "=== Install previous program ==="
 PYTHON="$REF_PY" bash "$WORK/old-source/install.sh" --directory "$TARGET" --bundle "$WORK/old.zip" --commit "$OLD" --sha256 "$OLD_SHA"
 PY="$TARGET/.venv/bin/python"
 
-echo "=== Seed exclusively synthetic state ==="
-(
+seed_state() (
     cd "$WORK/empty"
     "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" seed "$TARGET"
+    # Check each runtime with its own SMTP parser and compatibility helper.
+    "$PY" -I -B "$1/deploy/config_compatibility.py" \
+        --config "$TARGET/config/config.toml" --secrets "$TARGET/config/.env"
 )
+echo "=== Seed exclusively synthetic state ==="
+seed_state "$WORK/old-source"
 sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/data/events.sqlite3" "$TARGET/media/first.jpg" "$TARGET/install-info.json" "$TARGET/artifacts/current.zip" > "$WORK/before-prepare.sha256"
 # Exercise the last reviewed schema-3 program separately. Check its schema
 # reader in isolation so a TOML rejection cannot hide a false pass.
@@ -244,10 +248,7 @@ PY
 
     echo "=== S5.4 fresh reinstall and direct purge ==="
     PYTHON="$REF_PY" bash "$WORK/new-source/install.sh" --directory "$TARGET" --bundle "$WORK/new.zip" --commit "$NEW" --sha256 "$NEW_SHA"
-    (
-        cd "$WORK/empty"
-        "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" seed "$TARGET"
-    )
+    seed_state "$WORK/new-source"
     ln -s "$WORK/external" "$TARGET/media/external-link"
     PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET" --purge
     PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET" --purge --execute --confirm-directory "$TARGET"

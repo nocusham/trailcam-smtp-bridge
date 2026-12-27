@@ -189,6 +189,33 @@ class HistorySendTests(unittest.TestCase):
                          [('b', self.now)])
         self.assertFalse(camera_uncertain(self.db, 'ucon:a'))
 
+    def test_history_plain_auth_preflight_and_delivery(self):
+        from dataclasses import replace
+        from trailcam_smtp_bridge.mail_message import send_message
+
+        self.add('a', 100)
+        route = replace(self.profile, port=25, security='none')
+        values = {'PASS': 'REPLACE_WITH_PASSWORD'}
+        with self.assertRaisesRegex(ValueError, 'allow_insecure_auth'):
+            history_send.preflight_routes(self.db, [route], values)
+        route = replace(route, allow_insecure_auth=True)
+        with self.assertRaisesRegex(ValueError, 'Missing configured SMTP password'):
+            history_send.preflight_routes(self.db, [route], {})
+        jobs, deferred = history_send.preflight_routes(self.db, [route], values)
+        self.assertFalse(deferred)
+        logs = []
+        with patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as factory:
+            client = factory.return_value.__enter__.return_value
+            client.send_message.return_value = {}
+            self.assertEqual(history_send.send_routes(
+                self.db, jobs, self.root, self.pacer, send_message, sleep=self.sleep,
+                now=lambda: self.now, emit=logs.append), 0)
+            client.login.assert_called_once_with(route.username, values['PASS'])
+            client.send_message.assert_called_once()
+        self.assertIn('Unencrypted authentication enabled for: fixture/primary', logs[0])
+        for private in (route.host, route.recipient, route.username, values['PASS']):
+            self.assertNotIn(private, str(logs))
+
     def test_preflight_password_and_original_uncertain(self):
         with self.assertRaises(ValueError):
             preflight(self.db,self.profile,{},now=self.now)

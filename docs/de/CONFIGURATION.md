@@ -12,7 +12,7 @@ Schreibe in `config/.env` je Zeile ein `KEY=value` in UTF-8. Alles nach dem erst
 | --- | --- |
 | `UCON_ACCOUNT`, `UCON_PASSWORD` | Ucon-Geräteliste, aktive Ucon-Kameras und historische Ucon-Aufnahmen |
 | `UBOX_ACCOUNT`, `UBOX_PASSWORD` | UBox-Geräteliste und aktive UBox-Kameras |
-| `SMTP_PASSWORD` oder der in `password_env` angegebene Schlüssel | Anmeldung für die jeweilige private SMTP-Route |
+| `SMTP_PASSWORD`, `SMTP_PORTAL_PASSWORD` oder ein anderer in `password_env` angegebener Schlüssel | Anmeldung für die jeweilige SMTP-Route |
 | `ALERT_SMTP_PASSWORD` | Optionales separates Konto für Warnmeldungen, sofern konfiguriert |
 
 Verwende getrennte Ucon- und UBox-Konten. Für den Mischbetrieb brauchst du beide Schlüsselpaare. Greife pro Konto immer nur mit einem Client zu. Schließe während des Betriebs die Handy-App und stoppe den Dienst vor manuellen Kontozugriffen.
@@ -29,7 +29,7 @@ Setze `timezone = "Europe/Berlin"` (Vorgabe) **vor die erste Tabelle**. Diese IA
 
 ### Warnmeldungen
 
-Setze in `[alerts]` die Option `enabled = true` und starte den Dienst mit `--send-alerts`. Richte unter `[alerts.smtp]` ein eigenes Konto mit `host`, `port`, `from` und `to` ein. Für die Anmeldung kommen `username` und `password_env` hinzu. Erlaubt sind nur `security = "starttls"` (587) oder `"tls"` (implizites SSL/TLS, 465) mit Zertifikatsprüfung. Revierwelt ist als Ziel ausgeschlossen. Der Betreff beginnt mit `Wildkamera: ...`.
+Setze in `[alerts]` die Option `enabled = true` und starte den Dienst mit `--send-alerts`. Richte unter `[alerts.smtp]` ein eigenes Konto mit `host`, `port`, `from` und `to` ein. Für die Anmeldung kommen `username` und `password_env` hinzu. Erlaubt sind nur `security = "starttls"` (587) oder `"tls"` (implizites SSL/TLS, 465) mit Zertifikatsprüfung. In `[alerts.smtp]` lehnt der Parser `allow_insecure_auth` auch mit dem Wert `false` ab. Der Betreff beginnt mit `Wildkamera: ...`.
 
 - Für Anmelde- und API-Fehler je Anbieter gelten standardmäßig `login_minutes = 15` und `api_minutes = 30`. Eine bestätigte Anmeldesperre bleibt auch ohne weitere Versuche bestehen.
 - Wiederholte Fehler beim Herunterladen oder Dekodieren müssen sich über `camera_hours = 24` erstrecken. Eine erfolgreiche UBox-Suche auf der SD-Karte beendet die Störung auch ohne Treffer. Eine reine Cloud-Abfrage ohne neue Aktivität reicht dafür nicht.
@@ -113,7 +113,7 @@ Die automatische UBox-Verarbeitung und der manuelle Befehl [`video-jpeg`](OPERAT
 | `target_mime_bytes = 7340032` | Die vollständig kodierte MIME-Nachricht bleibt standardmäßig **< 7 MiB**, einschließlich Kopfzeilen, Text, Base64 und Fußzeile. |
 | `initial_quality = 85`, `quality_step = 8`, `min_quality = 35` | Die JPEG-Qualität sinkt in Schritten von 8 bis zum Mindestwert 35. Nach jeder Kodierung wird die gesamte Nachricht gemessen. |
 
-Jeder Clip ergibt ein JPEG in einer eigenen E-Mail, auch bei gebündeltem Versand. Siehe [Praxistests zum Videoversand](../development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25). Ohne eindeutige Bewegung wählt der Dienst ein brauchbares Einzelbild. Bei einem Dekodierfehler entfällt der Versand. Automatische Anhänge heißen `YYYYMMDD_HHMMSS_<alias>_video.jpg`. Die Nachricht trägt die Kopfzeile `X-Trailcam-Source-Kind: video-derived`.
+Jeder Clip ergibt ein JPEG in einer eigenen E-Mail, auch bei gebündeltem Versand. Siehe [Praxistests zum Videoversand](../development/TEST_EVIDENCE.md#automatic-ubox-clip-intake-and-sqlite-schema-4-2026-12-26). Ohne eindeutige Bewegung wählt der Dienst ein brauchbares Einzelbild. Bei einem Dekodierfehler entfällt der Versand. Automatische Anhänge heißen `YYYYMMDD_HHMMSS_<alias>_video.jpg`. Die Nachricht trägt die Kopfzeile `X-Trailcam-Source-Kind: video-derived`.
 
 ## Benannte SMTP-Routen
 
@@ -124,15 +124,20 @@ Lege für jedes Ziel einen Block `[[cameras.smtp_routes]]` an, auch bei nur eine
 | `name`, `enabled` | Eindeutiger Routenname je Kamera mit denselben Zeichenregeln wie der Alias. Standardmäßig aktiviert. |
 | `host`, `port`, `security` | Server ohne URL-Schema, Port 1–65535. Verwende `"starttls"` (Vorgabe 587), `"tls"` für implizites SSL/TLS (465) oder `"none"` für unverschlüsseltes SMTP (25). Die Werte `"ssl"` und `"plain"` sind ungültig. |
 | `from`, `to` | Verwende `from` für den Absender und `to` für den Empfänger, jeweils eine Adresse ohne Anzeigenamen. Doppelte Empfänger innerhalb einer Kamera werden unabhängig von Groß- und Kleinschreibung auch bei deaktivierten Routen abgelehnt. |
-| `username`, `password_env` | Für private Konten mit Zertifikatsprüfung beide angeben. Ohne Anmeldung beide weglassen. Nur beim öffentlichen Revierwelt-Konto aus der Vorlage ist ein direktes `password` zulässig. |
+| `username`, `password_env` | Für die Anmeldung beide angeben, sonst beide weglassen. `password_env` benennt einen Schlüssel in `config/.env`, etwa `SMTP_PORTAL_PASSWORD`. Er beginnt mit einem ASCII-Buchstaben oder Unterstrich und enthält nur ASCII-Buchstaben, Ziffern und Unterstriche. Der Schlüssel `password` ist auch bei deaktivierten Routen ungültig. |
+| `allow_insecure_auth` | Boolescher Wert, Vorgabe `false`. Nur bei `security = "none"` mit `username` und `password_env` ist `true` zulässig. Die Anmeldung über unverschlüsseltes SMTP bleibt gesperrt, bis du ausdrücklich `true` setzt. |
 | `mode`, `limit` | Standard ist `"single"`. `"grouped"` bündelt Originale einer Kamera bis `limit` (Vorgabe 3, Bereich 1–10). Die praktische Abnahme des gebündelten Versands steht noch aus. |
 | `max_message_bytes` | Standardmäßig **10 MiB = 10.485.760 Byte** für die gesamte kodierte Nachricht. Für das Original-JPEG gilt separat eine Grenze von 16 MiB. Eine kleinere vom Server gemeldete `SIZE`-Grenze gilt ebenfalls. |
 
-### Revierwelt
+### Bildportale von Drittanbietern
 
-Übernimm die Revierwelt-Route aus der öffentlichen Vorlage und setze deine Geräteadresse ein. Port **5025** verwendet `security = "none"` und überträgt **Fotos und Metadaten unverschlüsselt**. Auf Port 5465 [schlug die TLS-Zertifikatsprüfung fehl](../development/REVIERWELT_PORT_5465_TEST_REPORT.md). Lass die Zertifikatsprüfung eingeschaltet. Für `@revierwelt.de` lehnt der Parser `mode = "grouped"` ab.
+Verwende die Route `portal` aus den [Beispielen 2 und 3](../../config/config.example.toml) mit dem Server, Port und den Adressen deines Portals. Belasse `mode = "single"` (Vorgabe) für ein Bild je Nachricht. Teilen sich mehrere Kameras eine Empfängeradresse, setze für jede Portalroute `image_footer = { enabled = true }`, damit du [die Kamera am Bild erkennst](#bildfußzeile).
 
-Nutze für getrennte Geräte unterschiedliche Empfänger. Mehrere Kameras dürfen dieselbe `@revierwelt.de`-Adresse verwenden. Beim Start nennt `warn_shared_revierwelt` für aktive Routen nur die Paare `<camera>/<route>` und lässt die Adresse weg. Aktiviere die [Bildfußzeile](#bildfußzeile), damit du die Kameras auf einem gemeinsamen Gerät unterscheiden kannst.
+Nutze möglichst STARTTLS oder TLS mit Zertifikatsprüfung. **Bei unverschlüsseltem SMTP können Dritte auf dem Übertragungsweg Bilder, Metadaten und etwaige Zugangsdaten mitlesen.** Nur wenn der Server kein funktionierendes TLS mit Zertifikatsprüfung bietet und du dieses Risiko akzeptierst, setze `security = "none"` und den Port für unverschlüsseltes SMTP. Verlangt der Server eine Anmeldung, ergänze `allow_insecure_auth = true`, `username` und `password_env = "SMTP_PORTAL_PASSWORD"`. Hinterlege das Passwort unter diesem Schlüssel in `config/.env`. Bei einem Relay ohne Anmeldung lässt du diese drei Angaben weg.
+
+Der separate SMTP-Test und der manuelle Versand aus der Warteschlange verwenden `SMTP_ALLOW_INSECURE_AUTH=true` nur mit `SMTP_SECURITY=none` und `SMTP_USERNAME`. Fehlt der Wert, ist er leer oder lautet er `false`, bleibt der Schutz aktiv. Groß- und Kleinschreibung spielen keine Rolle. Andere Werte sind ungültig. Die Variable gibt keine Anmeldung für Kamerarouten frei.
+
+Unabhängige Portale wie Revierwelt können über diese SMTP-Optionen Bilder empfangen, wenn du den Zielserver und die Zugangsdaten selbst angibst. Die Bridge enthält weder Portalvorgaben noch Zugangsdaten. Siehe [Rechtlicher Hinweis und Abgrenzung](../../README.de.md#rechtlicher-hinweis-und-abgrenzung).
 
 ### Routen ändern
 

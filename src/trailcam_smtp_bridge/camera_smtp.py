@@ -6,7 +6,7 @@ import sqlite3
 import time
 import tomllib
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -15,21 +15,13 @@ from trailcam_smtp_bridge.cloud_providers import DEFAULT_PROVIDER, camera_key, g
 from trailcam_smtp_bridge.history_receipts import camera_uncertain
 from trailcam_smtp_bridge.local_credentials import read_secret_values
 from trailcam_smtp_bridge.mail_subject import DEFAULT_TIMEZONE
-from trailcam_smtp_bridge.queue_smtp import (
-    DeliveryError,
-    process,
-    ready_rows,
-    validate_destination,
-)
+from trailcam_smtp_bridge.queue_smtp import DeliveryError, process, ready_rows
 from trailcam_smtp_bridge.safe_diagnostics import DownloadMigrationError, error_fields
 from trailcam_smtp_bridge.service_download import parse_batch_limit
 from trailcam_smtp_bridge.smtp_pacing import Pacer, parse_interval, validate_interval
 from trailcam_smtp_bridge.smtp_retry import retry_due
 from trailcam_smtp_bridge.smtp_size import DEFAULT_MAX_MESSAGE_BYTES
-from trailcam_smtp_bridge.smtp_transport import (
-    public_revierwelt_route,
-    require_secure_authentication,
-)
+from trailcam_smtp_bridge.smtp_transport import require_secure_authentication
 from trailcam_smtp_bridge.video_jpeg import DEFAULT_TARGET_MIME_BYTES, VideoJpegConfig
 
 VIDEO_JPEG_KEYS = frozenset((
@@ -82,7 +74,7 @@ class Destination:
     mode: str
     limit: int
     route_name: str
-    password: str = field(default="", repr=False)
+    allow_insecure_auth: bool = False
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES
     timezone: str = DEFAULT_TIMEZONE
     camera_timezone: str | None = None
@@ -98,6 +90,10 @@ class Destination:
         if self.image_footer.enabled:
             return self.image_footer.timezone or self.camera_timezone or self.timezone
         return None
+
+    def submit(self, msg, password, send_message):
+        options = {'allow_insecure_auth': True} if self.allow_insecure_auth is True else {}
+        send_message(msg, self.host, self.port, self.security, self.username or None, password, **options)
 
     def route(self):
         return {key: getattr(self, key) for key in
@@ -261,7 +257,7 @@ def load_profiles(path, *, offline=False):
         for smtp in raw_routes:
             if not isinstance(smtp, dict) or set(smtp) - {
                     'name', 'enabled', 'host', 'port', 'security', 'from', 'to', 'username',
-                    'password_env', 'password', 'mode', 'limit', 'max_message_bytes', 'image_footer'}:
+                    'password_env', 'allow_insecure_auth', 'mode', 'limit', 'max_message_bytes', 'image_footer'}:
                 raise DeliveryError('Unknown SMTP route option')
             route_name = string(smtp, 'name')
             active = smtp.get('enabled', True)
@@ -288,22 +284,28 @@ def load_profiles(path, *, offline=False):
             if type(max_message_bytes) is not int or max_message_bytes <= 0:
                 raise DeliveryError('SMTP max_message_bytes must be a positive integer')
             sender, recipient = mailbox(string(smtp, 'from')), mailbox(string(smtp, 'to'))
-            username, password_env = string(smtp, 'username', optional=True), string(smtp, 'password_env', optional=True)
-            password = string(smtp, 'password', optional=True)
-            if password and (password != 'mail' or not public_revierwelt_route(host, username, [recipient])):
-                raise DeliveryError('Literal SMTP password allowed only for the public Revierwelt credential')
-            if (password and password_env or bool(username) != bool(password_env or password)
+            username = string(smtp, 'username', optional=True)
+            password_env = string(smtp, 'password_env', optional=True)
+            allow_insecure_auth = smtp.get('allow_insecure_auth', False)
+            if type(allow_insecure_auth) is not bool:
+                raise DeliveryError('allow_insecure_auth must be a boolean')
+            if allow_insecure_auth and (security != 'none' or not username):
+                raise DeliveryError('allow_insecure_auth is only valid with security = "none" and username/password_env')
+            if (bool(username) != bool(password_env)
                     or (password_env and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', password_env))):
-                raise DeliveryError('SMTP username requires exactly one password source')
-            if security == 'none' and username and not public_revierwelt_route(host, username, [recipient]):
-                raise DeliveryError('Private SMTP credentials require certificate-verified TLS or STARTTLS')
-            validate_destination(mode, host, recipient)
+                raise DeliveryError('SMTP authentication requires username and a valid password_env key')
+            try:
+                require_secure_authentication(security, username, allow_insecure_auth=allow_insecure_auth)
+            except ValueError as exc:
+                raise DeliveryError(str(exc)) from None
             if recipient.lower() in recipients:
                 raise DeliveryError('Duplicate SMTP recipient')
             recipients.add(recipient.lower())
             routes.append(Destination(name, uid, active, host, port, security, sender, recipient,
-                                      username, password_env, mode, limit, route_name, password,
-                                      max_message_bytes, timezone, camera_zone, effective, provider=provider))
+                                      username, password_env, mode, limit, route_name,
+                                      allow_insecure_auth=allow_insecure_auth, max_message_bytes=max_message_bytes,
+                                      timezone=timezone, camera_timezone=camera_zone, image_footer=effective,
+                                      provider=provider))
         if enabled and not any(r.enabled for r in routes):
             raise DeliveryError('Enabled camera requires an enabled SMTP route')
         profiles.append(Camera(name, uid, enabled, tuple(routes), inactivity_warning, inactivity_days,
@@ -313,26 +315,17 @@ def load_profiles(path, *, offline=False):
 
 
 def warn_plaintext(profiles, *, emit=print):
-    names = ', '.join(f'{p.name}/{r.route_name}' for p in profiles for r in p.selected() if r.security == 'none')
-    if names:
-        emit(f'WARNING: Unencrypted SMTP configured for: {names}. '
+    warn_plaintext_routes((r for p in profiles for r in p.selected()), emit=emit)
+
+
+def warn_plaintext_routes(destinations, *, emit):
+    routes = [r for r in destinations if r.security == 'none']
+    if routes:
+        names = ', '.join(f'{r.name}/{r.route_name}' for r in routes)
+        auth = ', '.join(f'{r.name}/{r.route_name}' for r in routes if r.allow_insecure_auth)
+        warning = f' Unencrypted authentication enabled for: {auth}.' if auth else ''
+        emit(f'WARNING: Unencrypted SMTP configured for: {names}.{warning} '
              'Configure certificate-verified TLS or STARTTLS when available.')
-
-
-def warn_shared_revierwelt(profiles, *, emit=print, camera=None):
-    """Group all active routes before filtering warnings for a single camera."""
-    groups = {}
-    for profile in profiles:
-        for route in profile.selected():
-            recipient = route.recipient.lower()
-            if recipient.endswith('@revierwelt.de'):
-                groups.setdefault(recipient, []).append((profile.name, route.route_name))
-    for pairs in groups.values():
-        if len(pairs) < 2 or (camera is not None and all(name != camera for name, _ in pairs)):
-            continue
-        names = ', '.join(f'{name}/{route}' for name, route in pairs)
-        emit(f'WARNING: Shared Revierwelt recipient configured across cameras: {names}. '
-             'Deliveries will appear under the same Revierwelt device.')
 
 
 def warn_paused(db, profiles, days, now, *, emit=print):
@@ -392,10 +385,10 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
             continue
         password = None
         if send_enabled and p.username:
-            password = p.password or environ.get(p.password_env)
+            password = environ.get(p.password_env)
             if not password:
                 raise DeliveryError('Missing configured SMTP password')
-            require_secure_authentication(p.security, p.host, p.username, password, [p.recipient])
+            require_secure_authentication(p.security, p.username, allow_insecure_auth=p.allow_insecure_auth)
         jobs.append((p, items, password))
     if send_enabled and pacer is not None:
         last = pacer.last_target()
@@ -416,8 +409,10 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
                 break
         label = f'{p.name}/{p.route_name}'
         emit(f'Camera {label}: ready={len(items)}, mode={p.mode}, security={p.security}')
+
         def send(msg):
-            send_message(msg, p.host, p.port, p.security, p.username or None, password)
+            p.submit(msg, password, send_message)
+
         try:
             code = process(db, items, load_image=load_image, build_message=build_message,
                            sender=p.sender, recipient=p.recipient, mode=p.mode,
@@ -468,7 +463,6 @@ def main():
             if not profiles:
                 raise DeliveryError('Unknown configured camera')
         warn_plaintext(profiles)
-        warn_shared_revierwelt(configured, camera=args.camera)
         tz = ZoneInfo(args.tz)
         begin = int(dt.datetime.combine(args.day, dt.time.min, tzinfo=tz).timestamp())
         end = int(dt.datetime.combine(args.day + dt.timedelta(days=1), dt.time.min, tzinfo=tz).timestamp())

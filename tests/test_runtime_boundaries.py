@@ -68,8 +68,43 @@ class RuntimeBoundaryTests(unittest.TestCase):
             self.assertEqual(read_smtp_settings(),
                              ('from@example.invalid', 'to@example.invalid',
                               'example.invalid', 587, 'starttls',
-                              'fixture', 'fixture-password'))
+                              'fixture', 'fixture-password', False))
             prompt.assert_called_once_with('SMTP password: ')
+
+    def test_shared_settings_unencrypted_auth_is_explicit_and_case_insensitive(self):
+        values = {'SMTP_HOST': 'smtp.example.invalid', 'SMTP_FROM': 'from@example.invalid',
+                  'SMTP_TO': 'to@example.invalid', 'SMTP_SECURITY': 'none'}
+        with (patch('trailcam_smtp_bridge.smtp_settings.read_secret_values', return_value=values),
+              patch('trailcam_smtp_bridge.smtp_settings.getpass.getpass') as prompt, patch('builtins.print') as emit):
+            for flag in (None, '', 'false', 'FaLsE'):
+                with self.subTest(flag=flag):
+                    if flag is not None:
+                        values['SMTP_ALLOW_INSECURE_AUTH'] = flag
+                    self.assertEqual(read_smtp_settings()[3:], (25, 'none', None, None, False))
+                    with patch.dict(values, SMTP_USERNAME='fixture'), self.assertRaisesRegex(ValueError, 'allow_insecure_auth'):
+                        read_smtp_settings()
+            values.update(SMTP_USERNAME='fixture', SMTP_PASSWORD='REPLACE_WITH_PASSWORD')
+            for flag in ('true', 'TRUE', 'tRuE'):
+                values['SMTP_ALLOW_INSECURE_AUTH'] = flag
+                self.assertEqual(read_smtp_settings()[3:], (25, 'none', 'fixture', values['SMTP_PASSWORD'], True))
+                self.assertIn('Unencrypted authentication', emit.call_args.args[0])
+            prompt.assert_not_called()
+            for value in ('fixture', 'example.invalid', 'REPLACE_WITH_PASSWORD'):
+                self.assertNotIn(value, str(emit.call_args_list))
+
+    def test_invalid_manual_opt_in_fails_before_password_prompt(self):
+        values = {'SMTP_HOST': 'smtp.example.invalid', 'SMTP_FROM': 'from@example.invalid',
+                  'SMTP_TO': 'to@example.invalid', 'SMTP_SECURITY': 'none',
+                  'SMTP_USERNAME': 'fixture', 'SMTP_ALLOW_INSECURE_AUTH': 'true'}
+        with (patch('trailcam_smtp_bridge.smtp_settings.read_secret_values', return_value=values),
+              patch('trailcam_smtp_bridge.smtp_settings.getpass.getpass') as prompt):
+            for key, invalid in [('SMTP_SECURITY', ('starttls', 'tls')), ('SMTP_USERNAME', ('',)),
+                                 ('SMTP_ALLOW_INSECURE_AUTH', ('yes', '1', '0', 'true ', ' false', 'off', True, 1))]:
+                for value in invalid:
+                    with self.subTest(key=key, value=value), patch.dict(values, {key: value}), \
+                            self.assertRaisesRegex(ValueError, 'SMTP_ALLOW_INSECURE_AUTH'):
+                        read_smtp_settings()
+            prompt.assert_not_called()
 
     def test_shared_settings_rejects_password_without_username(self):
         values = {'SMTP_HOST': 'example.invalid', 'SMTP_FROM': 'from@example.invalid',

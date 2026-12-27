@@ -1,7 +1,7 @@
 """Shared legacy SMTP settings reader for manual SMTP entrypoints."""
 import getpass
 from trailcam_smtp_bridge.local_credentials import read_secret_values
-from trailcam_smtp_bridge.smtp_transport import public_revierwelt_route, require_secure_authentication
+from trailcam_smtp_bridge.smtp_transport import require_secure_authentication
 
 
 def read_smtp_settings():
@@ -17,15 +17,20 @@ def read_smtp_settings():
         raise ValueError('Invalid SMTP_PORT')
     username = values.get('SMTP_USERNAME', '').strip()
     password = values.get('SMTP_PASSWORD')
-    if security == 'none' and username and not public_revierwelt_route(host, username, [recipient]):
-        raise ValueError('Private SMTP credentials require certificate-verified TLS or STARTTLS')
+    opt_in = values.get('SMTP_ALLOW_INSECURE_AUTH', '')
+    if not isinstance(opt_in, str) or opt_in.lower() not in ('', 'false', 'true'):
+        raise ValueError('SMTP_ALLOW_INSECURE_AUTH must be true or false')
+    allow_insecure_auth = opt_in.lower() == 'true'
+    if allow_insecure_auth and (security != 'none' or not username):
+        raise ValueError('SMTP_ALLOW_INSECURE_AUTH requires SMTP_SECURITY=none and SMTP_USERNAME')
+    require_secure_authentication(security, username, allow_insecure_auth=allow_insecure_auth)
     if username and not password:
         password = getpass.getpass('SMTP password: ')
     if username and not password:
         raise ValueError('SMTP password is required when username is set')
     if password and not username:
         raise ValueError('SMTP_USERNAME is required when password is set')
-    require_secure_authentication(security, host, username, password, [recipient])
     if security == 'none':
-        print('WARNING: SMTP is unencrypted. Configure certificate-verified TLS or STARTTLS when available.')
-    return sender, recipient, host, port, security, username or None, password
+        auth = ' Unencrypted authentication is enabled.' if allow_insecure_auth else ''
+        print(f'WARNING: SMTP is unencrypted.{auth} Configure certificate-verified TLS or STARTTLS when available.')
+    return sender, recipient, host, port, security, username or None, password, allow_insecure_auth

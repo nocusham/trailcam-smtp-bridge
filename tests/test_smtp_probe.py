@@ -96,24 +96,38 @@ class SmtpProbeTests(unittest.TestCase):
             client.login.assert_not_called()
             client.send_message.assert_called_once()
 
-    def test_plain_auth_is_limited_to_public_revierwelt_route(self):
+    def test_unencrypted_auth_requires_explicit_opt_in_before_connect(self):
         message = EmailMessage()
-        message['To'] = 'fixture@revierwelt.de'
+        message['To'] = 'portal@example.invalid'
         message.set_content('Photo fixture')
+        args = (message, 'smtp.portal.example.invalid', 25, 'none', 'fixture', 'REPLACE_WITH_PASSWORD')
         with patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as factory:
-            for host, user, password in (
-                    ('example.invalid', 'cam@revierwelt.de', 'mail'),
-                    ('smtp.revierwelt.de', 'private-user', 'private-fixture'),
-                    ('smtp.revierwelt.de', 'cam@revierwelt.de', 'private-fixture')):
-                with self.assertRaises(ValueError):
-                    send_message(message, host, 5025, 'none', user, password)
+            for opts in ({}, {'allow_insecure_auth': False}, {'allow_insecure_auth': 'false'}):
+                with self.subTest(opts=opts), self.assertRaisesRegex(ValueError, 'allow_insecure_auth=true'):
+                    send_message(*args, **opts)
             factory.assert_not_called()
             client = factory.return_value.__enter__.return_value
             client.send_message.return_value = {}
-            send_message(message, 'smtp.revierwelt.de', 5025, 'none', 'cam@revierwelt.de', 'mail')
+            send_message(*args, allow_insecure_auth=True)
             client.starttls.assert_not_called()
-            client.login.assert_called_once_with('cam@revierwelt.de', 'mail')
-            client.send_message.assert_called_once()
+            client.login.assert_called_once_with('fixture', 'REPLACE_WITH_PASSWORD')
+            client.send_message.assert_called_once_with(message)
+
+    def test_probe_forwards_manual_opt_in(self):
+        from tools import smtp_probe
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'photo.jpg'
+        Image.new('RGB', (12, 8)).save(path, 'JPEG')
+        values = {'SMTP_HOST': 'smtp.portal.example.invalid', 'SMTP_SECURITY': 'none',
+                  'SMTP_FROM': 'sender@example.invalid', 'SMTP_TO': 'portal@example.invalid',
+                  'SMTP_USERNAME': 'fixture', 'SMTP_PASSWORD': 'REPLACE_WITH_PASSWORD',
+                  'SMTP_ALLOW_INSECURE_AUTH': 'true'}
+        with (patch('sys.argv', ['smtp_probe', str(path), '--send']), patch('builtins.print'),
+              patch('trailcam_smtp_bridge.smtp_settings.read_secret_values', return_value=values),
+              patch('tools.smtp_probe.send_message') as send):
+            self.assertEqual(smtp_probe.main(), 0)
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[1:], (values['SMTP_HOST'], 25, 'none', 'fixture', values['SMTP_PASSWORD']))
+            self.assertEqual(send.call_args.kwargs, {'allow_insecure_auth': True})
 
     def test_readable_event_text_and_exact_original(self):
         event = {'itemid': 'sample', 'et_utc': 1_767_225_600, 'battery': 87, 'type': 1,

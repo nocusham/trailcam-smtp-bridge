@@ -450,7 +450,11 @@ class VideoDeliveryTests(unittest.TestCase):
         multi_cfg.write_text(CONFIG_TOML + """
 [[cameras.smtp_routes]]
 name = "secondary"
-host = "smtp.example.invalid"
+host = "smtp.portal.example.invalid"
+security = "none"
+username = "sender@example.invalid"
+password_env = "SMTP_PORTAL_PASSWORD"
+allow_insecure_auth = true
 from = "sender@example.invalid"
 to = "second@example.invalid"
 mode = "single"
@@ -458,8 +462,10 @@ limit = 1
 """, encoding='utf-8')
         qdb = self.root / 'multi_queue.sqlite3'
         media = self.root / 'multi_media'
-        with patch('trailcam_smtp_bridge.video_delivery.send_message', self.sent), \
-                patch('trailcam_smtp_bridge.smtp_pacing.time.time_ns', return_value=10**12) as clock:
+        values = {'SMTP_PORTAL_PASSWORD': 'REPLACE_WITH_PASSWORD'}
+        with (patch('trailcam_smtp_bridge.video_delivery.send_message', self.sent),
+              patch('trailcam_smtp_bridge.video_delivery.read_secret_values', return_value=values),
+              patch('trailcam_smtp_bridge.smtp_pacing.time.time_ns', return_value=10**12) as clock):
             log1: list[str] = []
             self.assertEqual(video_delivery.main([
                 '--clip', str(self.clip), '--config', str(multi_cfg),
@@ -468,6 +474,7 @@ limit = 1
                 '--capture-utc', '1700000200', '--smtp-interval', '1', '--send',
             ], emit=log1.append), 0)
             self.assertEqual(self.sent.call_count, 1)
+            self.assertEqual(self.sent.call_args.kwargs, {})
             self.assertIn('delivery_status=primary:accepted,secondary:open', '\n'.join(log1))
 
             clock.return_value += 5 * 10**9
@@ -481,6 +488,11 @@ limit = 1
             self.assertEqual(self.sent.call_count, 2)
             self.assertIn('ingest=known', '\n'.join(log2))
             self.assertIn('delivery_status=primary:accepted,secondary:accepted', '\n'.join(log2))
+            self.assertIn('Unencrypted authentication enabled for: Cam_Video_1/secondary', log2[0])
+            self.assertNotIn('example.invalid', str(log2))
+            self.assertNotIn(values['SMTP_PORTAL_PASSWORD'], str(log2))
+            self.assertEqual(self.sent.call_args.kwargs, {'allow_insecure_auth': True})
+            self.assertEqual(self.sent.call_args.args[-1], values['SMTP_PORTAL_PASSWORD'])
 
             # Unknown camera prints safe allowlisted guidance.
             err_log: list[str] = []

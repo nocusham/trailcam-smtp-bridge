@@ -149,6 +149,8 @@ python3 -m deploy.program_backup verify --backup "$SAVE/program"
 
 Verwende einen anderen geprüften Commit mit Schema 4. Stoppe alle schreibenden Prozesse, prüfe die Sicherung und führe im neuen Quellverzeichnis die [Konfigurationsprüfung](CONFIGURATION.md#konfiguration-offline-prüfen) aus. Beim erneuten Aufbau können Paketdownloads nötig sein. Führe die Schritte einzeln aus und brich bei Fehlern ab.
 
+**Vor dem Update älterer Routen** ersetze jeden `password`-Eintrag in der TOML-Datei durch einen Verweis mit `password_env` und verschiebe den Wert nach `config/.env`. Prüfe auch deaktivierte Beispiele. Behalte für ausstehende Zustellungen die bisherigen Routennamen und Empfänger bei. Ältere Versionen lehnen den neuen Schlüssel `allow_insecure_auth` ab. Prüfe deshalb vor einem Rollback die Kompatibilität.
+
 1. **Vorbereiten.** Lege eine neue Gruppe `backups/update-NAME` an. Dieser Schritt stellt die neue Version bereit und sichert das alte Programm und die Daten. Starte die bereitgestellte Kopie niemals direkt.
 
    ```bash
@@ -191,6 +193,7 @@ Die vollständige Löschung erfordert den exakten kanonischen absoluten Pfad und
 | Zugangsdaten fehlen | Prüfe `TRAILCAM_SECRETS_FILE`, Eigentümer und Dateirechte. Erzeuge alte Units neu und wiederhole die [Offline-Prüfung](CONFIGURATION.md#konfiguration-offline-prüfen). |
 | UBox meldet `video_decode` | Prüfe `ffmpeg -version` und HEVC-Unterstützung mit dem Dienstkonto. Ausstehende Aufträge werden nach einer Wartezeit erneut versucht. |
 | Zusätzliche UBox-Abfrage mit `downloaded=0` | Die 4G-Kamera kann den Wechsel in den Ruhezustand 80–110 s nach dem Abmelden melden. Prüfe den [PIR-Modus](CONFIGURATION.md#ubox-pir-clips) und schalte die nicht unterstützte 24/7-Aufnahme aus. |
-| Revierwelt-Warnung oder TLS-Fehler | `warn_shared_revierwelt` weist auf ein gemeinsames Gerät hin. Nutze Fußzeilen oder getrennte Empfänger. Port 5025 ist unverschlüsselt, auf 5465 scheiterte die Zertifikatsprüfung. Siehe [Revierwelt](CONFIGURATION.md#revierwelt). |
+| Bilder fehlen im Portal oder lassen sich keiner Kamera zuordnen | Prüfe die Empfängeradresse und verwende `mode = "single"`. Aktiviere bei einer gemeinsamen Adresse die [Bildfußzeile](CONFIGURATION.md#bildfußzeile). |
+| TLS-Fehler oder Warnung vor unverschlüsseltem SMTP | Prüfe Server, Port und Zertifikat. Die Warnung nennt nur `<camera>/<route>` und kennzeichnet unverschlüsselte Anmeldungen. Prüfe die [Einstellungen für Bildportale von Drittanbietern](CONFIGURATION.md#bildportale-von-drittanbietern), bevor du unverschlüsseltes SMTP aktivierst. |
 | `smtp_oversize` | Vergleiche die vollständige MIME-Größe mit `max_message_bytes` und der `SIZE`-Angabe des Servers. Bei Videos wird die Qualität bereits bis zum eingestellten Mindestwert reduziert. Bewahre die gesperrte Datei und ihren Beleg auf. Spätere Bilder können weiter versendet werden. |
 | Wartung blockiert den Start | Lass alle schreibenden Prozesse gestoppt und nutze die [geprüfte Wiederherstellung](#unterbrochene-wartung) mit der passenden Gruppe. |
