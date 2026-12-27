@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Native JPEG metadata ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
+
+- Added bounded variable-length `261` names with optional three-digit milliseconds and case-insensitive `.jpg` / `.jpeg` extensions. Exact card and SD-second identity checks still stop mismatches before request `262`; synthetic offline tests do not establish support for another live camera model.
+
 ### Configurable mail language (#83)
 
 - Added the optional top-level `mail_language = "de"` / `"en"` setting with strict offline validation and German as the default. Photo, grouped, video-derived, footer and health-alert text now follows one global language without changing technical headers, queue records or delivery receipts.

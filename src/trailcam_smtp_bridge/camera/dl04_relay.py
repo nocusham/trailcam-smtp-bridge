@@ -440,8 +440,8 @@ class DL04Reader:
         if blocks is None or monotonic() >= deadline:
             raise CameraError(Stage.DOWNLOAD, Reason.TIMEOUT)
 
-        # OriginalBlocks has already required the exact ASCII motion HD pattern.
-        # Only the independent card reference can also verify the three subsecond digits.
+        # OriginalBlocks has already required an exact ASCII motion HD name with optional
+        # milliseconds and a case-insensitive JPEG extension. The card reference remains exact.
         if expected_second is not None:
             if blocks.name[:15] != expected_second:
                 self.download.reject('capture_second', Reason.IDENTITY)

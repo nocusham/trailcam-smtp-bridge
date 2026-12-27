@@ -4,9 +4,11 @@ import json
 import struct
 import unittest
 from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from io import BytesIO
 from ipaddress import IPv4Address
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from PIL import Image
 
@@ -31,6 +33,12 @@ RECORD = Recording(STAMP, 65535, 4, 4, 1)
 NAME = '20260101_000020_000_65535_PH.jpg'
 
 
+def native_name(stamp=STAMP, milliseconds='000', extension='.jpg'):
+    second = datetime.fromtimestamp(stamp, UTC).strftime('%Y%m%d_%H%M%S')
+    subsecond = f'_{milliseconds}' if milliseconds else ''
+    return f'{second}{subsecond}_65535_PH{extension}'
+
+
 def jpeg(size, color='green'):
     buf = BytesIO()
     Image.new('RGB', size, color).save(buf, 'JPEG')
@@ -41,8 +49,10 @@ HD = jpeg((480, 240))
 PREVIEW = jpeg((32, 16))
 
 
-def metadata(data=HD, name=NAME):
-    return struct.pack('<6xHI16s', len(name), len(data), hashlib.md5(data).digest()) + name.encode()
+def metadata(data=HD, name=NAME, *, declared_length=None):
+    encoded = name.encode('ascii') if isinstance(name, str) else name
+    length = len(encoded) if declared_length is None else declared_length
+    return struct.pack('<6xHI16s', length, len(data), hashlib.md5(data).digest()) + encoded
 
 
 def blocks(data=HD, stamp=STAMP, file_type=3):
@@ -84,6 +94,112 @@ class OriginalRelay(ListRelay):
 class BlockTests(unittest.TestCase):
     def setup_blocks(self, data=HD):
         return original.OriginalBlocks(RECORD, metadata(data), original.DownloadEvidence())
+
+    def assert_metadata_rejected(self, body, check, reason=Reason.INVALID):
+        evidence = original.DownloadEvidence()
+        with self.assertRaises(CameraError) as caught:
+            original.OriginalBlocks(RECORD, body, evidence)
+        self.assertEqual((caught.exception.stage, caught.exception.reason), (Stage.DOWNLOAD, reason))
+        self.assertEqual(evidence.rejected_at, check)
+        self.assertIsNone(evidence.expected_blocks)
+
+    def test_variable_length_name_forms_and_extension_case_preserve_the_exact_name(self):
+        for milliseconds in ('042', ''):
+            for extension in ('.jpg', '.JPG', '.jpeg', '.JPEG', '.jPeG'):
+                with self.subTest(milliseconds=bool(milliseconds), extension=extension):
+                    name = native_name(milliseconds=milliseconds, extension=extension)
+                    encoded = name.encode('ascii')
+                    body = metadata(name=name)
+                    evidence = original.DownloadEvidence()
+                    assembly = original.OriginalBlocks(RECORD, body, evidence)
+                    expected = (32 if milliseconds else 28) + len(extension) - 4
+                    self.assertEqual(len(encoded), expected)
+                    self.assertEqual(len(body), 28 + expected)
+                    self.assertEqual(evidence.metadata_bytes, len(body))
+                    self.assertEqual(assembly.name, name)
+
+    def test_metadata_header_rejects_short_fields_bad_lengths_reserved_bytes_and_surplus(self):
+        good = metadata()
+        cases = {f'short_{length}': good[:length] for length in (0, 1, 6, 7, 8, 12, 27)}
+        for label, length in (('zero', 0), ('one', 1), ('too_small', len(NAME) - 1),
+                              ('too_large', len(NAME) + 1), ('unrelated_128', 128), ('limit_129', 129)):
+            bad = bytearray(good)
+            struct.pack_into('<H', bad, 6, length)
+            cases[label] = bytes(bad)
+        high_byte = bytearray(good)
+        high_byte[7] = 1
+        cases['high_byte'] = bytes(high_byte)
+        for index in range(6):
+            bad = bytearray(good)
+            bad[index] = 1
+            cases[f'reserved_{index}'] = bytes(bad)
+        cases.update(truncated=good[:-1], appended_nul=good + b'\0', appended_data=good + b'x')
+        for label, bad in cases.items():
+            with self.subTest(case=label):
+                self.assert_metadata_rejected(bad, 'metadata_header')
+
+    def test_metadata_size_and_digest_fields_fail_independently_of_the_payload(self):
+        good = metadata()
+        for label, size in (('missing', 0), ('oversize', original.MAX_ORIGINAL_BYTES + 1)):
+            bad = bytearray(good)
+            struct.pack_into('<I', bad, 8, size)
+            with self.subTest(case=label):
+                self.assert_metadata_rejected(bytes(bad), 'metadata_size')
+        self.assert_metadata_rejected(good[:12] + bytes(16) + good[28:],
+                                      'metadata_digest', Reason.CHECKSUM)
+
+    def test_structural_length_error_precedes_size_and_digest_errors(self):
+        good = metadata()
+        empty_digest = good[:12] + bytes(16) + good[28:]
+        invalid_size = bytearray(good)
+        struct.pack_into('<I', invalid_size, 8, 0)
+        cases = (
+            ('truncated_empty_digest', empty_digest[:-1], 'metadata_header', Reason.INVALID),
+            ('surplus_empty_digest', empty_digest + b'\0', 'metadata_header', Reason.INVALID),
+            ('truncated_invalid_size', bytes(invalid_size)[:-1], 'metadata_header', Reason.INVALID),
+            ('exact_empty_digest', empty_digest, 'metadata_digest', Reason.CHECKSUM),
+        )
+        for label, body, check, reason in cases:
+            with self.subTest(case=label):
+                self.assert_metadata_rejected(body, check, reason)
+
+    def test_metadata_rejects_invalid_calendar_values(self):
+        for label, name in (
+            ('non_leap_day', NAME.replace('20260101', '20260229')),
+            ('month', NAME.replace('20260101', '20261301')),
+            ('hour', NAME.replace('000020', '240020')),
+            ('minute', NAME.replace('000020', '006020')),
+            ('second', NAME.replace('000020', '000060')),
+        ):
+            with self.subTest(case=label):
+                self.assert_metadata_rejected(metadata(name=name), 'metadata_encoding_or_date')
+
+    def test_metadata_rejects_unknown_ambiguous_and_unsafe_names(self):
+        cases = {
+            'arbitrary_jpeg': '20260101_000020.jpg',
+            'one_millisecond_digit': native_name(milliseconds='0'),
+            'two_millisecond_digits': native_name(milliseconds='00'),
+            'four_millisecond_digits': native_name(milliseconds='0000'),
+            'wrong_media_nh': NAME.replace('_PH', '_NH'),
+            'wrong_media_p': NAME.replace('_PH', '_P'),
+            'missing_time': '20260101_000_65535_PH.jpg',
+            'ambiguous_suffix': NAME.replace('_65535', '_extra_65535'),
+            'double_extension': NAME + '.jpeg',
+            'parent_path': '../' + NAME,
+            'backslash': NAME.replace('_', '\\', 1),
+            'colon': NAME.replace('_', ':', 1),
+            'space': NAME.replace('_', ' ', 1),
+            'control': NAME + '\n',
+            'nul': NAME[:-4] + '\0' + NAME[-4:],
+            'marker_case': NAME.replace('_PH', '_ph'),
+            'other_extension': NAME[:-4] + '.png',
+            'trailing_space': NAME + ' ',
+        }
+        for label, name in cases.items():
+            with self.subTest(case=label):
+                self.assert_metadata_rejected(metadata(name=name), 'metadata_name', Reason.NOT_ORIGINAL)
+        non_ascii = b'\xff' + NAME.encode('ascii')[1:]
+        self.assert_metadata_rejected(metadata(name=non_ascii), 'metadata_encoding_or_date')
 
     def test_metadata_keeps_source_flags_and_requests_only_type_three(self):
         request = original.metadata_request(replace(RECORD, src_event=132))
@@ -153,11 +269,15 @@ class BlockTests(unittest.TestCase):
 class OriginalTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
-        self.peer = OriginalRelay(self.clock)
-        self.enterContext(patch.object(relay, 'socket', return_value=self.peer))
+        self.enterContext(patch.object(relay, 'socket', side_effect=lambda *_: self.peer))
         self.enterContext(patch.object(relay, 'monotonic', self.clock))
+        self.reset()
+
+    def reset(self, *, expected=NAME, zone=None):
+        self.peer = OriginalRelay(self.clock)
+        identity = {'expected_original': expected} if zone is None else {'camera_zone': zone}
         with patch.object(IPv4Address, 'is_global', True):
-            self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS, listing=True, expected_original=NAME)
+            self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS, listing=True, **identity)
         self.device = Device(UID, lambda: self.reader)
 
     def attempt(self, reason, *, others=(), stage=Stage.DOWNLOAD):
@@ -189,6 +309,57 @@ class OriginalTests(unittest.TestCase):
         summary = json.dumps([asdict(stats), asdict(self.reader.evidence)])
         for hidden in (NAME, str(STAMP), image.sha256, image.md5, PASSWORD, UID):
             self.assertNotIn(hidden, summary)
+
+    def test_short_and_long_name_variants_complete_the_verified_transfer(self):
+        for name, name_bytes in ((native_name(milliseconds='', extension='.JPG'), 28),
+                                 (native_name(milliseconds='042', extension='.jPeG'), 33)):
+            with self.subTest(name_bytes=name_bytes):
+                self.reset(expected=name)
+                body = metadata(name=name)
+                self.peer.meta = [response(261, body)]
+                image = self.attempt(Reason.UNCONFIRMED, stage=Stage.CLOSE)
+                self.assertEqual((image.data, image.filename, image.recording), (HD, name, RECORD))
+                self.assertEqual((len(body), self.reader.download.metadata_bytes),
+                                 (28 + name_bytes, 28 + name_bytes))
+                self.assertEqual(self.peer.operations, [960, 8474, 0, 256, 960, 260, 262])
+
+    def test_rejected_metadata_and_names_never_send_bulk_request(self):
+        cases = (
+            ('appended_nul', metadata() + b'\0', Reason.INVALID, 'metadata_header'),
+            ('high_byte', metadata(declared_length=256), Reason.INVALID, 'metadata_header'),
+            ('wrong_media', metadata(name=NAME.replace('_PH', '_NH')),
+             Reason.NOT_ORIGINAL, 'metadata_name'),
+            ('invalid_date', metadata(name=NAME.replace('20260101', '20260229')),
+             Reason.INVALID, 'metadata_encoding_or_date'),
+        )
+        for label, body, reason, check in cases:
+            with self.subTest(case=label):
+                self.reset()
+                self.peer.meta = [response(261, body)]
+                self.attempt(reason)
+                self.assertNotIn(262, self.peer.operations)
+                self.assertEqual(self.reader.download.rejected_at, check)
+
+    def test_card_reference_rejects_extension_case_and_millisecond_differences(self):
+        for label, name in (
+            ('extension_case', NAME.replace('.jpg', '.JPG')),
+            ('milliseconds', NAME.replace('_000_', '_001_')),
+            ('missing_milliseconds', native_name(milliseconds='')),
+        ):
+            with self.subTest(case=label):
+                self.reset(expected=NAME)
+                self.peer.meta = [response(261, metadata(name=name))]
+                self.attempt(Reason.IDENTITY)
+                self.assertNotIn(262, self.peer.operations)
+                self.assertEqual(self.reader.download.rejected_at, 'card_filename')
+
+    def test_camera_zone_rejects_a_valid_name_for_another_sd_second(self):
+        self.reset(zone=ZoneInfo('UTC'))
+        name = native_name(stamp=STAMP + 1, milliseconds='', extension='.JPEG')
+        self.peer.meta = [response(261, metadata(name=name))]
+        self.attempt(Reason.IDENTITY)
+        self.assertNotIn(262, self.peer.operations)
+        self.assertEqual(self.reader.download.rejected_at, 'capture_second')
 
     def test_one_attempt_per_binding_even_after_success(self):
         with self.assertRaises(CameraError) as err, ReadSession(self.device) as session:

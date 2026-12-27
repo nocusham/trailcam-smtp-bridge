@@ -12,7 +12,7 @@ from .dl04 import ORIGINAL_FILE_TYPE
 
 _CHUNK = 1200
 _BLOCK = struct.Struct('<4xI2xBxHHII')
-_NAME = re.compile(r'\d{8}_\d{6}_\d{3}_65535_PH\.jpg', re.ASCII)
+_NAME = re.compile(r'\d{8}_\d{6}_(?:\d{3}_)?65535_PH\.(?i:jpg|jpeg)', re.ASCII)
 
 
 @dataclass
@@ -55,7 +55,12 @@ class OriginalBlocks:
         self.record = record
         self.evidence = evidence
         evidence.metadata_bytes = len(body)
-        if len(body) != 60 or body[:6] != bytes(6) or int.from_bytes(body[6:8], 'little') != 32:
+        if len(body) < 28 or body[:6] != bytes(6):
+            evidence.reject('metadata_header')
+        name_length = int.from_bytes(body[6:8], 'little')
+        if not 1 <= name_length <= 128 or body[7] != 0:
+            evidence.reject('metadata_header')
+        if len(body) != 28 + name_length:
             evidence.reject('metadata_header')
         self.size = int.from_bytes(body[8:12], 'little')
         if not 0 < self.size <= MAX_ORIGINAL_BYTES:
