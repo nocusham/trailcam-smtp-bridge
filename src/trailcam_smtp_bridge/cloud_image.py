@@ -14,6 +14,8 @@ from PIL import Image
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_ORIGINAL_BYTES = 16 * 1024 * 1024
 MAX_PIXELS = 40_000_000
+MAX_SD_PIXELS = 60_000_000
+MAX_FOOTER_PIXELS = 66_000_000
 MAX_REDIRECTS = 3
 FORMATS = {'JPEG': 'jpg', 'PNG': 'png', 'WEBP': 'webp', 'GIF': 'gif',
            'BMP': 'bmp', 'TIFF': 'tiff'}
@@ -81,14 +83,18 @@ def select_latest(items, uid):
     return candidates[0]
 
 
-def validate_image(data, *, formats=tuple(FORMATS), check_decoded=None):
-    """Verify structure and fully decode a bounded single-frame raster image."""
+def _validate(data, *, formats, max_pixels, check_decoded=None):
+    """Shared core: verify structure and fully decode a bounded single-frame image.
+
+    The caller fixes the pixel limit; it is enforced on the header dimensions
+    before load(), so an oversized image is rejected before full decoding.
+    """
     try:
         with warnings.catch_warnings():
             warnings.simplefilter('error', Image.DecompressionBombWarning)
             with Image.open(BytesIO(data), formats=formats) as im:
                 fmt, (width, height) = im.format, im.size
-                if fmt not in formats or width * height > MAX_PIXELS:
+                if fmt not in formats or width * height > max_pixels:
                     raise ImageError('Cloud image: unsupported format or pixel limit exceeded')
                 if getattr(im, 'n_frames', 1) != 1:
                     raise ImageError('Cloud image: multi-frame image not supported')
@@ -104,9 +110,24 @@ def validate_image(data, *, formats=tuple(FORMATS), check_decoded=None):
         raise ImageError('Cloud image: invalid or incomplete image') from None
 
 
+def validate_image(data, *, formats=tuple(FORMATS), check_decoded=None):
+    """Generic cloud images keep the 40 MP limit across all previous formats."""
+    return _validate(data, formats=formats, max_pixels=MAX_PIXELS, check_decoded=check_decoded)
+
+
 def validate_original(data, *, check_decoded=None):
-    """SD-card originals use the JPEG decoder only."""
-    return validate_image(data, formats=('JPEG',), check_decoded=check_decoded)
+    """Native SD photo originals are JPEG only and may reach 60 MP."""
+    return _validate(data, formats=('JPEG',), max_pixels=MAX_SD_PIXELS, check_decoded=check_decoded)
+
+
+def validate_video_jpeg(data, *, check_decoded=None):
+    """Video-derived base and delivery JPEGs keep the generic 40 MP limit."""
+    return _validate(data, formats=('JPEG',), max_pixels=MAX_PIXELS, check_decoded=check_decoded)
+
+
+def validate_footer_copy(data, *, check_decoded=None):
+    """Finished photo footer copies may reach 66 MP including the strip."""
+    return _validate(data, formats=('JPEG',), max_pixels=MAX_FOOTER_PIXELS, check_decoded=check_decoded)
 
 
 async def fetch_image(client, item, output_dir):

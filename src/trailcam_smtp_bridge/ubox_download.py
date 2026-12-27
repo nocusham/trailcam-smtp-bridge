@@ -11,7 +11,7 @@ from .camera import CameraError, Reason, Stage, p4p_relay
 from .camera.ubox_relay import UBoxReader, unique_videos
 from .camera_selection import SelectionError, relay_credentials, select_device
 from .camera_telemetry import device_info, integer
-from .cloud_image import validate_original
+from .cloud_image import validate_video_jpeg
 from .cloud_providers import split_camera_key
 from .download_retry import FAILURE_REASONS, record_camera_incident
 from .event_metadata import event_battery
@@ -154,7 +154,7 @@ def _store_clip(args, profile, routes, device, clip):
 
     expected = hashlib.sha256(data).hexdigest(), len(data), width, height
     targets = [(r.route_name, r.recipient) for r in routes]
-    store_download(args.queue_db, key, ident, stamp, stamp, args.output_dir, write_base, validate_original,
+    store_download(args.queue_db, key, ident, stamp, stamp, args.output_dir, write_base, validate_video_jpeg,
                    expected=expected, new_event=(json.dumps(meta, allow_nan=False), targets))
 
 

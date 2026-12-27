@@ -1,3 +1,4 @@
+import struct
 import tempfile
 import unittest
 from io import BytesIO
@@ -5,10 +6,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageFile
 from trailcam_smtp_bridge.cloud_image import (
     FORMATS, ImageError, checked_url, fetch_image, public_address, select_latest,
-    validate_image, validate_original,
+    validate_footer_copy, validate_image, validate_original, validate_video_jpeg,
 )
 
 
@@ -19,6 +20,18 @@ def fixture(fmt='JPEG'):
     buffer = BytesIO()
     Image.new('RGB', (12, 8), 'green').save(buffer, format=fmt)
     return buffer.getvalue()
+
+
+def simulated_header(width, height):
+    """A JPEG header with real dimensions but no scan data for geometry checks."""
+    out = BytesIO()
+    out.write(b'\xff\xd8')
+    app0 = b'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00'
+    out.write(b'\xff\xe0' + struct.pack('>H', len(app0) + 2) + app0)
+    sof = struct.pack('>BHHB', 8, height, width, 3) + b'\x01\x11\x00\x02\x11\x00\x03\x11\x00'
+    out.write(b'\xff\xc0' + struct.pack('>H', len(sof) + 2) + sof)
+    out.write(b'\xff\xd9')
+    return out.getvalue()
 
 
 class CloudImageTests(unittest.IsolatedAsyncioTestCase):
@@ -65,6 +78,57 @@ class CloudImageTests(unittest.IsolatedAsyncioTestCase):
                              [('JPEG',), ('JPEG',)])
         with self.assertRaises(ImageError):
             validate_original(fixture('PNG'))
+
+    def assert_pixel_boundary(self, validate, width, height):
+        """The limit is inclusive and enforced on the header before full decoding."""
+        # Exactly at the limit the header check passes and verify() is reached.
+        with patch.object(ImageFile.ImageFile, 'verify') as verify:
+            with self.assertRaises(ImageError):
+                validate(simulated_header(width, height))
+            verify.assert_called()
+        # One row more is rejected at the header check before verify() or load().
+        with patch.object(ImageFile.ImageFile, 'verify') as verify, \
+                patch.object(ImageFile.ImageFile, 'load') as load:
+            with self.assertRaises(ImageError):
+                validate(simulated_header(width, height + 1))
+            verify.assert_not_called()
+            load.assert_not_called()
+
+    def test_split_pixel_limits_are_inclusive_and_checked_before_decode(self):
+        # Generic cloud images and video-derived JPEGs keep the 40 MP limit.
+        self.assert_pixel_boundary(validate_image, 8000, 5000)
+        self.assert_pixel_boundary(validate_video_jpeg, 8000, 5000)
+        # Native SD photo originals may reach 60 MP.
+        self.assert_pixel_boundary(validate_original, 10000, 6000)
+        # Only the internally rendered footer copy may reach 66 MP.
+        self.assert_pixel_boundary(validate_footer_copy, 11000, 6000)
+
+    def test_sd_original_above_60mp_is_refused_even_below_66mp(self):
+        # 66 MP is never an input limit: the SD original checker refuses it while
+        # the footer-copy checker accepts the same geometry.
+        data = simulated_header(11000, 6000)
+        with patch.object(ImageFile.ImageFile, 'verify') as verify:
+            with self.assertRaises(ImageError):
+                validate_original(data)
+            verify.assert_not_called()
+        with patch.object(ImageFile.ImageFile, 'verify') as verify:
+            with self.assertRaises(ImageError):
+                validate_footer_copy(data)
+            verify.assert_called()
+
+    def test_limits_are_inclusive_at_a_small_local_boundary(self):
+        # A real 12x8 = 96 pixel image pins the exact comparison for each caller.
+        data = fixture()
+        for validate, constant in ((validate_image, 'MAX_PIXELS'),
+                                   (validate_video_jpeg, 'MAX_PIXELS'),
+                                   (validate_original, 'MAX_SD_PIXELS'),
+                                   (validate_footer_copy, 'MAX_FOOTER_PIXELS')):
+            with self.subTest(validate=validate.__name__):
+                with patch(f'trailcam_smtp_bridge.cloud_image.{constant}', 96):
+                    self.assertEqual(validate(data)[1:], (12, 8))
+                with patch(f'trailcam_smtp_bridge.cloud_image.{constant}', 95):
+                    with self.assertRaises(ImageError):
+                        validate(data)
 
     async def test_http_download_valid_content_and_no_overwrite(self):
         item = {'et_utc': 2, 'img_url': 'http://new.example.invalid/a?sig=a%2B'}

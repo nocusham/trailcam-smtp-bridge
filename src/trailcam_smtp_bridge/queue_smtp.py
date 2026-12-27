@@ -20,7 +20,7 @@ from trailcam_smtp_bridge.image_footer import FooterBatch
 from trailcam_smtp_bridge.mail_i18n import (
     DEFAULT_MAIL_LANGUAGE, mail_catalog, parse_mail_language,
 )
-from trailcam_smtp_bridge.mail_message import mail_heading
+from trailcam_smtp_bridge.mail_message import load_video_jpeg, mail_heading
 from trailcam_smtp_bridge.mail_subject import DEFAULT_TIMEZONE, camera_subject
 from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
 from trailcam_smtp_bridge.safe_diagnostics import (
@@ -153,7 +153,7 @@ def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None, *, ro
 def prepare(row, load_image, build_message, sender, recipient, *, camera_name=None,
             observation=None, timezone=DEFAULT_TIMEZONE, footer=None,
             video_receipts=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES,
-            mail_language=DEFAULT_MAIL_LANGUAGE):
+            mail_language=DEFAULT_MAIL_LANGUAGE, load_video=None):
     parse_mail_language(mail_language)
     uid, ident, stamp, raw, sd, path, digest, size, width, height = row
     event = json.loads(raw)
@@ -163,7 +163,8 @@ def prepare(row, load_image, build_message, sender, recipient, *, camera_name=No
             raise DeliveryError('Missing or inconsistent video-derived receipt or event metadata')
         vd = event['video_derived']
         _validate_video_metadata(vd)
-        image = load_image(Path(path))
+        # Video-derived base JPEGs keep the 40 MP limit even through the shared loader.
+        image = (load_video or load_video_jpeg)(Path(path))
         data, ext, w, h, filename = image
         if (ext != 'jpg' or (hashlib.sha256(data).hexdigest(), len(data), w, h)
                 != (digest, size, width, height)):

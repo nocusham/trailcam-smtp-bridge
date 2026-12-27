@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from tests.route_fixtures import seed, initialize
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 from PIL import Image
@@ -34,11 +35,16 @@ class HistorySendTests(unittest.TestCase):
         self.send=Mock()
         self.sleeps=0
 
-    def add(self,ident,stamp,state='pending',*,padding=0):
+    def add(self,ident,stamp,state='pending',*,padding=0,size=(12,8),orientation=None):
         folder=self.root/ident
         folder.mkdir()
         path=folder/'original.jpg'
-        Image.new('RGB',(12,8)).save(path,'JPEG')
+        save_kwargs={}
+        if orientation is not None:
+            exif=Image.Exif()
+            exif[274]=orientation
+            save_kwargs['exif']=exif
+        Image.new('RGB',size).save(path,'JPEG',**save_kwargs)
         if padding:
             with path.open('ab') as out:
                 out.write(bytes(padding))
@@ -49,7 +55,7 @@ class HistorySendTests(unittest.TestCase):
                 seed(self.db, 'ucon:a', ident, stamp, state, json.dumps(meta))
         rec=dict(camera_uid='ucon:a',itemid=ident,et_utc=stamp,prior_state=state,metadata=meta,
                  sd_time=stamp,file=path.relative_to(self.root).as_posix(),
-                 sha256=hashlib.sha256(data).hexdigest(),size=len(data),width=12,height=8)
+                 sha256=hashlib.sha256(data).hexdigest(),size=len(data),width=size[0],height=size[1])
         with (self.root/'manifest.jsonl').open('a') as out:
             out.write(json.dumps(rec)+'\n')
         return path
@@ -219,6 +225,41 @@ class HistorySendTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT itemid, accepted_utc FROM historical_deliveries').fetchall(),
                          [('b', self.now)])
         self.assertFalse(camera_uncertain(self.db, 'ucon:a'))
+
+    def test_historical_send_with_oriented_footer_copy_and_unchanged_export(self):
+        from dataclasses import replace
+        from trailcam_smtp_bridge.camera_smtp import ImageFooter
+        self.profile = replace(self.profile, timezone='UTC',
+                               image_footer=ImageFooter(enabled=True, timezone='UTC'))
+        path = self.add('a', 100, size=(640, 480), orientation=6)
+        original_bytes = path.read_bytes()
+        self.assertEqual(self.run_send(), 0)
+        self.send.assert_called_once()
+        part, = self.send.call_args.args[0].iter_attachments()
+        payload = part.get_payload(decode=True)
+        self.assertNotEqual(payload, original_bytes)
+        self.assertEqual(part.get_filename(), 'original.jpg')
+        with Image.open(BytesIO(payload)) as im:
+            self.assertEqual(im.size, (480, 665))
+            self.assertIsNone(im.getexif().get(274))
+        # The private export original stays byte-identical and unrotated.
+        self.assertEqual(path.read_bytes(), original_bytes)
+        raw, = self.db.execute('SELECT route_json FROM historical_deliveries').fetchone()
+        entry, = json.loads(raw)['image_footer']['attachments']
+        self.assertEqual(entry['sha256'], hashlib.sha256(payload).hexdigest())
+        self.assertEqual((entry['width'], entry['height'], entry['size']), (480, 665, len(payload)))
+
+    def test_historical_invalid_orientation_skips_the_footer_route(self):
+        from dataclasses import replace
+        from trailcam_smtp_bridge.camera_smtp import ImageFooter
+        self.profile = replace(self.profile, timezone='UTC',
+                               image_footer=ImageFooter(enabled=True, timezone='UTC'))
+        self.add('a', 100, size=(640, 480), orientation=9)
+        warnings = []
+        self.assertEqual(self.run_send(emit=warnings.append), 1)
+        self.send.assert_not_called()
+        self.assertTrue(any('category=footer_orientation' in line for line in warnings))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM historical_deliveries').fetchone(), (0,))
 
     def test_history_plain_auth_preflight_and_delivery(self):
         from dataclasses import replace
