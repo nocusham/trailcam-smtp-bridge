@@ -1,10 +1,12 @@
 # Public configuration templates
 
+See [Configuration](../docs/en/CONFIGURATION.md) or [Konfiguration](../docs/de/CONFIGURATION.md) for provider credentials, routes, video, alerts and the offline preflight.
+
 | Template | Installed private path | Usual checkout path |
 | --- | --- | --- |
 | [config.example.toml](config.example.toml) | `config/config.toml` | `config.local.toml` |
 | [.env.example](.env.example) | `config/.env` | `.env` |
 
-The development installer creates the installed pair for a fresh target. Edit private copies as the application owner. Replace example UIDs, addresses and password references before use. Keep existing private files when updating, and protect the secret file according to the [credential rules](../docs/CREDENTIALS.md).
+The installer creates both private files. Edit them as the owner, keep them at `0600` and preserve them across updates. Installed code has no implicit `.env` path. The unit sets `TRAILCAM_SECRETS_FILE`. Set it explicitly for manual worker runs. See the [credential rules](../docs/en/CONFIGURATION.md#credentials).
 
-The template keeps clean, uncommented TOML blocks at the top above a `# Reference: Configuration Options` appendix at the bottom. It contains compact global sections plus three camera examples: an enabled single-route Ucon starter (`ucon-camera-1`), a disabled dual-route Ucon example (`ucon-camera-2`, private STARTTLS archive plus Revierwelt footer), and a disabled dual-route UBox example (`ubox-camera-1`) with `[cameras.video_jpeg]` defaults. Edit private copies as the application owner, and keep `enabled = false` until placeholders are replaced. The example disables alert mail. Retention is enabled by default, and the normal worker can prune telemetry even without image sending. The [configuration reference](../docs/CONFIGURATION.md) describes parser behavior and how CLI options override the examples.
+The TOML starts with global settings, one enabled Ucon starter and disabled dual-route Ucon and UBox examples. Replace or disable the starter before use. Review placeholders, clock zones and recipients before enabling further cameras. Alerts default to off. Retention defaults to on. The parser reference follows the example blocks.

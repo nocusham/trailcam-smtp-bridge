@@ -4,7 +4,7 @@ This test follows one motion-triggered DL04 original to a TLS test inbox and che
 
 ## Prepare the test installation
 
-Install the verified development ZIP on a separate Linux test system and record the source commit and ZIP SHA-256. Use one DL04 in photo mode and a private installation. Configure its approved test SMTP route with `mode = "single"`, `limit = 1`, `security = "tls"`, and `[retention]` with `enabled = false`. Put the Ucon and SMTP credentials in the private `config/.env`. Use one worker for the camera during the test. [Installation](../../deploy/README.md#development-bundle) · [SMTP configuration](../CONFIGURATION.md#camera-smtp) · [Credentials](../CREDENTIALS.md)
+Install the verified development ZIP on a separate Linux test system and record the source commit and ZIP SHA-256. Use one DL04 in photo mode and a private installation. Configure its approved test SMTP route with `mode = "single"`, `limit = 1`, `security = "tls"`, and `[retention]` with `enabled = false`. Put the Ucon and SMTP credentials in the private `config/.env`. Use one worker for the camera during the test. [Installation](../../deploy/README.md#development-bundle) · [SMTP configuration](../en/CONFIGURATION.md#named-smtp-routes) · [Credentials](../en/CONFIGURATION.md#credentials)
 
 Open Bash in the installation directory. The following block creates a fresh queue and media directory for this attempt and initializes the cloud cursor.
 
@@ -38,7 +38,7 @@ worker --cycles 1
 3. Run `worker --send --cycles 1`. Check that `delivery` returns one accepted receipt. Run `sql 'SELECT sha256 FROM downloads;'` and compare the value with the SHA-256 of the JPEG saved from the test inbox. Record the `delivery` output.
 4. Once the SMTP pacing interval has elapsed, run `worker --send --cycles 1` again with the same queue. Check that `delivery` returns the same receipt and last SMTP attempt timestamp and that the inbox contains one message for the test photo.
 
-Record the candidate, capture time, attachment match and restart outcome. An `ambiguous` download result indicates multiple possible SD matches for the queued photo. Resolve the matching issue before sending. Use the [delivery resolver](../SERVICE.md#historical-delivery-and-resolution) to investigate uncertain SMTP acceptance before a further send attempt.
+Record the candidate, capture time, attachment match and restart outcome. An `ambiguous` download result indicates multiple possible SD matches for the queued photo. Resolve the matching issue before sending. Use the [delivery resolver](../en/OPERATIONS.md#uncertain-deliveries) to investigate uncertain SMTP acceptance before a further send attempt.
 
 ## Offline verification
 

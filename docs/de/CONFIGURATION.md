@@ -1,0 +1,158 @@
+[English](../en/CONFIGURATION.md) | Deutsch
+
+# Konfiguration
+
+Bearbeite `$INSTALL/config/config.toml` und `$INSTALL/config/.env` mit dem Installationskonto. Belasse beide Dateien auf `0600` und halte sie aus Git, Protokollen und Supportanfragen heraus. Die [TOML-Vorlage](../../config/config.example.toml) beginnt mit einem **aktivierten Beispiel**. Ersetze oder deaktiviere es vor der ersten Abfrage. In der [Vorlage für Zugangsdaten](../../config/.env.example) findest du die Schlüssel für die einzelnen Konten.
+
+## Zugangsdaten
+
+Schreibe in `config/.env` je Zeile ein `KEY=value` in UTF-8. Alles nach dem ersten `=` gehört wörtlich zum Wert. Kommentare stehen in eigenen Zeilen. Verwende weder `export` noch Anführungszeichen, Variablenersetzung oder Shell-Ausdrücke. Lade die Datei nie mit `source` und veröffentliche sie nicht. Die Datei muss dem ausführenden Konto gehören, regulär und höchstens 64 KiB groß sein. Zulässig sind `0600` und schreibgeschützt `0400`. Symbolische Links, fehlerhafte Zeilen und doppelte Schlüssel werden abgelehnt.
+
+| Schlüssel in `config/.env` | Verwendung |
+| --- | --- |
+| `UCON_ACCOUNT`, `UCON_PASSWORD` | Ucon-Geräteliste, aktive Ucon-Kameras und historische Ucon-Aufnahmen |
+| `UBOX_ACCOUNT`, `UBOX_PASSWORD` | UBox-Geräteliste und aktive UBox-Kameras |
+| `SMTP_PASSWORD` oder der in `password_env` angegebene Schlüssel | Anmeldung für die jeweilige private SMTP-Route |
+| `ALERT_SMTP_PASSWORD` | Optionales separates Konto für Warnmeldungen, sofern konfiguriert |
+
+Verwende getrennte Ucon- und UBox-Konten. Für den Mischbetrieb brauchst du beide Schlüsselpaare. Greife pro Konto immer nur mit einem Client zu. Schließe während des Betriebs die Handy-App und stoppe den Dienst vor manuellen Kontozugriffen.
+
+Das installierte Wheel hat **keinen voreingestellten `.env`-Pfad**. Die erzeugte systemd-Unit setzt `TRAILCAM_SECRETS_FILE` auf den absoluten Dateipfad. Verwende bei manuellen Aufrufen `export TRAILCAM_SECRETS_FILE="$INSTALL/config/.env"`. Bei `devices` und `video-jpeg` hat `--secrets-file` Vorrang. Die frühere Variable `UCON_SECRETS_FILE` wird ignoriert. Nur beim Start aus dem Quellcode kommt die `.env` im Wurzelverzeichnis des Repositorys als Vorgabe infrage.
+
+Eine ausdrücklich gewählte Datei muss existieren. Auch leere Werte in der Datei haben Vorrang vor Umgebungsvariablen. Fehlende Schlüssel können im normalen Betrieb aus der Prozessumgebung kommen. `devices` kann fehlende Kontodaten am Terminal abfragen. Die [Offline-Prüfung](#konfiguration-offline-prüfen) erwartet alle benötigten Zugangsdaten in der Datei.
+
+## Globale Einstellungen
+
+### Zeitzone für Fotomails
+
+Setze `timezone = "Europe/Berlin"` (Vorgabe) **vor die erste Tabelle**. Diese IANA-Zeitzone gilt für die Aufnahmezeit in Betreff und Nachricht sowie für den Messzeitpunkt des Empfangssignals im Text. Der Parser lehnt `mail.timezone` und unbekannte Tabellen wie `[retry]` ab. Verwende die folgenden Einstellungen.
+
+### Warnmeldungen
+
+Setze in `[alerts]` die Option `enabled = true` und starte den Dienst mit `--send-alerts`. Richte unter `[alerts.smtp]` ein eigenes Konto mit `host`, `port`, `from` und `to` ein. Für die Anmeldung kommen `username` und `password_env` hinzu. Erlaubt sind nur `security = "starttls"` (587) oder `"tls"` (implizites SSL/TLS, 465) mit Zertifikatsprüfung. Revierwelt ist als Ziel ausgeschlossen. Der Betreff beginnt mit `Wildkamera: ...`.
+
+- Für Anmelde- und API-Fehler je Anbieter gelten standardmäßig `login_minutes = 15` und `api_minutes = 30`. Eine bestätigte Anmeldesperre bleibt auch ohne weitere Versuche bestehen.
+- Wiederholte Fehler beim Herunterladen oder Dekodieren müssen sich über `camera_hours = 24` erstrecken. Eine erfolgreiche UBox-Suche auf der SD-Karte beendet die Störung auch ohne Treffer. Eine reine Cloud-Abfrage ohne neue Aktivität reicht dafür nicht.
+- Mit `inactivity_warning = true` im Kameraprofil erhältst du nach `inactivity_days = 7` Tagen (1–365) eine Warnung. Dafür muss ein aktueller Aktivitätswert aus der Cloud vorliegen. Inaktivität allein belegt keinen Ausfall.
+- `repeat_hours = 24` legt den Abstand zwischen Erinnerungen fest. `retry_minutes = 60` gilt bei gescheitertem Versand mit eindeutigem Ergebnis. `recovery = true` erlaubt eine Entwarnung für eine gemeldete Störung. Bei unklarem Versandstatus wird die Entwarnung nicht wiederholt.
+
+Prüfe die Einstellungen lokal mit `"$INSTALL/.venv/bin/python" -m trailcam_smtp_bridge.health_alerts --config "$INSTALL/config/config.toml"`. Mit `--send-test` versendet das aktivierte Konto eine echte Testnachricht.
+
+### Wiederholungen und Protokolle
+
+| Abschnitt | Vorgaben und Wirkung |
+| --- | --- |
+| `[download_retry]` | `initial_minutes = 5`, `max_minutes = 360`. Die Wartezeit verdoppelt sich bis zur Obergrenze. UBox beginnt mit dem doppelten Anfangswert. |
+| `[smtp_pacing]` | `interval_seconds = 30` zwischen SMTP-Versuchen der gesamten Warteschlange einschließlich Warnmeldungen. Der Abstand gilt über Neustarts hinweg und ist unabhängig von `--interval`. |
+| `[logging]` | `max_mib = 5`, `backups = 5`, `retention_days = 30` für die optionale private Datei unter `--log-file`. Die Unit nutzt standardmäßig journald. `--log-level DEBUG` erfordert eine Datei. |
+
+### Aufbewahrung
+
+Unter `[retention]` gilt standardmäßig `enabled = true`. Die Bereinigung von Bildern und Ereignissen läuft mit `--send` oder `--cleanup`. Bei ausgeschalteter Bereinigung ist `--cleanup` unzulässig.
+
+- `automatic_days = 90` begrenzt die automatische Erfassung, den Download und den Versand nach Aufnahmealter, auch bei deaktivierter Bereinigung. Bei der Bereinigung verfallen ältere offene Aufträge einschließlich pausierter Routen. Auch sicher unversendete Bilder können verfallen. Bei unklarem Versand oder einer Größensperre bleiben die Belege geschützt.
+- Die Bereinigung prüft das verwaltete Original oder Basis-JPEG und wartet, bis alle Routen abgeschlossen oder abgelaufen sind. Die Frist `sent_image_hours = 24` aus der Vorlage beginnt mit der **letzten** SMTP-Annahme, auch bei erneutem Versand. Verwende entweder Stunden oder die ältere Angabe `days` (Vorgabe 1). Manuelle Exporte bleiben separat.
+- `metadata_days = 90` zählt ab Aufnahme, `delivery_receipt_days = 90` ab Annahme. `incomplete_days = 7` gilt für registrierte unvollständige Versuche. Der Schutz benötigter Belege bleibt bestehen.
+- `telemetry_days = 90` begrenzt den Messverlauf. Die Bereinigung läuft beim Start und danach stündlich, unabhängig von der Bildbereinigung und `retention.enabled`.
+
+## Kameraprofile
+
+Beginne mit [`devices --toml`](INSTALLATION.md#kameras-und-uids-ermitteln). Setze in jedem `[[cameras]]`-Block ausdrücklich `name`, `provider`, `uid` und `enabled`. Auch bei deaktivierten Profilen sind nur `provider = "ucon"` und `provider = "ubox"` zulässig. Der Alias muss eindeutig sein (1–64 ASCII-Buchstaben, Ziffern, `_` oder `-`). Die UID muss je Anbieter eindeutig sein. Ohne Angabe gilt `enabled = true`. Der Dienst benötigt mindestens eine aktive Kamera.
+
+Dieses Beispiel bleibt deaktiviert, bis du die Platzhalter ersetzt, die Uhr geprüft und die Kamera aktiviert hast. Bearbeite bestehende Tabellen direkt.
+
+```toml
+[[cameras]]
+name = "REPLACE_WITH_ALIAS"
+provider = "ucon"
+uid = "REPLACE_WITH_CAMERA_UID"
+enabled = false
+
+[cameras.download]
+reader = "native"
+camera_timezone = "Europe/Berlin"
+
+[[cameras.smtp_routes]]
+name = "archive"
+host = "smtp.example.invalid"
+port = 587
+security = "starttls"
+from = "sender@example.invalid"
+to = "archive@example.invalid"
+username = "sender@example.invalid"
+password_env = "SMTP_PASSWORD"
+mode = "single"
+max_message_bytes = 10485760
+```
+
+Jede aktive Kamera braucht unter `[cameras.download]` den Eintrag `reader = "native"` und die **tatsächliche IANA-Zeitzone der Kamerauhr**. Prüfe diese gesondert. Die Zeitzone der Fotomails und `history --tz` ersetzen sie nicht. Ändere alte SDK-Einstellungen von Hand.
+
+### Ucon-Fotos
+
+Stelle die DEATTI DL04 auf Fotomodus. Der native Leser prüft den Aufnahmemodus während der Verbindung, ohne ihn zu ändern, und warnt bei `capture_mode=video`. Mehrdeutige SD-Treffer, doppelte Ortszeiten bei der Zeitumstellung oder abweichende Dateinamen stoppen den Lesevorgang. Siehe [Zeitpunkt des Versands](OPERATIONS.md#dl04-downloads).
+
+Pro Kamera und Durchlauf lädt der Dienst höchstens ein Original oder einen Clip. Bei `history --download` hat `--batch-limit` Vorrang vor `batch_limit` in `[cameras.download]` und danach vor `batch_limit` in `[download]` (Vorgabe 3, Bereich 1–100). Überschreitet die Zahl der nötigen Downloads die Grenze, bricht der Export vor dem Wecken der Kamera ab.
+
+### UBox-PIR-Clips
+
+Wähle bei XEGA XG-23 und WOLFANG WT08 die bewegungsgesteuerte PIR-Videoaufnahme. Unterstützt werden **5 s / 10 s / 20 s**. Für zwei Einzelbilder und schwachen 4G-Empfang empfehlen wir **10 s**. **24/7-Daueraufnahme (*Vollzeitvideo*) wird nicht unterstützt.** Lange Abschnitte können die Grenzen von 1.800 dekodierten Bildern, 32 MiB oder 45 s Übertragungszeit überschreiten.
+
+Der erste Wert von `latest_active_utc` dient als Ausgangswert. Passive Abfragen und Neustarts ohne ausstehende Aufträge wecken die Kamera nicht. Mit `--download` kann neue Aktivität oder ein Rückstand eine begrenzte P4P-Sitzung für einen einzelnen Clip auslösen. Der Dienst schließt die Relay-Verbindung vor dem Start von FFmpeg und entfernt anschließend die temporäre MP4-Datei.
+
+`SELF_ACTIVITY_GRACE_S = 30` Sekunden filtert Meldungen, die durch die eigene Verbindung entstehen. Für Bewegungen in diesem Zeitfenster kann der nächste Auslöser nötig sein. In den [Praxistests](../development/TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26) kam beim Wechsel in den 4G-Ruhezustand nach etwa 80–110 s eine verspätete Meldung. Sie löste je Download höchstens eine zusätzliche begrenzte SD-Abfrage ohne Treffer aus. Die Kameras wurden nicht fortlaufend geweckt.
+
+### JPEGs aus Videos
+
+Die automatische UBox-Verarbeitung und der manuelle Befehl [`video-jpeg`](OPERATIONS.md#videos-manuell-umwandeln) nutzen `[cameras.video_jpeg]`. Explizite Befehlsoptionen überschreiben die Vorgaben für einen Aufruf.
+
+| Schlüssel und Vorgaben | Wirkung |
+| --- | --- |
+| `max_panels = 2`, `separator_px = 4` | 1–3 Bilder in voller Auflösung chronologisch untereinander, mit einem schwarzen Trennstreifen von 2–4 Pixeln. |
+| `min_score = 0.003`, `secondary_min_ratio = 0.25` | Erfordern zusammenhängende Bewegung und für weitere Bilder eine ausreichende Stärke im Verhältnis zum ersten Treffer. |
+| `min_separation_s = 2.0`, `warmup_frames = 2` | Legen den Mindestabstand zwischen Bewegungsspitzen und die Zahl der anfangs übersprungenen Bilder fest. |
+| `target_mime_bytes = 7340032` | Die vollständig kodierte MIME-Nachricht bleibt standardmäßig **< 7 MiB**, einschließlich Kopfzeilen, Text, Base64 und Fußzeile. |
+| `initial_quality = 85`, `quality_step = 8`, `min_quality = 35` | Die JPEG-Qualität sinkt in Schritten von 8 bis zum Mindestwert 35. Nach jeder Kodierung wird die gesamte Nachricht gemessen. |
+
+Jeder Clip ergibt ein JPEG in einer eigenen E-Mail, auch bei gebündeltem Versand. Siehe [Praxistests zum Videoversand](../development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25). Ohne eindeutige Bewegung wählt der Dienst ein brauchbares Einzelbild. Bei einem Dekodierfehler entfällt der Versand. Automatische Anhänge heißen `YYYYMMDD_HHMMSS_<alias>_video.jpg`. Die Nachricht trägt die Kopfzeile `X-Trailcam-Source-Kind: video-derived`.
+
+## Benannte SMTP-Routen
+
+Lege für jedes Ziel einen Block `[[cameras.smtp_routes]]` an, auch bei nur einem Postfach. Jede Kamera braucht eine Route, jede aktive Kamera mindestens eine aktive Route. Der Betreff von Fotomails beginnt mit `Wildkamera <name> - ...` und enthält die Aufnahmezeit.
+
+| Schlüssel | Regeln |
+| --- | --- |
+| `name`, `enabled` | Eindeutiger Routenname je Kamera mit denselben Zeichenregeln wie der Alias. Standardmäßig aktiviert. |
+| `host`, `port`, `security` | Server ohne URL-Schema, Port 1–65535. Verwende `"starttls"` (Vorgabe 587), `"tls"` für implizites SSL/TLS (465) oder `"none"` für unverschlüsseltes SMTP (25). Die Werte `"ssl"` und `"plain"` sind ungültig. |
+| `from`, `to` | Verwende `from` für den Absender und `to` für den Empfänger, jeweils eine Adresse ohne Anzeigenamen. Doppelte Empfänger innerhalb einer Kamera werden unabhängig von Groß- und Kleinschreibung auch bei deaktivierten Routen abgelehnt. |
+| `username`, `password_env` | Für private Konten mit Zertifikatsprüfung beide angeben. Ohne Anmeldung beide weglassen. Nur beim öffentlichen Revierwelt-Konto aus der Vorlage ist ein direktes `password` zulässig. |
+| `mode`, `limit` | Standard ist `"single"`. `"grouped"` bündelt Originale einer Kamera bis `limit` (Vorgabe 3, Bereich 1–10). Die praktische Abnahme des gebündelten Versands steht noch aus. |
+| `max_message_bytes` | Standardmäßig **10 MiB = 10.485.760 Byte** für die gesamte kodierte Nachricht. Für das Original-JPEG gilt separat eine Grenze von 16 MiB. Eine kleinere vom Server gemeldete `SIZE`-Grenze gilt ebenfalls. |
+
+### Revierwelt
+
+Übernimm die Revierwelt-Route aus der öffentlichen Vorlage und setze deine Geräteadresse ein. Port **5025** verwendet `security = "none"` und überträgt **Fotos und Metadaten unverschlüsselt**. Auf Port 5465 [schlug die TLS-Zertifikatsprüfung fehl](../development/REVIERWELT_PORT_5465_TEST_REPORT.md). Lass die Zertifikatsprüfung eingeschaltet. Für `@revierwelt.de` lehnt der Parser `mode = "grouped"` ab.
+
+Nutze für getrennte Geräte unterschiedliche Empfänger. Mehrere Kameras dürfen dieselbe `@revierwelt.de`-Adresse verwenden. Beim Start nennt `warn_shared_revierwelt` für aktive Routen nur die Paare `<camera>/<route>` und lässt die Adresse weg. Aktiviere die [Bildfußzeile](#bildfußzeile), damit du die Kameras auf einem gemeinsamen Gerät unterscheiden kannst.
+
+### Routen ändern
+
+Bei der ersten Erfassung speichert der Dienst die aktiven Routennamen und Empfänger für jedes Ereignis. Ein Routenname bleibt auch nach der Bereinigung an sein Postfach gebunden. Verwende für ein neues Postfach einen neuen Namen. Neue Routen gelten für neue Ereignisse. Umbenennen oder Deaktivieren pausiert alte Aufträge, deren Frist weiterläuft. Stelle zur Fortsetzung vor Ablauf den ursprünglichen Namen und Empfänger wieder her. Änderungen an Server, Port oder Verschlüsselung gelten für künftige Versuche. Bei einem neuen Namen für dasselbe Postfach bleiben frühere Annahmen und ungeklärte Versuche berücksichtigt.
+
+## Bildfußzeile
+
+Setze `enabled = true` unter `[cameras.image_footer]` oder gezielt unter `[cameras.smtp_routes.image_footer]` bei einer Route. Standardmäßig ist die Fußzeile aus. Jede Route erbt fehlende Felder einzeln. Für die optionale `timezone` gilt die Reihenfolge Route, Kamerafußzeile, `camera_timezone` und globale Zeitzone.
+
+Der Streifen unter dem vollständigen Bild zeigt Alias, Aufnahmezeit, Akkustand zum Ereignis (bei UBox aus den Gerätedaten) und den letzten Signalwert im Originalformat. Fehlende Werte erscheinen als `-`. Der Mailtext nennt den Messzeitpunkt des Signals separat. Der Dienst aktualisiert die Messwerte für beide Anbieter. In `camera_telemetry_history` wird je Kamera höchstens eine Probe alle 900 Sekunden gespeichert, auch über Neustarts hinweg.
+
+Lokale Originale und Basis-JPEGs bleiben bytegenau erhalten. Die Versandkopie darf einschließlich Fußzeile höchstens 40 Millionen Pixel haben. Bei gedrehter oder gespiegelter EXIF-Ausrichtung lässt sich keine Fußzeile anfügen. Bei Fehlern mit der Bildausrichtung, Darstellung oder Prüfung bleibt die betroffene Nachricht unversendet. Nach fünf Minuten versucht der Dienst die Aufbereitung erneut, ohne das Bild neu herunterzuladen oder die Fußzeile stillschweigend wegzulassen.
+
+## Konfiguration offline prüfen
+
+Führe den Befehl im passenden Quellverzeichnis mit dem installierten Interpreter und dem Pfad `INSTALL` aus der [Installation](INSTALLATION.md) aus.
+
+```bash
+PYTHONPATH="$PWD/src" "$INSTALL/.venv/bin/python" -B deploy/config_compatibility.py \
+    --config "$INSTALL/config/config.toml" --secrets "$INSTALL/config/.env"
+```
+
+Die Prüfung kontrolliert Syntax, Profile und erforderliche Dateieinträge ohne Schreibzugriff auf die Warteschlange oder Netzwerkverkehr. Ob die Kennwörter stimmen und die Zustellung funktioniert, zeigt erst der Betrieb. Beginne mit einem [Testlauf im Vordergrund](OPERATIONS.md#testlauf-und-dauerbetrieb).
