@@ -46,18 +46,17 @@ class RuntimeBoundaryTests(unittest.TestCase):
                     unexpected.append(f'{path.relative_to(root).as_posix()}:{node.lineno}')
         self.assertEqual(unexpected, [])
 
-    def test_legacy_probe_imports_share_tool_modules(self):
+    def test_probe_modules_resolve_under_tools(self):
         import importlib
 
+        tools = Path(__file__).resolve().parents[1] / 'tools'
         for name in ('probe', 'cloud_probe', 'smtp_probe'):
             with self.subTest(name=name):
-                legacy = importlib.import_module(name)
                 tool = importlib.import_module(f'tools.{name}')
-                self.assertIs(legacy, tool)
-                self.assertEqual(Path(tool.__file__).parent.name, 'tools')
+                self.assertEqual(Path(tool.__file__).resolve(), tools / f'{name}.py')
 
     def test_smtp_probe_reexports_shared_settings_reader(self):
-        import smtp_probe
+        from tools import smtp_probe
 
         self.assertIs(smtp_probe.read_smtp_settings, read_smtp_settings)
 

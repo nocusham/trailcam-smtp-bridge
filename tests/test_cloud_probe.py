@@ -5,7 +5,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 import httpx
-from cloud_probe import query_events, summarize, ApiError, describe_fields, print_event_schema
+from tools.cloud_probe import query_events, summarize, ApiError, describe_fields, print_event_schema
 from contextlib import redirect_stdout
 from io import StringIO
 

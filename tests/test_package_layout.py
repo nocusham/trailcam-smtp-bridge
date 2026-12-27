@@ -1,5 +1,4 @@
 """Regression checks for the src layout and source/installed credentials."""
-import importlib
 import os
 from pathlib import Path
 import subprocess
@@ -9,7 +8,6 @@ import unittest
 from unittest.mock import patch
 
 from trailcam_smtp_bridge.local_credentials import _default_secret_path, read_secret_values
-from tests.test_cli_help import normalized_help
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,11 +34,8 @@ class PackageLayoutTests(unittest.TestCase):
                 self.assertEqual(read_secret_values({}, path=accidental),
                                  {'UCON_ACCOUNT': 'unexpected'})
 
-    def test_legacy_runtime_module_identity(self):
-        for name in CLI:
-            with self.subTest(name=name):
-                self.assertIs(importlib.import_module(name),
-                              importlib.import_module(f'{PACKAGE}.{name}'))
+    def test_no_root_python_files(self):
+        self.assertEqual(list(ROOT.glob('*.py')), [])
 
     def test_package_imports_without_repository_root(self):
         modules = sorted(path.stem for path in (ROOT / 'src' / PACKAGE).glob('*.py')
@@ -59,21 +54,17 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertEqual(result.stdout, '')
         self.assertEqual(result.stderr, '')
 
-    def test_runtime_module_help_matches_legacy(self):
+    def test_runtime_module_help(self):
         env = dict(os.environ, COLUMNS='100', PYTHONPATH=str(ROOT / 'src'),
                    PYTHONDONTWRITEBYTECODE='1')
         for name in CLI:
             with self.subTest(name=name):
-                legacy = subprocess.run(
-                    [sys.executable, f'{name}.py', '--help'], cwd=ROOT,
-                    env=env, capture_output=True, text=True, check=True, timeout=15)
                 module = subprocess.run(
                     [sys.executable, '-m', f'{PACKAGE}.{name}', '--help'], cwd=ROOT,
                     env=env, capture_output=True, text=True, check=True, timeout=15)
-                self.assertEqual(legacy.stderr, '')
                 self.assertEqual(module.stderr, '')
-                self.assertEqual(normalized_help(legacy.stdout, name, namespace=PACKAGE),
-                                 normalized_help(module.stdout, name, namespace=PACKAGE))
+                self.assertTrue(module.stdout.startswith('usage: '))
+                self.assertIn('--help', module.stdout)
 
 
 if __name__ == '__main__':
