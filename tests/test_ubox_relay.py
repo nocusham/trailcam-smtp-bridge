@@ -7,9 +7,9 @@ from dataclasses import asdict, replace
 from ipaddress import IPv4Address
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.camera import CameraError, Reason, Recording, Stage
-from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.camera import dl04_sd, p4p_relay, ubox_relay as relay
+from trailcam_smtp_bridge.camera import CameraError, Reason, Recording, Stage
+from trailcam_smtp_bridge.camera import _p4p as wire
+from trailcam_smtp_bridge.camera import dl04_sd, p4p_relay, ubox_relay as relay
 from .test_dl04_relay import Clock, CONV, access_body, frame
 from .test_dl04_sd import ListRelay, page
 

@@ -11,9 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.download_retry import RetryPolicy, init_retry
-from ucon_trailcam_smtp.health_alerts import AlertSettings
-from ucon_trailcam_smtp.trailcam_service import download_one
+from trailcam_smtp_bridge.download_retry import RetryPolicy, init_retry
+from trailcam_smtp_bridge.health_alerts import AlertSettings
+from trailcam_smtp_bridge.trailcam_service import download_one
 
 
 class ServiceRetryLoggingTests(unittest.TestCase):
@@ -45,8 +45,8 @@ class ServiceRetryLoggingTests(unittest.TestCase):
 
     def run_download(self, download):
         with (redirect_stdout(self.out), redirect_stderr(self.err),
-              patch('ucon_trailcam_smtp.native_download.download_pending', side_effect=download),
-              patch('ucon_trailcam_smtp.trailcam_service.time.time',return_value=self.now)):
+              patch('trailcam_smtp_bridge.native_download.download_pending', side_effect=download),
+              patch('trailcam_smtp_bridge.trailcam_service.time.time',return_value=self.now)):
             return asyncio.run(download_one(self.db,self.args,self.profile,self.devices,
                                             self.policy,self.settings))
 

@@ -22,20 +22,20 @@ class ReleaseBundleTests(unittest.TestCase):
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('synthetic public fixture\n')
-        module = self.source / 'src/ucon_trailcam_smtp/__init__.py'
+        module = self.source / 'src/trailcam_smtp_bridge/__init__.py'
         module.parent.mkdir(parents=True)
         module.write_text('# synthetic runtime\n')
         self.project = self.source / 'pyproject.toml'
         self.project.write_text('[project]\ndependencies = ["kcp==0.1.6"]\n')
         self.wheel = self.root / PROJECT_WHEEL
-        prefix = 'ucon_trailcam_smtp-0.0.0.dev0.dist-info/'
+        prefix = 'trailcam_smtp_bridge-0.0.0.dev0.dist-info/'
         with zipfile.ZipFile(self.wheel, 'w') as wheel:
-            wheel.writestr('ucon_trailcam_smtp/__init__.py', module.read_bytes())
-            wheel.writestr(prefix + 'METADATA', 'Name: ucon-trailcam-smtp\nVersion: 0.0.0.dev0\nRequires-Dist: kcp==0.1.6\n')
+            wheel.writestr('trailcam_smtp_bridge/__init__.py', module.read_bytes())
+            wheel.writestr(prefix + 'METADATA', 'Name: trailcam-smtp-bridge\nVersion: 0.0.0.dev0\nRequires-Dist: kcp==0.1.6\n')
             wheel.writestr(prefix + 'WHEEL', 'synthetic')
             wheel.writestr(prefix + 'RECORD', '')
             wheel.writestr(prefix + 'entry_points.txt',
-                           '[console_scripts]\nucon-trailcam-smtp = ucon_trailcam_smtp.trailcam_service:main\n')
+                           '[console_scripts]\ntrailcam-smtp-bridge = trailcam_smtp_bridge.trailcam_service:main\n')
             wheel.writestr(prefix + 'licenses/LICENSE', (self.source / 'LICENSE').read_bytes())
         self.commit = 'a' * 40
         self.bundle = self.root / 'bundle.zip'

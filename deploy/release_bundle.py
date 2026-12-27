@@ -15,7 +15,7 @@ import tempfile
 import zipfile
 
 from deploy.check_wheel import check as check_wheel
-PROJECT_WHEEL = 'ucon_trailcam_smtp-0.0.0.dev0-py3-none-any.whl'
+PROJECT_WHEEL = 'trailcam_smtp_bridge-0.0.0.dev0-py3-none-any.whl'
 
 
 FILES = (
@@ -96,7 +96,7 @@ def build_bundle(source, wheel, commit, destination):
         raise ValueError('Unexpected project wheel name')
     wheel_bytes = read_regular(wheel)
     # Source is a trusted committed export, not a live working directory.
-    package = source / 'src/ucon_trailcam_smtp'
+    package = source / 'src/trailcam_smtp_bridge'
     for path in package.rglob('*.py'):
         read_regular(path)
     check_wheel(wheel, source / 'src')

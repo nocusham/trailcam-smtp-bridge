@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from time import monotonic
 
-from ucon_trailcam_smtp.camera import (
+from trailcam_smtp_bridge.camera import (
     CameraError,
     ReadSession,
     Reason,
@@ -16,20 +16,20 @@ from ucon_trailcam_smtp.camera import (
     discover,
     select_device,
 )
-from ucon_trailcam_smtp.camera.dl04_discovery import (
+from trailcam_smtp_bridge.camera.dl04_discovery import (
     DirectoryEvidence,
     discover_relays,
     relay_address,
 )
-from ucon_trailcam_smtp.camera.dl04_metrics import Measurements, Meter
-from ucon_trailcam_smtp.camera.dl04_relay import (
+from trailcam_smtp_bridge.camera.dl04_metrics import Measurements, Meter
+from trailcam_smtp_bridge.camera.dl04_relay import (
     CaptureMode,
     DL04Reader,
     SessionEvidence,
 )
-from ucon_trailcam_smtp.camera.p4p_relay import RelayEndpoint, normalize_endpoint
-from ucon_trailcam_smtp.camera.ucon import UconAccount
-from ucon_trailcam_smtp.local_credentials import read_secret_values
+from trailcam_smtp_bridge.camera.p4p_relay import RelayEndpoint, normalize_endpoint
+from trailcam_smtp_bridge.camera.ucon import UconAccount
+from trailcam_smtp_bridge.local_credentials import read_secret_values
 
 from . import dl04_record as record
 

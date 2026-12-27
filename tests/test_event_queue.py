@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from contextlib import closing
-from ucon_trailcam_smtp.event_queue import QueueError
+from trailcam_smtp_bridge.event_queue import QueueError
 from tests.route_fixtures import ingest as ingest_events
 
 

@@ -5,9 +5,9 @@ from pathlib import Path
 from email.message import EmailMessage
 from unittest.mock import patch
 from PIL import Image
-from ucon_trailcam_smtp.camera_telemetry import CameraObservation
-from ucon_trailcam_smtp.cloud_image import ImageError, MAX_IMAGE_BYTES, MAX_ORIGINAL_BYTES
-from ucon_trailcam_smtp.mail_message import load_image, load_original, build_message, mail_heading, send_message
+from trailcam_smtp_bridge.camera_telemetry import CameraObservation
+from trailcam_smtp_bridge.cloud_image import ImageError, MAX_IMAGE_BYTES, MAX_ORIGINAL_BYTES
+from trailcam_smtp_bridge.mail_message import load_image, load_original, build_message, mail_heading, send_message
 
 
 class SmtpProbeTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class SmtpProbeTests(unittest.TestCase):
                 load_image(path)
 
     def test_starttls_before_auth_and_send(self):
-        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
+        with patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as factory:
             client = factory.return_value.__enter__.return_value
             client.send_message.return_value = {}
             send_message(object(), 'example.invalid', 587, 'starttls', 'user', 'secret')
@@ -36,7 +36,7 @@ class SmtpProbeTests(unittest.TestCase):
                              ['ehlo', 'starttls', 'ehlo', 'login', 'send_message'])
 
     def test_original_file_and_smtp_message_limits_are_independent(self):
-        from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, message_bytes
+        from trailcam_smtp_bridge.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, message_bytes
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'photo.jpg'
             Image.new('RGB', (12, 8)).save(path, 'JPEG')
@@ -57,11 +57,11 @@ class SmtpProbeTests(unittest.TestCase):
                 load_original(path)
 
     def test_advertised_size_refused_before_smtp_envelope(self):
-        from ucon_trailcam_smtp.smtp_transport import SMTPSizeLimit
+        from trailcam_smtp_bridge.smtp_transport import SMTPSizeLimit
         message = EmailMessage()
         message.set_content('Photo fixture')
         message.add_attachment(bytes(80), maintype='image', subtype='jpeg')
-        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
+        with patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as factory:
             client = factory.return_value.__enter__.return_value
             client.esmtp_features = {'size': '100'}
             with self.assertRaises(SMTPSizeLimit) as caught:
@@ -70,7 +70,7 @@ class SmtpProbeTests(unittest.TestCase):
             client.send_message.assert_not_called()
 
     def test_no_send_after_tls_failure(self):
-        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
+        with patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as factory:
             client = factory.return_value.__enter__.return_value
             client.starttls.side_effect = OSError('TLS failure')
             with self.assertRaises(OSError):
@@ -79,7 +79,7 @@ class SmtpProbeTests(unittest.TestCase):
             client.send_message.assert_not_called()
 
     def test_implicit_tls_without_auth(self):
-        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP_SSL') as factory:
+        with patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP_SSL') as factory:
             client = factory.return_value.__enter__.return_value
             client.send_message.return_value = {}
             send_message(object(), 'example.invalid', 465, 'tls')
@@ -88,7 +88,7 @@ class SmtpProbeTests(unittest.TestCase):
             client.send_message.assert_called_once()
 
     def test_plain_smtp_explicit_mode(self):
-        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
+        with patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as factory:
             client = factory.return_value.__enter__.return_value
             client.send_message.return_value = {}
             send_message(object(), 'example.invalid', 25, 'none')
@@ -100,7 +100,7 @@ class SmtpProbeTests(unittest.TestCase):
         message = EmailMessage()
         message['To'] = 'fixture@revierwelt.de'
         message.set_content('Photo fixture')
-        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
+        with patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as factory:
             for host, user, password in (
                     ('example.invalid', 'cam@revierwelt.de', 'mail'),
                     ('smtp.revierwelt.de', 'private-user', 'private-fixture'),
@@ -124,6 +124,9 @@ class SmtpProbeTests(unittest.TestCase):
         image = (data, 'jpg', 5120, 2880, 'Original Foto.jpg')
         msg = build_message('sender@example.invalid', 'recipient@example.invalid', image, event,
                             camera_name='wiese', observation=observation, sd_original=True)
+        self.assertEqual(msg['Subject'], 'Wildkamera - SMTP-Test')
+        self.assertNotIn('X-Trailcam-Source-Kind', msg)
+        self.assertTrue(mail_heading().startswith('trailcam-smtp-bridge - '))
         body = msg.get_body(preferencelist=('plain',))
         self.assertEqual(body.get_content_type(), 'text/plain')
         self.assertEqual(body['Content-Transfer-Encoding'], 'quoted-printable')

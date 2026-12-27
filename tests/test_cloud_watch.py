@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ucon_trailcam_smtp.cloud_watch import watch
+from trailcam_smtp_bridge.cloud_watch import watch
 
 
 class ApiError(Exception):

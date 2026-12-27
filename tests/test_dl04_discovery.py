@@ -6,9 +6,9 @@ from dataclasses import asdict
 from ipaddress import IPv4Address
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from ucon_trailcam_smtp.camera import CameraError
-from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.camera import dl04_discovery as directory
+from trailcam_smtp_bridge.camera import CameraError
+from trailcam_smtp_bridge.camera import _p4p as wire
+from trailcam_smtp_bridge.camera import dl04_discovery as directory
 
 UID = 'test-device'
 FIELD = wire.field(UID, 20)

@@ -1,4 +1,4 @@
-"""Offline tests for `ucon-trailcam-smtp devices`: discovery, redaction and TOML."""
+"""Offline tests for `trailcam-smtp-bridge devices`: discovery, redaction and TOML."""
 import io
 import json
 import os
@@ -12,10 +12,10 @@ from unittest.mock import patch
 
 import httpx
 
-from ucon_trailcam_smtp import devices as devices_mod
-from ucon_trailcam_smtp import trailcam_service
-from ucon_trailcam_smtp.camera import ucon_protocol as protocol
-from ucon_trailcam_smtp.camera_smtp import load_profiles
+from trailcam_smtp_bridge import devices as devices_mod
+from trailcam_smtp_bridge import trailcam_service
+from trailcam_smtp_bridge.camera import ucon_protocol as protocol
+from trailcam_smtp_bridge.camera_smtp import load_profiles
 
 
 SECRET_ACCOUNT = 'private-account@example.invalid'
@@ -104,7 +104,7 @@ class DevicesCliTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.default_env = self.root / 'missing-default.env'
         isolated = patch(
-            'ucon_trailcam_smtp.local_credentials._default_secret_path',
+            'trailcam_smtp_bridge.local_credentials._default_secret_path',
             return_value=self.default_env,
         )
         isolated.start()
@@ -408,7 +408,7 @@ class DevicesCliTests(unittest.TestCase):
     def test_secrets_file_modes_env_and_installed_layout(self):
         # Mode 0400 works even when _default_secret_path() is None (installed .venv).
         secrets_ro = self.write_secrets('readonly.env', mode=0o400)
-        with patch('ucon_trailcam_smtp.local_credentials._default_secret_path', return_value=None):
+        with patch('trailcam_smtp_bridge.local_credentials._default_secret_path', return_value=None):
             code, stdout, stderr = self.run_cli(
                 ['--secrets-file', str(secrets_ro)],
                 transport=mock_ucon_transport([login_ok(), devices_ok([])]),
@@ -417,12 +417,12 @@ class DevicesCliTests(unittest.TestCase):
         self.assertEqual(stderr, '')
         self.assertIn('0 found', stdout)
 
-        # UCON_SECRETS_FILE env var works without --secrets-file.
+        # TRAILCAM_SECRETS_FILE env var works without --secrets-file.
         secrets_env = self.write_secrets('from_env.env', mode=0o600)
         code, stdout, stderr = self.run_cli(
             [],
             transport=mock_ucon_transport([login_ok(), devices_ok([])]),
-            env={'UCON_SECRETS_FILE': str(secrets_env)},
+            env={'TRAILCAM_SECRETS_FILE': str(secrets_env)},
         )
         self.assertEqual(code, 0)
         self.assertEqual(stderr, '')
@@ -599,7 +599,7 @@ class DevicesCliTests(unittest.TestCase):
         for bad_tz in ('', 'Unknown/Zone', 'localtime', 'posix/UTC', 'right/Europe/Berlin'):
             with self.subTest(bad_tz=bad_tz):
                 buf = io.StringIO()
-                with patch('ucon_trailcam_smtp.devices.load_ucon_credentials',
+                with patch('trailcam_smtp_bridge.devices.load_ucon_credentials',
                            side_effect=AssertionError('credentials must not be read')), \
                      redirect_stderr(buf):
                     with self.assertRaises(SystemExit) as caught:
@@ -641,7 +641,7 @@ class DevicesCliTests(unittest.TestCase):
     def test_keyboard_interrupt_returns_130(self):
         from unittest.mock import AsyncMock
 
-        with patch('ucon_trailcam_smtp.devices.run', new=AsyncMock(side_effect=KeyboardInterrupt)):
+        with patch('trailcam_smtp_bridge.devices.run', new=AsyncMock(side_effect=KeyboardInterrupt)):
             self.assertEqual(devices_mod.main([]), 130)
 
     def test_no_files_databases_relay_or_smtp_during_run(self):
@@ -679,7 +679,7 @@ class DevicesCliTests(unittest.TestCase):
         self.assertIn('SYNTHETICUID0050', stdout)
 
     def test_trailcam_service_dispatches_devices_subcommand(self):
-        with patch('ucon_trailcam_smtp.devices.main', return_value=0) as mock_main:
+        with patch('trailcam_smtp_bridge.devices.main', return_value=0) as mock_main:
             result = trailcam_service.main(['devices', '--toml', '--tz', 'UTC'])
         self.assertEqual(result, 0)
         mock_main.assert_called_once_with(['--toml', '--tz', 'UTC'])
@@ -692,7 +692,7 @@ class DevicesCliTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         infos = [{'device_uid': 'SYNTHETICUID0077', 'device_name': 'Dispatch Cam'}]
         with patch.dict(os.environ, {}, clear=True), \
-             patch('ucon_trailcam_smtp.devices.fetch_devices', new=AsyncMock(return_value=infos)), \
+             patch('trailcam_smtp_bridge.devices.fetch_devices', new=AsyncMock(return_value=infos)), \
              redirect_stdout(out), redirect_stderr(err):
             code = trailcam_service.main(['devices', '--secrets-file', str(secrets), '--toml'])
         self.assertEqual(code, 0)
@@ -1088,7 +1088,7 @@ class DevicesCliTests(unittest.TestCase):
         from unittest.mock import AsyncMock
         out_s, err_s = io.StringIO(), io.StringIO()
         with patch.dict(os.environ, {}, clear=True), \
-             patch('ucon_trailcam_smtp.devices.fetch_devices', new=AsyncMock(return_value=infos)) as mock_fetch, \
+             patch('trailcam_smtp_bridge.devices.fetch_devices', new=AsyncMock(return_value=infos)) as mock_fetch, \
              redirect_stdout(out_s), redirect_stderr(err_s):
             code_s = trailcam_service.main(['devices', '--provider', 'ubox', '--secrets-file', str(secrets), '--toml'])
         self.assertEqual(code_s, 0)

@@ -5,9 +5,9 @@ import unittest
 from tests.route_fixtures import initialize, seed_many
 from pathlib import Path
 
-from ucon_trailcam_smtp.download_retry import (RetryPolicy, due_ids, init_retry, parse_retry, record_failure,
+from trailcam_smtp_bridge.download_retry import (RetryPolicy, due_ids, init_retry, parse_retry, record_failure,
                             reserve, sync_download_health)
-from ucon_trailcam_smtp.health_alerts import AlertSettings, due_notices
+from trailcam_smtp_bridge.health_alerts import AlertSettings, due_notices
 
 
 class DownloadRetryTests(unittest.TestCase):

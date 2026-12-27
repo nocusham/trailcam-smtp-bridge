@@ -6,8 +6,8 @@ import unittest
 from tests.route_fixtures import seed, ingest as ingest_events
 from pathlib import Path
 
-from ucon_trailcam_smtp.event_queue import open_queue
-from ucon_trailcam_smtp.media_retention import cleanup, prune_metadata, parse_retention
+from trailcam_smtp_bridge.event_queue import open_queue
+from trailcam_smtp_bridge.media_retention import cleanup, prune_metadata, parse_retention
 
 
 DAY = 86400

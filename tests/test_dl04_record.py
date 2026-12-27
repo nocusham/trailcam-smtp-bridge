@@ -17,7 +17,7 @@ from tools import dl04_coverage as coverage
 from tools import dl04_pcap as pcap
 from tools import dl04_record as record
 from tools import dl04_repeats as repeats
-from ucon_trailcam_smtp.camera import CameraError, _p4p
+from trailcam_smtp_bridge.camera import CameraError, _p4p
 
 HEADER = struct.pack('<IHHIIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1)
 SECRET = b'private-test-data'

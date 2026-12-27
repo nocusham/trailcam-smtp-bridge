@@ -13,16 +13,16 @@ from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from ucon_trailcam_smtp import automatic_receipts, history_receipts, trailcam_service
-from ucon_trailcam_smtp.camera import CameraError, dl04_relay
-from ucon_trailcam_smtp.camera.dl04_original import motion_second
-from ucon_trailcam_smtp.camera_smtp import load_profiles
-from ucon_trailcam_smtp.cloud_api import ApiError
-from ucon_trailcam_smtp.cloud_intake import init_intake
-from ucon_trailcam_smtp.event_queue import ingest_events, open_queue
-from ucon_trailcam_smtp.media_retention import cleanup, parse_retention
-from ucon_trailcam_smtp.queue_download import batch_lock
-from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
+from trailcam_smtp_bridge import automatic_receipts, history_receipts, trailcam_service
+from trailcam_smtp_bridge.camera import CameraError, dl04_relay
+from trailcam_smtp_bridge.camera.dl04_original import motion_second
+from trailcam_smtp_bridge.camera_smtp import load_profiles
+from trailcam_smtp_bridge.cloud_api import ApiError
+from trailcam_smtp_bridge.cloud_intake import init_intake
+from trailcam_smtp_bridge.event_queue import ingest_events, open_queue
+from trailcam_smtp_bridge.media_retention import cleanup, parse_retention
+from trailcam_smtp_bridge.queue_download import batch_lock
+from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure
 
 from .test_dl04_original import (
     ADDRESS,
@@ -42,7 +42,7 @@ from .test_dl04_original import (
 )
 from .test_dl04_sd import T, page, split_list
 
-PKG = 'ucon_trailcam_smtp.'
+PKG = 'trailcam_smtp_bridge.'
 KEY = f'ucon:{UID}'
 SECOND = jpeg((500, 300), 'red')
 CONFIG = f'''timezone = "Asia/Tokyo"
@@ -490,7 +490,7 @@ class ServiceTests(unittest.TestCase):
         self.assertNotEqual(self.sql('SELECT path FROM downloads'), [path])
 
     def test_valid_but_substituted_jpeg_never_gets_a_receipt(self):
-        from ucon_trailcam_smtp.native_download import write_native
+        from trailcam_smtp_bridge.native_download import write_native
         def tamper(original, folder):
             dest = write_native(original, folder)
             dest.write_bytes(SECOND)

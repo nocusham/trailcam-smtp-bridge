@@ -17,19 +17,20 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from ucon_trailcam_smtp import trailcam_service
-from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch
-from ucon_trailcam_smtp.camera_telemetry import camera_observation
-from ucon_trailcam_smtp.cloud_api import ProviderSession
-from ucon_trailcam_smtp.cloud_image import validate_original
-from ucon_trailcam_smtp.cloud_intake import init_intake
-from ucon_trailcam_smtp.event_queue import ingest_events, open_queue
-from ucon_trailcam_smtp.mail_message import build_message, load_original, mail_heading
-from ucon_trailcam_smtp.queue_download import digest_file, record_download
-from ucon_trailcam_smtp.queue_smtp import grouped_message, message_batches, prepare, ready_rows
-from ucon_trailcam_smtp.smtp_pacing import NANOSECONDS, Pacer
-from ucon_trailcam_smtp.smtp_retry import table_exists
-from ucon_trailcam_smtp.smtp_size import effective_limit, message_bytes
+from trailcam_smtp_bridge import trailcam_service
+from trailcam_smtp_bridge.camera_smtp import load_profiles, route_batch
+from trailcam_smtp_bridge.camera_telemetry import camera_observation
+from trailcam_smtp_bridge.cloud_api import ProviderSession
+from trailcam_smtp_bridge.cloud_image import validate_original
+from trailcam_smtp_bridge.cloud_intake import init_intake
+from trailcam_smtp_bridge.cloud_providers import UCON_PROVIDER
+from trailcam_smtp_bridge.event_queue import ingest_events, open_queue
+from trailcam_smtp_bridge.mail_message import build_message, load_original, mail_heading
+from trailcam_smtp_bridge.queue_download import digest_file, record_download
+from trailcam_smtp_bridge.queue_smtp import grouped_message, message_batches, prepare, ready_rows
+from trailcam_smtp_bridge.smtp_pacing import NANOSECONDS, Pacer
+from trailcam_smtp_bridge.smtp_retry import table_exists
+from trailcam_smtp_bridge.smtp_size import effective_limit, message_bytes
 
 
 START = 1_796_889_600
@@ -169,14 +170,14 @@ limit = 3
         with (redirect_stdout(stdout),
               patch('time.time', lambda: self.now),
               patch.object(trailcam_service, 'Pacer', partial(Pacer, clock=lambda: self.now * NANOSECONDS)),
-              patch('ucon_trailcam_smtp.cloud_api.open_session', return_value=(ProviderSession('ucon', {}, 'https://portal-uni-acc.ubiam.com'), [DEVICE])),
-              patch('ucon_trailcam_smtp.cloud_api.list_cloud_events', side_effect=list_events),
-              patch('ucon_trailcam_smtp.ucon_auth.read_credentials', return_value=('fixture', 'fixture')),
-              patch('ucon_trailcam_smtp.camera_smtp.read_secret_values', return_value={}),
-              patch('ucon_trailcam_smtp.mail_message.build_message', self.build),
+              patch('trailcam_smtp_bridge.cloud_api.open_session', return_value=(ProviderSession('ucon', {}, UCON_PROVIDER.login_origin), [DEVICE])),
+              patch('trailcam_smtp_bridge.cloud_api.list_cloud_events', side_effect=list_events),
+              patch('trailcam_smtp_bridge.ucon_auth.read_credentials', return_value=('fixture', 'fixture')),
+              patch('trailcam_smtp_bridge.camera_smtp.read_secret_values', return_value={}),
+              patch('trailcam_smtp_bridge.mail_message.build_message', self.build),
               patch('httpx.AsyncClient'),
-              patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP', side_effect=AssertionError('unexpected SMTP route')),
-              patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP_SSL', side_effect=self.connect)):
+              patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP', side_effect=AssertionError('unexpected SMTP route')),
+              patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP_SSL', side_effect=self.connect)):
             code = trailcam_service.main(['--config', str(self.config), '--queue-db', str(self.queue),
                                           '--output-dir', str(self.media), '--cycles', '1', '--send'])
         return code, stdout.getvalue()
@@ -306,13 +307,13 @@ limit = 3
     def test_receipt_write_failure_keeps_message_group_blocked_after_restart(self):
         self.write_config(self.cap)
         self.first_duration = 31
-        from ucon_trailcam_smtp.automatic_receipts import mark_accepted
+        from trailcam_smtp_bridge.automatic_receipts import mark_accepted
 
         def fail_commit(*args):
             mark_accepted(*args)
             raise sqlite3.OperationalError('fixture receipt write failed')
 
-        with patch('ucon_trailcam_smtp.queue_smtp.mark_accepted', side_effect=fail_commit):
+        with patch('trailcam_smtp_bridge.queue_smtp.mark_accepted', side_effect=fail_commit):
             code, output = self.worker()
         self.assertEqual(code, 1, output)
         self.assertIn('SMTP acceptance not committed', output)

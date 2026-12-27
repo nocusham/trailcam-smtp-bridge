@@ -16,9 +16,9 @@ from deploy.recover import recover
 from deploy.update_apply import apply, publish
 from deploy.state_backup import BackupError
 from deploy.program_backup import check_artifact, read_info
-from ucon_trailcam_smtp.queue_download import batch_lock
-from ucon_trailcam_smtp.maintenance_guard import MaintenanceBlocked, require_startable
-from ucon_trailcam_smtp.trailcam_service import main as service_main
+from trailcam_smtp_bridge.queue_download import batch_lock
+from trailcam_smtp_bridge.maintenance_guard import MaintenanceBlocked, require_startable
+from trailcam_smtp_bridge.trailcam_service import main as service_main
 from tests import test_update_prepare
 
 
@@ -198,7 +198,7 @@ class UpdateApplyTests(unittest.TestCase):
         config = self.root/'config/config.toml'
         with self.assertRaises(MaintenanceBlocked):
             require_startable(config, self.queue)
-        with patch('ucon_trailcam_smtp.ucon_auth.read_credentials', side_effect=AssertionError) as credentials:
+        with patch('trailcam_smtp_bridge.ucon_auth.read_credentials', side_effect=AssertionError) as credentials:
             self.assertEqual(service_main(['--config', str(config), '--queue-db', str(self.queue)]), 1)
             credentials.assert_not_called()
         verify_runtime = Mock()

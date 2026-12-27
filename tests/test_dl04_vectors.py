@@ -2,8 +2,8 @@
 import hashlib
 import unittest
 
-from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.camera import dl04_discovery, dl04_original, dl04_relay, dl04_sd
+from trailcam_smtp_bridge.camera import _p4p as wire
+from trailcam_smtp_bridge.camera import dl04_discovery, dl04_original, dl04_relay, dl04_sd
 
 from .test_dl04_original import RECORD, metadata
 from .test_dl04_sd import T, page

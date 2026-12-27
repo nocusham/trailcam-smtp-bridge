@@ -2,7 +2,7 @@ import sqlite3
 import unittest
 from types import SimpleNamespace
 
-from ucon_trailcam_smtp.service_cycle import run_cycle
+from trailcam_smtp_bridge.service_cycle import run_cycle
 
 
 class CycleTests(unittest.IsolatedAsyncioTestCase):

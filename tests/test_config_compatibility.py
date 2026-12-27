@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from deploy.config_compatibility import check_config
-from ucon_trailcam_smtp.local_credentials import CredentialError
+from trailcam_smtp_bridge.local_credentials import CredentialError
 
 
 CONFIG = """[[cameras]]

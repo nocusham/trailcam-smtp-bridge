@@ -40,23 +40,23 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.camera import dl04_discovery, dl04_sd
-from ucon_trailcam_smtp.camera.contracts import CameraError, Reason, Recording, Stage
-from ucon_trailcam_smtp.camera.dl04_discovery import DirectoryEvidence, relay_address
-from ucon_trailcam_smtp.camera.dl04_metrics import Meter
-from ucon_trailcam_smtp.camera.dl04_relay import parse_capture_mode
-from ucon_trailcam_smtp.camera_smtp import named_zone
-from ucon_trailcam_smtp.camera_telemetry import device_info as cloud_device_info
-from ucon_trailcam_smtp.camera_telemetry import flag, integer
-from ucon_trailcam_smtp.cloud_api import ApiError, _extract_session, list_devices, post_json
-from ucon_trailcam_smtp.cloud_providers import DisallowedApiHostError, get_provider, resolve_api_origin
-from ucon_trailcam_smtp.devices import _online_state
-from ucon_trailcam_smtp.h4_compat import matches_requested_conv
-from ucon_trailcam_smtp.local_credentials import CredentialError
-from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE
-from ucon_trailcam_smtp.safe_diagnostics import cloud_fields, error_fields
-from ucon_trailcam_smtp.ucon_auth import read_credentials
+from trailcam_smtp_bridge.camera import _p4p as wire
+from trailcam_smtp_bridge.camera import dl04_discovery, dl04_sd
+from trailcam_smtp_bridge.camera.contracts import CameraError, Reason, Recording, Stage
+from trailcam_smtp_bridge.camera.dl04_discovery import DirectoryEvidence, relay_address
+from trailcam_smtp_bridge.camera.dl04_metrics import Meter
+from trailcam_smtp_bridge.camera.dl04_relay import parse_capture_mode
+from trailcam_smtp_bridge.camera_smtp import named_zone
+from trailcam_smtp_bridge.camera_telemetry import device_info as cloud_device_info
+from trailcam_smtp_bridge.camera_telemetry import flag, integer
+from trailcam_smtp_bridge.cloud_api import ApiError, _extract_session, list_devices, post_json
+from trailcam_smtp_bridge.cloud_providers import DisallowedApiHostError, get_provider, resolve_api_origin
+from trailcam_smtp_bridge.devices import _online_state
+from trailcam_smtp_bridge.h4_compat import matches_requested_conv
+from trailcam_smtp_bridge.local_credentials import CredentialError
+from trailcam_smtp_bridge.mail_subject import DEFAULT_TIMEZONE
+from trailcam_smtp_bridge.safe_diagnostics import cloud_fields, error_fields
+from trailcam_smtp_bridge.ucon_auth import read_credentials
 
 _MAX_FRAME = 2 * 1024 * 1024
 _FILE_BLOCK_SIZE = 1200
@@ -1170,7 +1170,7 @@ async def watch_activity(account: str, password: str, *, duration_s: int, interv
 
 
 def wire_password(password: str) -> str:
-    from ucon_trailcam_smtp.camera import ucon_protocol
+    from trailcam_smtp_bridge.camera import ucon_protocol
     return ucon_protocol.encode_password(password)
 
 
@@ -1233,7 +1233,7 @@ async def run_p4p_probe(args, account: str, password: str, *, zone: ZoneInfo,
     spec = get_provider('ubox')
     client_options = {'transport': transport} if transport is not None else {}
     async with httpx.AsyncClient(timeout=30, follow_redirects=False, **client_options) as client:
-        from ucon_trailcam_smtp.cloud_api import discover_devices
+        from trailcam_smtp_bridge.cloud_api import discover_devices
         _, devices = await discover_devices(client, account, password, provider=spec.name)
     idx, entry = select_ubox_device(devices, uid=args.uid, model_num=args.model_num)
     device_uid = entry['device_uid']

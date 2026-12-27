@@ -2,7 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval, NANOSECONDS
+from trailcam_smtp_bridge.smtp_pacing import Pacer, parse_interval, NANOSECONDS
 
 
 class PacingTests(unittest.TestCase):

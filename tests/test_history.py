@@ -6,8 +6,8 @@ import unittest
 from tests.route_fixtures import seed, initialize
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.history import collect_preview, date_range
-from ucon_trailcam_smtp.trailcam_service import main
+from trailcam_smtp_bridge.history import collect_preview, date_range
+from trailcam_smtp_bridge.trailcam_service import main
 
 
 class HistoryTests(unittest.IsolatedAsyncioTestCase):
@@ -89,7 +89,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             date_range(day,day,'Europe/Berlin',begin-1)
 
     def test_service_dispatch_without_live_actions(self):
-        with patch('ucon_trailcam_smtp.history.main',return_value=17) as history:
+        with patch('trailcam_smtp_bridge.history.main',return_value=17) as history:
             self.assertEqual(main(['history','--help']),17)
         history.assert_called_once_with(['--help'])
 

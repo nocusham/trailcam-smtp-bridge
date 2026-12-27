@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from ucon_trailcam_smtp.camera import (
+from trailcam_smtp_bridge.camera import (
     CameraError,
     Device,
     ReadSession,
@@ -18,9 +18,9 @@ from ucon_trailcam_smtp.camera import (
     Recording,
     Stage,
 )
-from ucon_trailcam_smtp.camera import dl04_original as original
-from ucon_trailcam_smtp.camera import dl04_relay as relay
-from ucon_trailcam_smtp.camera.dl04 import verify_original
+from trailcam_smtp_bridge.camera import dl04_original as original
+from trailcam_smtp_bridge.camera import dl04_relay as relay
+from trailcam_smtp_bridge.camera.dl04 import verify_original
 
 from .test_dl04_relay import ADDRESS, PASSWORD, UID, Clock
 from .test_dl04_sd import ListRelay, T, page

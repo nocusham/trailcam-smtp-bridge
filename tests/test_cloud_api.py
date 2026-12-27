@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from ucon_trailcam_smtp.cloud_api import ApiError, authenticate, discover_devices, list_cloud_events, list_devices
-from ucon_trailcam_smtp.safe_diagnostics import cloud_fields
+from trailcam_smtp_bridge.cloud_api import ApiError, authenticate, discover_devices, list_cloud_events, list_devices
+from trailcam_smtp_bridge.safe_diagnostics import cloud_fields
 
 
 class CloudApiTests(unittest.IsolatedAsyncioTestCase):
@@ -36,8 +36,8 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={'code': 0, 'data': {'items': [], 'next': 7}})
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            with patch('ucon_trailcam_smtp.camera.ucon_protocol.encode_password', return_value='encoded-fixture') as encode, \
-                    patch('ucon_trailcam_smtp.cloud_api.uuid4', return_value='local-fixture'):
+            with patch('trailcam_smtp_bridge.camera.ucon_protocol.encode_password', return_value='encoded-fixture') as encode, \
+                    patch('trailcam_smtp_bridge.cloud_api.uuid4', return_value='local-fixture'):
                 headers, found = await discover_devices(client, 'test@example.invalid', 'fixture-password')
                 self.assertEqual(found, devices)
                 self.assertEqual(await list_devices(client, headers), devices)
@@ -55,7 +55,7 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={'code': 20005, 'data': {'private': 'fixture-secret'}})
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            with patch('ucon_trailcam_smtp.camera.ucon_protocol.encode_password', return_value='encoded-fixture'):
+            with patch('trailcam_smtp_bridge.camera.ucon_protocol.encode_password', return_value='encoded-fixture'):
                 with self.assertRaises(ApiError) as caught:
                     await discover_devices(client, 'test@example.invalid', 'fixture-password')
         self.assertEqual(calls, ['/api/v3/login'])
@@ -70,7 +70,7 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={'code': 0, 'data': {'other': 'fixture-secret'}})
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            with patch('ucon_trailcam_smtp.camera.ucon_protocol.encode_password', return_value='encoded-fixture'):
+            with patch('trailcam_smtp_bridge.camera.ucon_protocol.encode_password', return_value='encoded-fixture'):
                 with self.assertRaises(ApiError) as caught:
                     await discover_devices(client, 'test@example.invalid', 'fixture-password')
         self.assertEqual(calls, ['/api/v3/login'])
@@ -88,7 +88,7 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_uid_selection_never_falls_back_to_index(self):
         a, b = {'device_uid': 'synthetic-a'}, {'device_uid': 'synthetic-b'}
-        with patch('ucon_trailcam_smtp.cloud_api.discover_devices', new_callable=AsyncMock) as discover:
+        with patch('trailcam_smtp_bridge.cloud_api.discover_devices', new_callable=AsyncMock) as discover:
             discover.return_value = ({'fixture': 'header'}, [b, a])
             self.assertEqual(await authenticate(None, 'account', 'password', 0, camera_uid='synthetic-a'),
                              ({'fixture': 'header'}, 'synthetic-a'))
@@ -100,7 +100,7 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_relay_credentials_from_selected_device_only(self):
         a = {'device_uid': 'synthetic-a', 'device_pwd': 'fixture-a', 'device_name': 'a'}
         b = {'device_uid': 'synthetic-b', 'device_pwd': 'fixture-b', 'device_name': 'b'}
-        from ucon_trailcam_smtp.camera_selection import SelectionError, relay_credentials, select_device
+        from trailcam_smtp_bridge.camera_selection import SelectionError, relay_credentials, select_device
 
         self.assertEqual(relay_credentials(select_device([b, a], uid='synthetic-a')),
                          ('synthetic-a', 'fixture-a', 'a'))
@@ -136,8 +136,8 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
                     return httpx.Response(200, json={'code': 0, 'data': {'infos': devices, 'items': []}})
 
                 async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-                    with patch('ucon_trailcam_smtp.camera.ucon_protocol.encode_password', return_value='encoded-ubox') as encode, \
-                            patch('ucon_trailcam_smtp.cloud_api.uuid4', return_value='ubox-local-uuid'):
+                    with patch('trailcam_smtp_bridge.camera.ucon_protocol.encode_password', return_value='encoded-ubox') as encode, \
+                            patch('trailcam_smtp_bridge.cloud_api.uuid4', return_value='ubox-local-uuid'):
                         headers, found = await discover_devices(
                             client, 'ubox@example.invalid', 'ubox-password', provider='ubox',
                         )
@@ -177,7 +177,7 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={'code': 0, 'data': {'infos': []}})
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            with patch('ucon_trailcam_smtp.camera.ucon_protocol.encode_password', return_value='enc'):
+            with patch('trailcam_smtp_bridge.camera.ucon_protocol.encode_password', return_value='enc'):
                 _, found = await discover_devices(client, 'ubox@example.invalid', 'pw', provider='ubox')
         self.assertEqual(found, [])
         self.assertEqual(urls, [
@@ -232,7 +232,7 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
                     })
 
                 async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-                    with patch('ucon_trailcam_smtp.camera.ucon_protocol.encode_password', return_value='enc'):
+                    with patch('trailcam_smtp_bridge.camera.ucon_protocol.encode_password', return_value='enc'):
                         with self.assertRaises(ApiError) as caught:
                             await discover_devices(client, 'ubox@example.invalid', 'pw', provider='ubox')
                 # Token must never be sent to any second endpoint.
@@ -258,7 +258,7 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
                     return httpx.Response(200, json={'code': 0, 'data': data})
 
                 async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-                    with patch('ucon_trailcam_smtp.camera.ucon_protocol.encode_password', return_value='enc'):
+                    with patch('trailcam_smtp_bridge.camera.ucon_protocol.encode_password', return_value='enc'):
                         with self.assertRaises(ApiError) as caught:
                             await discover_devices(client, 'ubox@example.invalid', 'pw', provider='ubox')
                 self.assertEqual(len(calls), 1)

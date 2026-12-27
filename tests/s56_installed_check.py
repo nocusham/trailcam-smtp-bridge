@@ -31,7 +31,7 @@ READS = FIXTURE / 'native-reads'
 SECRET = INSTALL / 'config/.env'
 CONFIG = INSTALL / 'config/config.toml'
 QUEUE = INSTALL / 'data/events.sqlite3'
-WORKER = INSTALL / '.venv/bin/ucon-trailcam-smtp'
+WORKER = INSTALL / '.venv/bin/trailcam-smtp-bridge'
 UID = 'synthetic-dl04'
 BASE = 1796893200
 CAPTURED = BASE + 120
@@ -71,7 +71,7 @@ image_footer = { enabled = true }
 
 
 def install_offline_hook():
-    if os.environ.get('UCON_SECRETS_FILE') != str(SECRET) or not FIXTURE.is_dir():
+    if os.environ.get('TRAILCAM_SECRETS_FILE') != str(SECRET) or not FIXTURE.is_dir():
         return
 
     def blocked(*_args, **_kwargs):
@@ -79,9 +79,9 @@ def install_offline_hook():
 
     socket.socket.connect = socket.socket.connect_ex = socket.create_connection = socket.getaddrinfo = blocked
     socket.socket.sendto = blocked
-    from ucon_trailcam_smtp import cloud_api, native_download
-    from ucon_trailcam_smtp.camera import Recording, SDPage, Transfer
-    from ucon_trailcam_smtp.camera.dl04_relay import CaptureMode
+    from trailcam_smtp_bridge import cloud_api, native_download
+    from trailcam_smtp_bridge.camera import Recording, SDPage, Transfer
+    from trailcam_smtp_bridge.camera.dl04_relay import CaptureMode
 
     time.time = lambda: int(CLOCK.read_text())
     time.time_ns = lambda: time.time() * 1_000_000_000
@@ -209,7 +209,7 @@ class InstalledSmokeTest(unittest.TestCase):
         CLOCK.write_text(str(stamp))
         result = subprocess.run(
             [str(WORKER), *options, '--config', str(CONFIG), '--queue-db', str(QUEUE)],
-            cwd=INSTALL, env={'PATH': os.defpath, 'LANG': 'C.UTF-8', 'UCON_SECRETS_FILE': str(SECRET)},
+            cwd=INSTALL, env={'PATH': os.defpath, 'LANG': 'C.UTF-8', 'TRAILCAM_SECRETS_FILE': str(SECRET)},
             text=True, capture_output=True, timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -267,9 +267,9 @@ class InstalledSmokeTest(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    import ucon_trailcam_smtp
+    import trailcam_smtp_bridge
 
-    site = Path(ucon_trailcam_smtp.__file__).resolve().parents[1]
+    site = Path(trailcam_smtp_bridge.__file__).resolve().parents[1]
     bundle_path = INSTALL / 'artifacts/current.zip'
     if (sys.prefix == sys.base_prefix or not site.is_relative_to(Path(sys.prefix).resolve())
             or not bundle_path.is_file() or any((INSTALL / 'data').iterdir())):

@@ -3,7 +3,7 @@ import sqlite3
 import unittest
 from tests.route_fixtures import seed, initialize, ROUTE
 
-from ucon_trailcam_smtp.history_receipts import (
+from trailcam_smtp_bridge.history_receipts import (
     camera_uncertain, finish, list_uncertain, reserve, resolve_uncertain,
 )
 

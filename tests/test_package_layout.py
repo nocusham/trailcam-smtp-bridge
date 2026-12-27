@@ -8,12 +8,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.local_credentials import _default_secret_path, read_secret_values
+from trailcam_smtp_bridge.local_credentials import _default_secret_path, read_secret_values
 from tests.test_cli_help import normalized_help
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = 'ucon_trailcam_smtp'
+PACKAGE = 'trailcam_smtp_bridge'
 CLI = ('trailcam_service', 'cloud_intake', 'camera_smtp', 'queue_smtp',
        'health_alerts', 'media_retention')
 

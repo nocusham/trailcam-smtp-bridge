@@ -19,7 +19,7 @@ import httpx
 
 from deploy import config_compatibility, schema_compatibility, state_backup
 from tests.test_video_jpeg import _base_frame, _encode_mp4, _fast_codec, _with_blob
-from ucon_trailcam_smtp import (
+from trailcam_smtp_bridge import (
     automatic_receipts,
     camera_smtp,
     cloud_api,
@@ -31,26 +31,26 @@ from ucon_trailcam_smtp import (
     trailcam_service,
     video_delivery,
 )
-from ucon_trailcam_smtp.camera_smtp import DeliveryError, load_profiles
-from ucon_trailcam_smtp.camera_telemetry import (
+from trailcam_smtp_bridge.camera_smtp import DeliveryError, load_profiles
+from trailcam_smtp_bridge.camera_telemetry import (
     REFRESH_SECONDS,
     init_telemetry,
     latest_camera_observation,
     record_history,
     record_snapshot,
 )
-from ucon_trailcam_smtp.cloud_image import validate_original
-from ucon_trailcam_smtp.cloud_intake import Intake, init_intake, login_blocked, resume_login
-from ucon_trailcam_smtp.cloud_providers import (
+from trailcam_smtp_bridge.cloud_image import validate_original
+from trailcam_smtp_bridge.cloud_intake import Intake, init_intake, login_blocked, resume_login
+from trailcam_smtp_bridge.cloud_providers import (
     UBOX_DEVICES_PATH,
     UBOX_LOGIN_PATH,
     camera_key,
     split_camera_key,
 )
-from ucon_trailcam_smtp.event_queue import ingest_events, open_queue
-from ucon_trailcam_smtp.media_retention import cleanup, parse_retention, prune_metadata
-from ucon_trailcam_smtp.queue_download import batch_lock, store_download
-from ucon_trailcam_smtp.smtp_pacing import NANOSECONDS
+from trailcam_smtp_bridge.event_queue import ingest_events, open_queue
+from trailcam_smtp_bridge.media_retention import cleanup, parse_retention, prune_metadata
+from trailcam_smtp_bridge.queue_download import batch_lock, store_download
+from trailcam_smtp_bridge.smtp_pacing import NANOSECONDS
 
 SHARED_UID = 'SYNTHETIC-SHARED-01'
 UCON_KEY = camera_key('ucon', SHARED_UID)
@@ -641,12 +641,12 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
               patch('time.time', return_value=now),
               patch('time.time_ns', return_value=now * NANOSECONDS),
               patch('httpx.AsyncClient'),
-              patch('ucon_trailcam_smtp.ucon_auth.read_credentials', side_effect=lambda interactive=False, provider='ucon': (provider, f'pw-{provider}')),
-              patch('ucon_trailcam_smtp.camera_smtp.read_secret_values', return_value={'SMTP_PASSWORD': 's1', 'ALERT_SMTP_PASSWORD': 's2'}),
-              patch('ucon_trailcam_smtp.cloud_api.open_session', side_effect=open_session_fn),
-              patch('ucon_trailcam_smtp.cloud_api.list_cloud_events', side_effect=list_events),
-              patch('ucon_trailcam_smtp.mail_message.send_message', mail_mock),
-              patch('ucon_trailcam_smtp.native_download.download_pending', dl_mock)):
+              patch('trailcam_smtp_bridge.ucon_auth.read_credentials', side_effect=lambda interactive=False, provider='ucon': (provider, f'pw-{provider}')),
+              patch('trailcam_smtp_bridge.camera_smtp.read_secret_values', return_value={'SMTP_PASSWORD': 's1', 'ALERT_SMTP_PASSWORD': 's2'}),
+              patch('trailcam_smtp_bridge.cloud_api.open_session', side_effect=open_session_fn),
+              patch('trailcam_smtp_bridge.cloud_api.list_cloud_events', side_effect=list_events),
+              patch('trailcam_smtp_bridge.mail_message.send_message', mail_mock),
+              patch('trailcam_smtp_bridge.native_download.download_pending', dl_mock)):
             rc = trailcam_service.main([
                 '--config', str(self.config), '--queue-db', str(self.queue),
                 '--output-dir', str(self.media), '--cycles', '1', *extra,
@@ -711,7 +711,7 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
         # History rejects ubox before credential/network access, succeeds for ucon despite blocked ubox.
         hist_out = io.StringIO()
         with (redirect_stdout(hist_out),
-              patch('ucon_trailcam_smtp.ucon_auth.read_credentials', side_effect=AssertionError('should not read creds')),
+              patch('trailcam_smtp_bridge.ucon_auth.read_credentials', side_effect=AssertionError('should not read creds')),
               patch('httpx.AsyncClient', side_effect=AssertionError('should not open client'))):
             rc_ubox = history.main([
                 '--config', str(self.config), '--queue-db', str(self.queue),
@@ -724,9 +724,9 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
         with (redirect_stdout(hist_ucon),
               patch('time.time', return_value=BASE_NOW + 120),
               patch('httpx.AsyncClient'),
-              patch('ucon_trailcam_smtp.ucon_auth.read_credentials', return_value=('u', 'pw-ucon')) as creds,
-              patch('ucon_trailcam_smtp.cloud_api.discover_devices', return_value=({}, [{'device_uid': SHARED_UID}])),
-              patch('ucon_trailcam_smtp.cloud_api.list_cloud_events', return_value={'items': []})):
+              patch('trailcam_smtp_bridge.ucon_auth.read_credentials', return_value=('u', 'pw-ucon')) as creds,
+              patch('trailcam_smtp_bridge.cloud_api.discover_devices', return_value=({}, [{'device_uid': SHARED_UID}])),
+              patch('trailcam_smtp_bridge.cloud_api.list_cloud_events', return_value={'items': []})):
             rc_ucon = history.main([
                 '--config', str(self.config), '--queue-db', str(self.queue),
                 '--camera', 'ucon_shared', '--from', '2026-01-01', '--to', '2026-01-01', '--tz', 'UTC',
@@ -777,7 +777,7 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
         self.assertIn('Camera ubox_shared: no due UBox activity; no relay.', out)
         self.assertNotIn(SHARED_UID, out)
         self.assertEqual(sent_mail.call_count, 1)
-        self.assertEqual(sent_mail.call_args.args[0]['X-Ucon-Source-Kind'], 'video-derived')
+        self.assertEqual(sent_mail.call_args.args[0]['X-Trailcam-Source-Kind'], 'video-derived')
 
         # Second cycle after login_minutes confirms both Ucon login and UBox inactivity alerts mature.
         self._run_service(['--download'], now=BASE_NOW + 120 + REFRESH_SECONDS, open_session_fn=open_sess, send_fn=sent_mail)
@@ -827,7 +827,7 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
                     "INSERT INTO deliveries VALUES (?, 'ubox_archive', 'dup-id', '<ubox-m@example.invalid>', ?, NULL)",
                     (UBOX_KEY, BASE_NOW + 20),
                 )
-                from ucon_trailcam_smtp.history_receipts import snapshot
+                from trailcam_smtp_bridge.history_receipts import snapshot
                 db.execute(
                     "INSERT INTO delivery_routes VALUES (?, 'ubox_archive', 'dup-id', ?)",
                     (UBOX_KEY, snapshot(self.profiles[1].routes[0].route(), [('dup-id', BASE_NOW + 5)])),
@@ -878,7 +878,7 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
 
         # FFmpeg failure diagnostics scrub raw UID, canonical key, and camera alias.
         err_lines: list[str] = []
-        with patch('ucon_trailcam_smtp.video_jpeg.subprocess.run', side_effect=OSError(f'boom {SHARED_UID} {UBOX_KEY} ubox_shared')):
+        with patch('trailcam_smtp_bridge.video_jpeg.subprocess.run', side_effect=OSError(f'boom {SHARED_UID} {UBOX_KEY} ubox_shared')):
             rc_fail = video_delivery.main([
                 '--clip', str(self.clip),
                 '--config', str(self.config),

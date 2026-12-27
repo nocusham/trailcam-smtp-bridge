@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from PIL import Image
 from io import BytesIO
-from ucon_trailcam_smtp.queue_download import batch_lock, store_download
+from trailcam_smtp_bridge.queue_download import batch_lock, store_download
 
 
 def validate(data):
@@ -105,7 +105,7 @@ class StorageTests(unittest.TestCase):
             self.assertTrue(Path(attempt).is_dir())
 
     def test_interrupted_directory_sync_keeps_registered_attempt_without_receipt(self):
-        with patch('ucon_trailcam_smtp.queue_download.sync_directories',
+        with patch('trailcam_smtp_bridge.queue_download.sync_directories',
                    side_effect=OSError('fixture interrupted before durable directory entry')):
             with self.assertRaises(OSError):
                 self.store()

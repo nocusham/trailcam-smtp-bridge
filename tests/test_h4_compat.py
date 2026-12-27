@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from ucon_trailcam_smtp.h4_compat import is_alive_response, matches_requested_conv
+from trailcam_smtp_bridge.h4_compat import is_alive_response, matches_requested_conv
 
 
 class BindingTests(unittest.TestCase):

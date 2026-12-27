@@ -48,7 +48,7 @@ class DependencyTests(unittest.TestCase):
         project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
         find = project['tool']['setuptools']['packages']['find']
         self.assertEqual(find['where'], ['src'])
-        self.assertEqual(find['include'], ['ucon_trailcam_smtp*'])
+        self.assertEqual(find['include'], ['trailcam_smtp_bridge*'])
         installed = {
             re.sub(r'[-_.]+', '-', (dist.metadata['Name'] or '').lower())
             for dist in metadata.distributions()

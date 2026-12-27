@@ -1,6 +1,6 @@
 import struct
 import unittest
-from ucon_trailcam_smtp.h4_transport import TransportTrace, kcp_segments
+from trailcam_smtp_bridge.h4_transport import TransportTrace, kcp_segments
 
 
 def segment(cmd, sn, una=0, body=b'', wnd=512):

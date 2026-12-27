@@ -30,12 +30,12 @@ from pathlib import Path
 import sys
 from zipfile import ZipFile
 
-package = Path(find_spec('ucon_trailcam_smtp').origin).parent
+package = Path(find_spec('trailcam_smtp_bridge').origin).parent
 if sys.prefix == sys.base_prefix or not package.is_relative_to(Path(sys.prefix).resolve()):
     raise SystemExit('Previous virtual environment is unavailable')
 with ZipFile(sys.argv[1]) as bundle, ZipFile(BytesIO(bundle.read(sys.argv[2]))) as wheel:
     for name in wheel.namelist():
-        if name.startswith('ucon_trailcam_smtp/') and not name.endswith('/'):
+        if name.startswith('trailcam_smtp_bridge/') and not name.endswith('/'):
             if (package.parent / name).read_bytes() != wheel.read(name):
                 raise SystemExit('Previous runtime differs from its verified wheel')
     for line in bundle.read(sys.argv[3]).decode().splitlines():

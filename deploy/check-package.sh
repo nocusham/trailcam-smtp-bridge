@@ -12,7 +12,7 @@ REF_PY="${1:?Usage: bash deploy/check-package.sh /path/to/reference/python [abso
 REPORT="${2:-}"
 [[ "$#" -le 2 && ( -z "$REPORT" || "$REPORT" == /* ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-package-check.XXXXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/trailcam-package-check.XXXXXXXX")"
 WORK="$(cd -- "$WORK" && pwd -P)"
 finish() {
     result=$?
@@ -26,7 +26,7 @@ trap finish EXIT
 export PYTHONDONTWRITEBYTECODE=1
 export PIP_DISABLE_PIP_VERSION_CHECK=1
 export PIP_CONFIG_FILE=/dev/null
-unset PYTHONPATH PYTHONHOME VIRTUAL_ENV UCON_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER PIP_REQUIRE_VIRTUALENV
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV TRAILCAM_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER PIP_REQUIRE_VIRTUALENV
 
 echo "=== Committed source ==="
 COMMIT=$(git -C "$ROOT" rev-parse HEAD)
@@ -79,7 +79,7 @@ wheels=("$WORK/wheels/"*.whl)
 "$PY" "$SOURCE/deploy/check_wheel.py" "${wheels[0]}" "$SOURCE/src"
 
 echo "=== Build and verify local development release bundle ==="
-BUNDLE="$WORK/ucon-trailcam-smtp-dev-${COMMIT:0:12}.zip"
+BUNDLE="$WORK/trailcam-smtp-bridge-dev-${COMMIT:0:12}.zip"
 (
     cd "$SOURCE"
     "$PY" -m deploy.release_bundle build --source "$SOURCE" --wheel "${wheels[0]}" \
@@ -102,15 +102,15 @@ from importlib import import_module, metadata, util
 from pathlib import Path
 import pkgutil
 import sys
-import ucon_trailcam_smtp as package
-from ucon_trailcam_smtp.local_credentials import _default_secret_path
+import trailcam_smtp_bridge as package
+from trailcam_smtp_bridge.local_credentials import _default_secret_path
 
 path = Path(package.__file__).resolve()
 if not path.is_relative_to(Path(sys.prefix).resolve()) or 'site-packages' not in path.parts:
     raise SystemExit('Runtime was not imported from the isolated installation')
 if _default_secret_path() is not None:
     raise SystemExit('Installed runtime must not search an implicit .env')
-if metadata.version('ucon-trailcam-smtp') != '0.0.0.dev0':
+if metadata.version('trailcam-smtp-bridge') != '0.0.0.dev0':
     raise SystemExit('Unexpected installed project version')
 assert util.find_spec('p4p_camera_sdk') is None
 try:
@@ -124,7 +124,7 @@ for module in modules:
     import_module(module.name)
 print(f'Installed package imports OK: {len(modules)} modules')
 PYTHON
-    "$WORK/venv/bin/ucon-trailcam-smtp" --help > "$WORK/help.txt"
+    "$WORK/venv/bin/trailcam-smtp-bridge" --help > "$WORK/help.txt"
     grep -q -- '--queue-db' "$WORK/help.txt"
     grep -q -- '--config' "$WORK/help.txt"
     echo "Installed console command OK"

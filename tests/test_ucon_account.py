@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import httpx
 
-from ucon_trailcam_smtp.camera import (
+from trailcam_smtp_bridge.camera import (
     CameraError,
     ReadSession,
     Reason,
@@ -18,7 +18,7 @@ from ucon_trailcam_smtp.camera import (
     discover,
     select_device,
 )
-from ucon_trailcam_smtp.camera.ucon import UconAccount
+from trailcam_smtp_bridge.camera.ucon import UconAccount
 
 ORIGIN = 'https://portal-uni-acc.ubiam.com'
 LOGIN = '/api/v3/login'
@@ -84,7 +84,7 @@ class UconAccountTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_login_context_encoding_and_authenticated_discovery(self):
         self.replies = [success(AUTH), listing(OTHER, CAMERA)]
-        with patch('ucon_trailcam_smtp.camera.ucon.uuid4', return_value='fixture-local'):
+        with patch('trailcam_smtp_bridge.camera.ucon.uuid4', return_value='fixture-local'):
             devices = await discover(self.account)
         self.assert_paths(LOGIN, DEVICES)
         login, query = self.requests
@@ -191,7 +191,7 @@ class UconAccountTests(unittest.IsolatedAsyncioTestCase):
         login = success({'token': 'lowercase', 'svcloc': {'api_dn': 'other.invalid'}})
         login.headers['Set-Cookie'] = 'session=private-cookie'
         self.replies = [login, listing(CAMERA), listing(OTHER)]
-        with patch('ucon_trailcam_smtp.camera.ucon.uuid4', return_value='local'):
+        with patch('trailcam_smtp_bridge.camera.ucon.uuid4', return_value='local'):
             await discover(self.account)
             devices = await discover(self.account)
         self.assert_paths(LOGIN, DEVICES, DEVICES)
@@ -372,7 +372,7 @@ class UconAccountTests(unittest.IsolatedAsyncioTestCase):
         output = StringIO()
         self.replies = [success(AUTH), listing(CAMERA), httpx.ReadTimeout('sensitive-reply'), rejection()]
         with (redirect_stdout(output), redirect_stderr(output), self.assertLogs('httpx', 'INFO') as logs,
-              self.assertNoLogs('ucon_trailcam_smtp.camera', 'DEBUG')):
+              self.assertNoLogs('trailcam_smtp_bridge.camera', 'DEBUG')):
             devices = await discover(self.account)
             shown = repr((self.account, devices, devices[0].new_reader))
             for reason, provider in ((Reason.TIMEOUT, self.account), (Reason.LOGIN_BLOCKED, self.provider())):

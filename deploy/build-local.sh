@@ -29,12 +29,12 @@ if [[ "$(git -C "$ROOT" rev-parse --show-toplevel)" != "$ROOT" ]]; then
 fi
 COMMIT="$(git -C "$ROOT" rev-parse --verify 'HEAD^{commit}')"
 export PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_CONFIG_FILE=/dev/null
-unset PYTHONPATH PYTHONHOME VIRTUAL_ENV UCON_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER PIP_REQUIRE_VIRTUALENV
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV TRAILCAM_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER PIP_REQUIRE_VIRTUALENV
 # Use the commit time for wheel member timestamps on repeated local builds.
 SOURCE_DATE_EPOCH="$(git -C "$ROOT" show -s --format=%ct "$COMMIT")"
 export SOURCE_DATE_EPOCH
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-local-build.XXXXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/trailcam-local-build.XXXXXXXX")"
 WORK="$(cd -- "$WORK" && pwd -P)"
 trap 'rm -rf -- "$WORK"' EXIT
 SOURCE="$WORK/source"

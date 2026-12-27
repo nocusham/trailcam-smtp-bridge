@@ -9,15 +9,15 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
-from ucon_trailcam_smtp.ucon_auth import read_credentials
-from ucon_trailcam_smtp.cloud_image import ImageError, reference_scheme, select_latest, fetch_image
-from ucon_trailcam_smtp.event_metadata import select_event, save_metadata
-from ucon_trailcam_smtp.event_queue import ingest_diagnostic_events, QueueError
-from ucon_trailcam_smtp.cloud_watch import watch
-from ucon_trailcam_smtp.camera_selection import profile_uid
-from ucon_trailcam_smtp.cloud_providers import camera_key
+from trailcam_smtp_bridge.ucon_auth import read_credentials
+from trailcam_smtp_bridge.cloud_image import ImageError, reference_scheme, select_latest, fetch_image
+from trailcam_smtp_bridge.event_metadata import select_event, save_metadata
+from trailcam_smtp_bridge.event_queue import ingest_diagnostic_events, QueueError
+from trailcam_smtp_bridge.cloud_watch import watch
+from trailcam_smtp_bridge.camera_selection import profile_uid
+from trailcam_smtp_bridge.cloud_providers import camera_key
 # Re-export the original API helpers for legacy diagnostic callers.
-from ucon_trailcam_smtp.cloud_api import (ApiError, post_json, discover_devices, list_devices,
+from trailcam_smtp_bridge.cloud_api import (ApiError, post_json, discover_devices, list_devices,
                        authenticate, list_cloud_events)
 
 
@@ -168,8 +168,8 @@ def main():
         parser.error('Use --config and --camera together, without --index')
     args.camera_uid = None
     if args.config:
-        from ucon_trailcam_smtp.camera_smtp import load_profiles
-        from ucon_trailcam_smtp.safe_diagnostics import DownloadMigrationError
+        from trailcam_smtp_bridge.camera_smtp import load_profiles
+        from trailcam_smtp_bridge.safe_diagnostics import DownloadMigrationError
         try:
             configured = load_profiles(args.config)
             matches = [p for p in configured if p.name == args.camera and p.enabled]

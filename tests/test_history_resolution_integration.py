@@ -10,19 +10,19 @@ from tests.route_fixtures import seed, ROUTE, ADDRESS, snapshot, ingest
 
 from deploy.schema_compatibility import DDL, check_backup_schema
 from deploy.state_backup import BackupError, create_backup, verify_backup, rehearse
-from ucon_trailcam_smtp.camera_telemetry import init_telemetry
-from ucon_trailcam_smtp.cloud_intake import init_intake
-from ucon_trailcam_smtp.download_retry import init_retry
-from ucon_trailcam_smtp.event_queue import open_queue
-from ucon_trailcam_smtp.history import local_events
-from ucon_trailcam_smtp.history_receipts import (
+from trailcam_smtp_bridge.camera_telemetry import init_telemetry
+from trailcam_smtp_bridge.cloud_intake import init_intake
+from trailcam_smtp_bridge.download_retry import init_retry
+from trailcam_smtp_bridge.event_queue import open_queue
+from trailcam_smtp_bridge.history import local_events
+from trailcam_smtp_bridge.history_receipts import (
     camera_uncertain, list_uncertain, reserve, resolve_uncertain, protected,
 )
-from ucon_trailcam_smtp.media_retention import cleanup, prune_metadata, parse_retention
-from ucon_trailcam_smtp.queue_download import batch_lock
-from ucon_trailcam_smtp.queue_smtp import ready_rows, begin_delivery, DeliveryError
-from ucon_trailcam_smtp.service_download import plan_download
-from ucon_trailcam_smtp.smtp_retry import record_setup_failure, retry_due
+from trailcam_smtp_bridge.media_retention import cleanup, prune_metadata, parse_retention
+from trailcam_smtp_bridge.queue_download import batch_lock
+from trailcam_smtp_bridge.queue_smtp import ready_rows, begin_delivery, DeliveryError
+from trailcam_smtp_bridge.service_download import plan_download
+from trailcam_smtp_bridge.smtp_retry import record_setup_failure, retry_due
 
 DAY = 86400
 

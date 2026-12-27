@@ -5,12 +5,12 @@ umask 077
 WORK="${1:?Expected disposable workspace}"
 TARGET="${2:?Expected disposable installation}"
 [[ "$#" == 2 && "$(id -u)" != 0 ]]
-[[ "$WORK" == "$(realpath -e -- "$WORK")" && "$(basename "$WORK")" == ucon-install-check.* ]]
+[[ "$WORK" == "$(realpath -e -- "$WORK")" && "$(basename "$WORK")" == trailcam-install-check.* ]]
 [[ "$TARGET" == "$WORK/install with spaces" && -f "$TARGET/install-info.json" ]]
 [[ "${XDG_RUNTIME_DIR:-}" == "/run/user/$(id -u)" ]]
 systemctl --user show-environment >/dev/null
 PY="$TARGET/.venv/bin/python"
-UNIT="ucon-s55c-$(basename "$WORK" | sed 's/[^A-Za-z0-9-]/-/g').service"
+UNIT="trailcam-s55c-$(basename "$WORK" | sed 's/[^A-Za-z0-9-]/-/g').service"
 UNITDIR="$XDG_RUNTIME_DIR/systemd/user"
 UNITFILE="$UNITDIR/$UNIT"
 [[ ! -e "$UNITFILE" && ! -L "$UNITFILE" ]]
@@ -41,7 +41,7 @@ def quote(path):
 replacement = 'ExecStart=' + ' '.join((quote(root/'.venv/bin/python'),
     '-I','-B','-u',quote(probe),quote(work),quote(root)))
 text = '\n'.join(replacement if line.startswith('ExecStart=') else line for line in lines)+'\n'
-assert 'ucon_trailcam_smtp.trailcam_service' not in text
+assert 'trailcam_smtp_bridge.trailcam_service' not in text
 (work/unit).write_text(text)
 PYTHON
 systemd-analyze --user verify --man=no "$WORK/$UNIT"

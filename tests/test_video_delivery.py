@@ -19,19 +19,19 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 from tests.test_video_jpeg import _base_frame, _encode_mp4, _fast_codec, _with_blob
-from ucon_trailcam_smtp import automatic_receipts, route_state, video_delivery
-from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch
-from ucon_trailcam_smtp.camera_telemetry import CameraObservation, init_telemetry, record_history
-from ucon_trailcam_smtp.cloud_image import validate_original
-from ucon_trailcam_smtp.download_retry import init_retry
-from ucon_trailcam_smtp.event_queue import open_queue
-from ucon_trailcam_smtp.image_footer import encode_scene_jpeg
-from ucon_trailcam_smtp.mail_message import build_message, load_original
-from ucon_trailcam_smtp.queue_download import digest_file, record_download
-from ucon_trailcam_smtp.safe_diagnostics import FooterRenderError
-from ucon_trailcam_smtp.smtp_size import effective_limit, message_bytes
-from ucon_trailcam_smtp.smtp_transport import SMTPSizeLimit, SafeSMTPFailure
-from ucon_trailcam_smtp.video_jpeg import VideoJpegConfig, compose_panels
+from trailcam_smtp_bridge import automatic_receipts, route_state, video_delivery
+from trailcam_smtp_bridge.camera_smtp import load_profiles, route_batch
+from trailcam_smtp_bridge.camera_telemetry import CameraObservation, init_telemetry, record_history
+from trailcam_smtp_bridge.cloud_image import validate_original
+from trailcam_smtp_bridge.download_retry import init_retry
+from trailcam_smtp_bridge.event_queue import open_queue
+from trailcam_smtp_bridge.image_footer import encode_scene_jpeg
+from trailcam_smtp_bridge.mail_message import build_message, load_original
+from trailcam_smtp_bridge.queue_download import digest_file, record_download
+from trailcam_smtp_bridge.safe_diagnostics import FooterRenderError
+from trailcam_smtp_bridge.smtp_size import effective_limit, message_bytes
+from trailcam_smtp_bridge.smtp_transport import SMTPSizeLimit, SafeSMTPFailure
+from trailcam_smtp_bridge.video_jpeg import VideoJpegConfig, compose_panels
 
 CONFIG_TOML = """timezone = "UTC"
 
@@ -223,7 +223,7 @@ class VideoDeliveryTests(unittest.TestCase):
                     self.assertEqual(self.sent.call_count, 1)
                     wire = self.sent.call_args.args[0].as_bytes(policy=policy.SMTP)
                     msg = BytesParser(policy=policy.default).parsebytes(wire)
-                    self.assertEqual(msg['X-Ucon-Source-Kind'], 'video-derived')
+                    self.assertEqual(msg['X-Trailcam-Source-Kind'], 'video-derived')
                     att, = msg.iter_attachments()
                     self.assertEqual(att.get_content_type(), 'image/jpeg')
                     data = att.get_payload(decode=True)
@@ -258,7 +258,7 @@ class VideoDeliveryTests(unittest.TestCase):
     def test_footer_render_failure_fails_closed(self):
         self._seed_video('fail_footer', 100, battery=50)
         route = replace(self.route, image_footer=replace(self.route.image_footer, enabled=True))
-        with patch('ucon_trailcam_smtp.video_jpeg.footer_line', side_effect=FooterRenderError):
+        with patch('trailcam_smtp_bridge.video_jpeg.footer_line', side_effect=FooterRenderError):
             rc = self._run_route(route)
         self.assertEqual(rc, 1)
         self.sent.assert_not_called()
@@ -270,7 +270,7 @@ class VideoDeliveryTests(unittest.TestCase):
         self.assertIn('category=footer_render', '\n'.join(self.log))
 
     def test_mime_budget_quality_stepdown_with_and_without_footer(self):
-        from ucon_trailcam_smtp.image_footer import footer_line
+        from trailcam_smtp_bridge.image_footer import footer_line
         for footer_on in (False, True):
             with self.subTest(footer_on=footer_on):
                 ident = f'stepdown_{int(footer_on)}'
@@ -339,19 +339,19 @@ class VideoDeliveryTests(unittest.TestCase):
         for call in self.sent.call_args_list:
             msg = call.args[0]
             self.assertEqual(len(list(msg.iter_attachments())), 1)
-            self.assertEqual(msg['X-Ucon-Source-Kind'], 'video-derived')
+            self.assertEqual(msg['X-Trailcam-Source-Kind'], 'video-derived')
 
     def test_transient_failure_and_uncertain_resolution(self):
         self._seed_video('v_retry', 100, panel_count=1)
         self.sent.side_effect = SafeSMTPFailure('connect failed', stage='connect', kind='connect_error')
-        with patch('ucon_trailcam_smtp.queue_smtp.time.time', return_value=1000):
+        with patch('trailcam_smtp_bridge.queue_smtp.time.time', return_value=1000):
             self.assertEqual(self._run_route(), 1)
         state, = self.db.execute('SELECT state FROM event_routes WHERE itemid=?', ('v_retry',)).fetchone()
         self.assertEqual(state, 'open')
         # Now retry succeeds when due, then simulate ambiguous submission on second clip.
         self.sent.side_effect = None
         self._seed_video('v_uncertain', 200, panel_count=1)
-        with patch('ucon_trailcam_smtp.queue_smtp.retry_due', return_value=True):
+        with patch('trailcam_smtp_bridge.queue_smtp.retry_due', return_value=True):
             self.sent.side_effect = [None, TimeoutError('socket hang')]
             self.assertEqual(self._run_route(), 1)
         self.assertEqual(dict(self.db.execute('SELECT itemid, state FROM event_routes')),
@@ -394,7 +394,7 @@ class VideoDeliveryTests(unittest.TestCase):
         qdb = self.root / 'cli_queue.sqlite3'
         media = self.root / 'cli_media'
         qlog: list[str] = []
-        with patch('ucon_trailcam_smtp.video_delivery.send_message', self.sent):
+        with patch('trailcam_smtp_bridge.video_delivery.send_message', self.sent):
             rc1 = video_delivery.main([
                 '--clip', str(self.clip),
                 '--config', str(self.config),
@@ -458,8 +458,8 @@ limit = 1
 """, encoding='utf-8')
         qdb = self.root / 'multi_queue.sqlite3'
         media = self.root / 'multi_media'
-        with patch('ucon_trailcam_smtp.video_delivery.send_message', self.sent), \
-                patch('ucon_trailcam_smtp.smtp_pacing.time.time_ns', return_value=10**12) as clock:
+        with patch('trailcam_smtp_bridge.video_delivery.send_message', self.sent), \
+                patch('trailcam_smtp_bridge.smtp_pacing.time.time_ns', return_value=10**12) as clock:
             log1: list[str] = []
             self.assertEqual(video_delivery.main([
                 '--clip', str(self.clip), '--config', str(multi_cfg),

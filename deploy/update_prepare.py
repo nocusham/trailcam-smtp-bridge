@@ -39,8 +39,8 @@ saved = Path(sys.argv[2])
 with closing(read_db(saved/'state/events.sqlite3')) as db:
     check_schema(db)
     check_config(saved/'config/config.toml', saved/'config/.env')
-    from ucon_trailcam_smtp.camera_smtp import load_profiles
-    from ucon_trailcam_smtp.route_state import check_bindings
+    from trailcam_smtp_bridge.camera_smtp import load_profiles
+    from trailcam_smtp_bridge.route_state import check_bindings
     check_bindings(db, load_profiles(saved/'config/config.toml'))
 print('Candidate configuration and reviewed SQLite schema OK.')
 """
@@ -65,7 +65,7 @@ def prepare(root, bundle, commit, digest, destination, *, include_media=True,
         raise BackupError('Candidate must be a different reviewed commit and bundle')
     old_umask = os.umask(0o077)
     try:
-        with tempfile.TemporaryDirectory(prefix='ucon-update-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='trailcam-update-') as tmp:
             work = Path(tmp)
             artifact = work/'candidate.zip'
             manifest = copy_verified(bundle,artifact,digest,commit)

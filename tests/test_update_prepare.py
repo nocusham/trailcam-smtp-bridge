@@ -14,7 +14,7 @@ from deploy.release_bundle import PAYLOAD, WHEEL, MANIFEST, fingerprint, write_e
 from deploy.state_backup import BackupError, verify_backup
 from deploy.program_backup import verify_program
 from deploy.update_prepare import prepare
-from ucon_trailcam_smtp.queue_download import batch_lock
+from trailcam_smtp_bridge.queue_download import batch_lock
 from tests import test_installation_backup
 
 

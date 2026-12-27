@@ -2,11 +2,11 @@
 import json
 from types import SimpleNamespace
 
-from ucon_trailcam_smtp import event_queue, route_state
-from ucon_trailcam_smtp.camera_smtp import Camera
-from ucon_trailcam_smtp.cloud_providers import camera_key
-from ucon_trailcam_smtp.history_receipts import snapshot
-from ucon_trailcam_smtp.queue_schema import initialize
+from trailcam_smtp_bridge import event_queue, route_state
+from trailcam_smtp_bridge.camera_smtp import Camera
+from trailcam_smtp_bridge.cloud_providers import camera_key
+from trailcam_smtp_bridge.history_receipts import snapshot
+from trailcam_smtp_bridge.queue_schema import initialize
 
 NAME = 'primary'
 ADDRESS = 'r@example.invalid'
