@@ -12,4 +12,4 @@ From the matching checkout, the installer accepts `bash install.sh --bundle "$BU
 
 The historical technical acceptance covers Ubuntu/Python 3.14.4 and Debian 13/Python 3.13.5 within its recorded scopes. The matching checkout provides `inspect-fresh` for completed unused installations and `update.sh --recover` for an interrupted program exchange. The offline `resolve` command inspects automatic and historical SMTP attempts by Message-ID.
 
-Open `deploy/README.md` and `docs/RELEASE_ROADMAP.md` in the matching trusted source checkout for commands and approval status. [Project repository](https://github.com/nocusham/ucon-trailcam-smtp)
+Open `deploy/README.md` and `docs/development/RELEASE_ROADMAP.md` in the matching trusted source checkout for commands and approval status. [Project repository](https://github.com/nocusham/ucon-trailcam-smtp)

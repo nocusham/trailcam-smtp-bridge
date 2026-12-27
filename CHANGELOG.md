@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Repository layout (#58)
+
+- Removed the ten legacy root-level Python files (nine wrappers and their bootstrap) and consolidated [developer documentation](docs/development/README.md) under `docs/development/`.
+
 ### Trailcam SMTP Bridge ([#73](https://github.com/nocusham/ucon-trailcam-smtp/issues/73))
 
 - The distribution and command are now `trailcam-smtp-bridge`. Import `trailcam_smtp_bridge` in Python. The default installation directory is `~/trailcam-smtp-bridge`.
@@ -11,11 +15,11 @@
 ### DL04 multi-route acceptance
 
 - Recorded [live acceptance](docs/development/TEST_EVIDENCE.md#dl04-schema-2-live-acceptance) of two single-image SMTP routes ([#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56)) and the DL04 image footer ([#35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35), [PR #57](https://github.com/nocusham/ucon-trailcam-smtp/pull/57)). The pilot and 48-hour run delivered 11 originals to the STARTTLS archive and 11 footer copies to Revierwelt. Service restart and LXC reboot checks found no duplicates.
-- Recorded the [private production decision](docs/RELEASE_ROADMAP.md#dl04-schema-2-production-decision) for [`c0873ec95479`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c0873ec954792557364d9f52273708dfc5b2e86b), replacing the Phase G baseline for the tested DL04. The operator explicitly accepted the Pillow 13.0.0 finding despite the failed package check. Publication remains limited to source with private local builds.
+- Recorded the [private production decision](docs/development/RELEASE_ROADMAP.md#dl04-schema-2-production-decision) for [`c0873ec95479`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c0873ec954792557364d9f52273708dfc5b2e86b), replacing the Phase G baseline for the tested DL04. The operator explicitly accepted the Pillow 13.0.0 finding despite the failed package check. Publication remains limited to source with private local builds.
 
 ### Phase G decision
 
-- The [Phase G decision](docs/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision) for [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36) retained publication option 1 and approved private single-route DL04 operation on Linux x86-64 for [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) on 2026-12-22 following [74-hour Debian 13 LXC acceptance and reboot verification](docs/development/TEST_EVIDENCE.md#phase-g-dl04-lxc-acceptance-2026-12-19-to-2026-12-22).
+- The [Phase G decision](docs/development/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision) for [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36) retained publication option 1 and approved private single-route DL04 operation on Linux x86-64 for [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) on 2026-12-22 following [74-hour Debian 13 LXC acceptance and reboot verification](docs/development/TEST_EVIDENCE.md#phase-g-dl04-lxc-acceptance-2026-12-19-to-2026-12-22).
 
 ### Named SMTP routes
 
@@ -52,8 +56,8 @@
 - [Automatic relay selection](docs/development/DL04_READ_SESSION.md#relay-selection) for the DL04 checkout tools. The default configuration needs only the account, password and camera UID. A diagnostic mode compares an existing private reference before each wake. Native logout now carries the complete session binding. [Offline verification](docs/development/TEST_EVIDENCE.md#dl04-relay-discovery-and-close-correlation-2026-12-13)
 - A [guided DL04 field check](docs/development/DL04_READ_SESSION.md) with an offline rehearsal, broad motion windows and one Ucon login. The optional phone comparison starts after scripted account access ends. Private offline checks cover SD photos, logs, small databases and PCAPdroid timing. [Verification](docs/development/TEST_EVIDENCE.md#guided-dl04-field-checks-2026-12-13)
 - An [opt-in DL04 readiness probe](docs/development/DL04_READ_SESSION.md) for private testing with an SDK-independent relay reader. The [field comparison](docs/development/TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads, camera disconnects and reconnect after idle. Follow-up changes correct logout routing, distinguish two reply layouts and reconcile split SD timestamps, duplicate indexes and preview roles. Relay resource release remains unconfirmed.
-- [Ucon account discovery](docs/INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) in the internal camera package, with account-specific authorization, explicit UID selection and [offline request comparisons](docs/development/TEST_EVIDENCE.md#ucon-account-discovery-2026-12-12).
-- An [internal read-only camera interface](docs/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) with [offline tests](docs/development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) for two simulated readers.
+- [Ucon account discovery](docs/development/INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) in the internal camera package, with account-specific authorization, explicit UID selection and [offline request comparisons](docs/development/TEST_EVIDENCE.md#ucon-account-discovery-2026-12-12).
+- An [internal read-only camera interface](docs/development/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) with [offline tests](docs/development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) for two simulated readers.
 - A namespaced runtime wheel, a development bundle and an installed `ucon-trailcam-smtp` entry point. Existing checkout wrappers keep their CLI roles.
 - Private installation layout, User systemd and system service rendering, verified state and program backups, prepare/apply update, code rollback, managed rotation and both uninstall modes.
 - Configurable SMTP pacing, original retries, telemetry, optional alerts, retention and an explicit historical export and delivery workflow.
@@ -65,7 +69,7 @@
 - Photo emails now start with the running version and show readable capture times, camera and image details, attachment MD5, event battery level and the last available signal observation. Set the top-level `timezone` to change the default `Europe/Berlin` in the subject and body. [Photo email configuration](docs/CONFIGURATION.md#photo-email-time-zone)
 - Deployment uses a single owner-selected, unprivileged Linux installation. Current configuration and credential paths are documented separately from checkout paths.
 - Automatic processing and local retention use distinct evidence and age rules. Historical acceptance has its own delivery receipts.
-- Automatic, historical and standalone queue image delivery default to a 10 MiB (10,485,760-byte) limit for the complete serialized SMTP message. Camera routes and the standalone queue sender accept explicit overrides. A smaller advertised SMTP `SIZE` also applies. [SMTP size policy](docs/RELEASE_ROADMAP.md#default-smtp-message-size)
+- Automatic, historical and standalone queue image delivery default to a 10 MiB (10,485,760-byte) limit for the complete serialized SMTP message. Camera routes and the standalone queue sender accept explicit overrides. A smaller advertised SMTP `SIZE` also applies. [SMTP size policy](docs/development/RELEASE_ROADMAP.md#default-smtp-message-size)
 
 ### Fixed
 
@@ -80,19 +84,19 @@
 ### Security
 
 - Added file ownership and archive checks, secret-safe diagnostics and conservative handling of unknown image SMTP outcomes.
-- Phase A updated Pillow to 13.0.0, narrowed the image decoders used by each entry point and enforced verified TLS for private SMTP credentials. [Phase A findings](docs/RELEASE_ROADMAP.md#phase-a-findings)
+- Phase A updated Pillow to 13.0.0, narrowed the image decoders used by each entry point and enforced verified TLS for private SMTP credentials. [Phase A findings](docs/development/RELEASE_ROADMAP.md#phase-a-findings)
 
 ### Documentation
 
 - Established phases A–G in the release roadmap and consolidated the configuration, service and deployment references in the approved Phase B documentation. Archived the prior decisions and verification scope.
-- Documented the [ten-step plan for an internal camera library](docs/INTERNAL_CAMERA_LIBRARY.md) for private DL04 use.
+- Documented the [ten-step plan for an internal camera library](docs/development/INTERNAL_CAMERA_LIBRARY.md) for private DL04 use.
 
 ### Tests
 
-- Owner evidence records S1–S5.5 acceptance. The independent Phase A regression ran 484 tests on Python 3.13.5 and 3.14.4. The scopes and provenance of the results are in [verification and production readiness](docs/PRODUCTION_READINESS.md).
+- Owner evidence records S1–S5.5 acceptance. The independent Phase A regression ran 484 tests on Python 3.13.5 and 3.14.4. The scopes and provenance of the results are in [verification and production readiness](docs/development/PRODUCTION_READINESS.md).
 - The Phase A corrections merged in PR #2 passed 516/516 tests on each interpreter, along with package, disposable installation and controlled recovery checks. [Phase A evidence](docs/development/TEST_EVIDENCE.md#phase-a-offline-remediation)
 - Phase C verified the startup interlock and recovery in a Debian 13 LXC User systemd manager. The standalone Revierwelt probe confirmed SMTP acceptance and portal import for test JPEGs. The [December 7 test on port 5465](docs/development/TEST_EVIDENCE.md#revierwelt-smtp-certificate-verification-2026-12-07) failed certificate verification before authentication. [Phase C evidence](docs/development/TEST_EVIDENCE.md#debian-lxc-user-systemd) · [SMTP import evidence](docs/development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
-- Offline SMTP tests cover the exact serialized 10 MiB boundary, route and CLI overrides, a smaller advertised server limit, size holds and grouped and historical sending. [Offline verification](docs/RELEASE_ROADMAP.md#default-smtp-message-size)
+- Offline SMTP tests cover the exact serialized 10 MiB boundary, route and CLI overrides, a smaller advertised server limit, size holds and grouped and historical sending. [Offline verification](docs/development/RELEASE_ROADMAP.md#default-smtp-message-size)
 - The owner [closed L3](docs/development/TEST_EVIDENCE.md#l3-post-minimum-evidence-2026-12-04) on December 4 with one outstanding original and the recorded evidence limitations.
 - On December 12, candidate `869f3a33fd2f` delivered one DL04 original to a [TLS inbox](docs/development/TEST_EVIDENCE.md#s56-dl04-live-acceptance-2026-12-12) without a duplicate after restart. A separate DL04 original reached the [Revierwelt portal](docs/development/TEST_EVIDENCE.md#revierwelt-dl04-live-delivery-2026-12-12) over plain SMTP on port 5025.
 - The [photo email changes](docs/development/TEST_EVIDENCE.md#photo-email-regression-2026-12-12) passed 541 application tests on Python 3.12. The [separate XG-23 suite](docs/development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12) passed 25 synthetic tests on both Python 3.12.16 and 3.13.5 without the SDK or network access.

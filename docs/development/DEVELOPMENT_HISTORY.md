@@ -1,6 +1,6 @@
 # Development history
 
-This document preserves historical development checkpoints, including commands and plans as they existed at the time. For current instructions and validation status, see [README](../../README.md), [SERVICE.md](../SERVICE.md) and [REPOSITORY_LAYOUT.md](../REPOSITORY_LAYOUT.md).
+This document preserves historical development checkpoints, including commands and plans as they existed at the time. For current instructions and validation status, see [README](../../README.md), [SERVICE.md](../SERVICE.md) and [REPOSITORY_LAYOUT.md](REPOSITORY_LAYOUT.md).
 
 **Reference camera identification — 2026-11-26:** The owner confirmed the manufacturer DEATTI and model DL04 on the camera and packaging. The historical label `H4` below refers to that same test camera. The origin of the label is not established by this archive; it is not a verified alternative model or internal hardware designation. Historical experiment wording is preserved. Current documentation uses DEATTI DL04.
 
@@ -346,7 +346,7 @@ As checked on 2026-11-26, upstream main and the most recent GitHub/PyPI release 
 
 The user confirmed SMTP with all six metadata fields, and wants Revierwelt tested only at the end. The camera reports weak signal and the user's SIMbase portal currently shows no recent usage/registration despite earlier successful own-SIM transfers. Weak signal is a plausible contributor to initial ACK loss, not a verified cause; the correct APN and accounting delay are not established. See Simbase APN and CDR documentation before changing camera settings.
 
-A native, unprivileged Proxmox LXC deployment is planned; see [LXC test setup](../LXC.md). The cloud probe now offers an explicit discovery-only `--queue-db` mode. SQLite stores valid matching records by camera UID and itemid with their six metadata fields; repeated calls do not reset state or create duplicates. Conflicting IDs/timestamps roll back, and no download or SMTP worker runs. Four standalone synthetic SQLite tests passed locally. The complete SDK integration and LXC are not yet tested. Do not use the historical test database for production delivery.
+A native, unprivileged Proxmox LXC deployment is planned; see [LXC test setup](LXC.md). The cloud probe now offers an explicit discovery-only `--queue-db` mode. SQLite stores valid matching records by camera UID and itemid with their six metadata fields; repeated calls do not reset state or create duplicates. Conflicting IDs/timestamps roll back, and no download or SMTP worker runs. Four standalone synthetic SQLite tests passed locally. The complete SDK integration and LXC are not yet tested. Do not use the historical test database for production delivery.
 
 ## Bounded cloud polling on existing test server
 

@@ -1,0 +1,18 @@
+# Development documentation
+
+Start with the [repository layout](REPOSITORY_LAYOUT.md) to find the code and the [runtime architecture](ARCHITECTURE.md) to follow an event through delivery. The [test guide](../../tests/README.md) covers offline checks.
+
+## Design and release decisions
+
+- [Internal camera library](INTERNAL_CAMERA_LIBRARY.md), [UBox protocol research](UBOX_RESEARCH.md) and [UBox and Ucon app analysis](UBOX_UCON_APP_ANALYSIS.md)
+- [Release roadmap](RELEASE_ROADMAP.md), [production readiness](PRODUCTION_READINESS.md) and [dependency review](DEPENDENCY_REVIEW.md)
+
+## Historical evidence
+
+Use the [verification evidence](TEST_EVIDENCE.md) to check which commits, devices and environments were tested. Historical commands may refer to [archived tools](../../archive/README.md).
+
+- **Deployment and mail** — [Debian LXC checks](LXC.md), [S5.6 DL04 cloud polling](S56_DL04_UBIA.md) and [Revierwelt SMTP import](REVIERWELT_PORT_5465_TEST_REPORT.md)
+- **DL04 readback** — [Read-only session](DL04_READ_SESSION.md), [SD inventory](DL04_SD_INVENTORY.md), [original comparison](DL04_ORIGINAL.md), [measurements](DL04_MEASUREMENTS.md) and [repeatability](DL04_SERIES.md)
+- **DL04 delivery** — [Service download](DL04_SERVICE.md), [acceptance plan](DL04_STEP_9.md) and [trial tools](DL04_TRIAL.md)
+- **XG-23 and UBox** — [Initial evidence](XG23_UBOX_EVIDENCE.md), [compatibility review](XG23_UBOX_COMPATIBILITY.md) and [follow-up tests](XG23_UBOX_FOLLOWUP.md)
+- **Project history** — [Development history](DEVELOPMENT_HISTORY.md) and [Phase A audit brief in German](PHASE_A_AUDIT_PROMPT.md)

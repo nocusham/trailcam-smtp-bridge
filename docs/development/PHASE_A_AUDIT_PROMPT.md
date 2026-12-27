@@ -1,6 +1,6 @@
 # Agentenauftrag — Phase A: unabhängiges Repository-Audit
 
-Historischer interner Auftrag für den Auditstand. Die damaligen Pfade beziehen sich auf den geprüften Commit. Aktueller Stand und offene Entscheidungen stehen in der [Release-Roadmap](../RELEASE_ROADMAP.md).
+Historischer interner Auftrag für den Auditstand. Die damaligen Pfade beziehen sich auf den geprüften Commit. Aktueller Stand und offene Entscheidungen stehen in der [Release-Roadmap](RELEASE_ROADMAP.md).
 
 ## Rolle und Ziel
 

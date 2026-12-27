@@ -1,6 +1,6 @@
 # Service and delivery operations
 
-The installed entry point is `ucon-trailcam-smtp`. The checkout wrapper is `python trailcam_service.py`. Use the same designated queue and media paths for a worker and its cooperating tools. Run one writer per queue and one active client per enabled provider account (`ucon` and `ubox`). The [release roadmap](RELEASE_ROADMAP.md) defines when live validation may proceed.
+The installed entry point is `ucon-trailcam-smtp`. The checkout wrapper is `python trailcam_service.py`. Use the same designated queue and media paths for a worker and its cooperating tools. Run one writer per queue and one active client per enabled provider account (`ucon` and `ubox`). The [release roadmap](development/RELEASE_ROADMAP.md) defines when live validation may proceed.
 
 ## Worker interface
 
@@ -28,7 +28,7 @@ INSTALL=/path/to/disposable-installation
 | `--resume-login {ucon,ubox}` | Repeatable explicit operator acknowledgement that clears the persisted login block and cloud retry state for only the named provider. Use after correcting credentials. |
 | `--log-file`, `--log-level` | Opt in to private local log mirroring. `DEBUG` requires a log file. |
 
-The unit renderer supports User systemd and a system service. Both use loop mode, explicit paths, an unprivileged runtime account and journal output. [Rendering and maintenance](../deploy/README.md#execution-and-systemd) · [LXC evidence](LXC.md)
+The unit renderer supports User systemd and a system service. Both use loop mode, explicit paths, an unprivileged runtime account and journal output. [Rendering and maintenance](../deploy/README.md#execution-and-systemd) · [LXC evidence](development/LXC.md)
 
 ## Account camera discovery
 
@@ -48,7 +48,7 @@ Use `devices` during initial setup to list the cameras and stable UIDs available
 | `--toml` | Write disabled schema-4 `[[cameras]]` templates with the selected provider, sanitized aliases, quoted UIDs and placeholder routes to `stdout`. Reminders go to `stderr`. Check the clock zone, routes and UBox video settings before enabling a profile. |
 | `--tz ZONE` | Named IANA time zone for `last_active` timestamps in the table output (default `Europe/Berlin`). |
 
-The command uses the selected provider's [fixed login origin and allowed API hosts](../src/ucon_trailcam_smtp/cloud_providers.py). UBox validates any assigned host before attaching the token. Only an exact allowlisted HTTPS origin or bare hostname is accepted. Redirects, paths, ports, IP literals, user information, queries and fragments are rejected. Discovery never opens a relay, wakes a camera, sends mail or modifies the queue. The private output is limited to the camera name, UID and available status fields. Keep it out of public logs and issues.
+The command uses the selected provider's [fixed login origin and allowed API hosts](../src/trailcam_smtp_bridge/cloud_providers.py). UBox validates any assigned host before attaching the token. Only an exact allowlisted HTTPS origin or bare hostname is accepted. Redirects, paths, ports, IP literals, user information, queries and fragments are rejected. Discovery never opens a relay, wakes a camera, sends mail or modifies the queue. The private output is limited to the camera name, UID and available status fields. Keep it out of public logs and issues.
 
 ## Automatic UBox clips
 
@@ -101,7 +101,7 @@ The optional [image footer](CONFIGURATION.md#image-footer) can be overridden per
 
 For DL04 photos, the managed file and historical export retain the original bytes. For automatic UBox clips, the managed file is the base JPEG. A [footer error](IMAGE_FOOTER.md#processing-and-safety) leaves the affected message unsent and preserves that managed file.
 
-The default SMTP limit is **10 MiB (10,485,760 bytes)** for the complete serialized message, including headers, body and Base64-encoded attachments, after any footer rendering. Automatic and historical delivery accept a positive `max_message_bytes` in the camera route. The standalone `python queue_smtp.py` sender accepts `--max-message-bytes`. Original JPEG validation uses a 16 MiB file limit. [Route setting](CONFIGURATION.md#camera-smtp) · [SMTP size policy](RELEASE_ROADMAP.md#default-smtp-message-size)
+The default SMTP limit is **10 MiB (10,485,760 bytes)** for the complete serialized message, including headers, body and Base64-encoded attachments, after any footer rendering. Automatic and historical delivery accept a positive `max_message_bytes` in the camera route. The standalone `python queue_smtp.py` sender accepts `--max-message-bytes`. Original JPEG validation uses a 16 MiB file limit. [Route setting](CONFIGURATION.md#camera-smtp) · [SMTP size policy](development/RELEASE_ROADMAP.md#default-smtp-message-size)
 
 A smaller server-advertised `SIZE` limits submission. When it forces replanning, the sender remembers it for that camera route for up to 24 hours. Groups split at the effective limit. An individual message above the limit changes that automatic route to `smtp_oversize` and later images remain eligible. The original and its receipt remain available through `history` and full backup. Historical sending checks the current route limit and retains any skipped original in the export. Retention can apply its usual acceptance rules after a verified historical send.
 
@@ -132,7 +132,7 @@ Historical sending checks every selected credential before login. Unavailable ta
 
 `history --send` uses its own fresh cloud query to check the competing identity window. It can send a recently downloaded original without waiting for or advancing the worker cursor. After the pacing wait, it rechecks the SD identity, exported byte count and SHA-256 before reserving each message. Preflight keeps prepared messages in a bounded in-memory cache. For larger exports, only eligible groups that did not fit need a second preparation.
 
-An export stops before SMTP when an item cannot be safely matched or verified. Partial local exports may remain. Confirm state and evidence before retrying a send. [State and storage](ARCHITECTURE.md#queue-state-and-tables)
+An export stops before SMTP when an item cannot be safely matched or verified. Partial local exports may remain. Confirm state and evidence before retrying a send. [State and storage](development/ARCHITECTURE.md#queue-state-and-tables)
 
 ## Logs and local state
 

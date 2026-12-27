@@ -1,6 +1,6 @@
 # XG-23 offline tests
 
-These tests preserve the independent XEGA XG-23 reader experiments for the [internal camera library](../../../docs/INTERNAL_CAMERA_LIBRARY.md). They run entirely on synthetic inputs. The bridge does not install or import this directory.
+These tests preserve the independent XEGA XG-23 reader experiments for the [internal camera library](../../../docs/development/INTERNAL_CAMERA_LIBRARY.md). They run entirely on synthetic inputs. The bridge does not install or import this directory.
 
 ## Run from the repository root
 
