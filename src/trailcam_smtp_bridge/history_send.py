@@ -15,6 +15,7 @@ from trailcam_smtp_bridge.history_download import read_original, read_original_b
 from trailcam_smtp_bridge.history_receipts import camera_uncertain, reserve, finish, rollback_unsent
 from trailcam_smtp_bridge.image_footer import FooterBatch
 from trailcam_smtp_bridge.queue_smtp import prepare, message_batches
+from trailcam_smtp_bridge.mail_i18n import DEFAULT_MAIL_LANGUAGE, parse_mail_language
 from trailcam_smtp_bridge.mail_message import build_message
 from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, require_secure_authentication, smtp_failure_fields
 from trailcam_smtp_bridge.smtp_retry import retry_due
@@ -61,6 +62,8 @@ def preflight(db, profile, secrets, *, now=None):
 
 def preflight_routes(db, profiles, secrets, *, emit=print):
     # Invalid credentials must stop the entire request before the first cloud call.
+    for profile in profiles:
+        parse_mail_language(getattr(profile, 'mail_language', DEFAULT_MAIL_LANGUAGE))
     validated = [(p, _credentials(p, secrets)) for p in profiles]
     jobs = []
     for route, password in validated:
@@ -128,7 +131,9 @@ class _RoutePlan:
         self.db = db
         self.profile = profile
         self.route = profile.route()
-        self.footer = FooterBatch(profile.footer_timezone)
+        self.mail_language = getattr(profile, 'mail_language', DEFAULT_MAIL_LANGUAGE)
+        parse_mail_language(self.mail_language)
+        self.footer = FooterBatch(profile.footer_timezone, mail_language=self.mail_language)
         self.observation = observation
         self.limit = effective_limit(db, profile.queue_key, self.route, profile.max_message_bytes)
         self.emit = emit
@@ -140,7 +145,8 @@ class _RoutePlan:
         for row in rows:
             try:
                 msg = prepare(row, safe_load, build_message, p.sender, p.recipient, camera_name=p.name,
-                              observation=self.observation, timezone=p.timezone, footer=self.footer)
+                              observation=self.observation, timezone=p.timezone, footer=self.footer,
+                              mail_language=self.mail_language)
             except FooterRenderError as exc:
                 self.emit(f'Historical route {p.route_name}: footer failed; capture_utc={row[2]}; {error_fields(exc)}')
                 self.skipped = True
@@ -150,7 +156,8 @@ class _RoutePlan:
     def _split(self, messages):
         p = self.profile
         batches, oversize = message_batches(messages, p.mode, camera_name=p.name,
-                                            limit=self.limit, timezone=p.timezone)
+                                            limit=self.limit, timezone=p.timezone,
+                                            mail_language=self.mail_language)
         for row, size in oversize:
             self.emit(f'Historical SMTP size hold: route={p.route_name}; capture_utc={row[2]}; '
                       f'message_bytes={size}; limit_bytes={self.limit}. Export original retained.')

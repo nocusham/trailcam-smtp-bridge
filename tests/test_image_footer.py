@@ -180,3 +180,14 @@ class FooterTests(unittest.TestCase):
             with patch('trailcam_smtp_bridge.image_footer._encode', return_value=invalid):
                 with self.assertRaises(FooterValidationError):
                     delivery_copy(source, EXAMPLE)
+
+    def test_english_capture_time_preserves_compact_markers_and_missing_values(self):
+        event = {'et_utc': int(datetime.fromisoformat('2026-01-15T13:52:05Z').timestamp()), 'battery': 87}
+        observation = CameraObservation('Cloud name', 3, event['et_utc'] + 60)
+        line = footer_line('Cam_1', event, 'Europe/Berlin', observation, mail_language='en')
+        self.assertEqual(line.text, 'Cam_1 | BAT 87% | SIG 3 | 2026-01-15 14:52:05 CET')
+        summer = dict(event, et_utc=int(datetime.fromisoformat('2026-07-15T13:52:05Z').timestamp()))
+        self.assertTrue(footer_line('Cam_1', summer, 'Europe/Berlin', mail_language='en').text.endswith(
+            '2026-07-15 15:52:05 CEST'))
+        missing = footer_line('Cam_1', {'et_utc': event['et_utc']}, 'UTC', mail_language='en')
+        self.assertEqual(missing.text, 'Cam_1 | BAT - | SIG - | 2026-01-15 13:52:05 UTC')

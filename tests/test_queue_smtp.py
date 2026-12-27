@@ -56,10 +56,10 @@ class QueueSMTPTests(unittest.TestCase):
         msg.add_attachment(image[0], maintype='image', subtype='jpeg', filename=image[4])
         return msg
 
-    def run_batch(self, send=None, begin=1, end=400, mode="single", state="downloaded"):
+    def run_batch(self, send=None, begin=1, end=400, mode="single", state="downloaded", **kwargs):
         return process(self.db, ready_rows(self.db, begin, end, 3, state), load_image=self.load,
                        build_message=self.build, sender='s@example.invalid', recipient='r@example.invalid', route=ROUTE,
-                       send=send, emit=lambda _: None, mode=mode)
+                       send=send, emit=lambda _: None, mode=mode, **kwargs)
 
     def test_conflict_after_planning_rolls_back_whole_group_before_submission(self):
         planned = ready_rows(self.db, 1, 400, 3, for_delivery=True)
@@ -91,6 +91,23 @@ class QueueSMTPTests(unittest.TestCase):
             self.db.execute('UPDATE downloads SET path=?, size=?, sha256=? WHERE itemid=?',
                             (str(original), len(data), hashlib.sha256(data).hexdigest(), itemid))
         return original
+
+    def test_default_german_preserves_legacy_builder_signature(self):
+        def legacy_builder(sender, recipient, image, event=None, *, camera_name=None,
+                           observation=None, sd_original=False, timezone='Europe/Berlin',
+                           footer_text=None, video_derived=None):
+            return build_message(sender, recipient, image, event, camera_name=camera_name,
+                                 observation=observation, sd_original=sd_original, timezone=timezone,
+                                 footer_text=footer_text, video_derived=video_derived)
+
+        send = Mock()
+        self.assertEqual(process(self.db, ready_rows(self.db, 1, 400, 3), load_image=self.load,
+                                 build_message=legacy_builder, sender='s@example.invalid',
+                                 recipient='r@example.invalid', route=ROUTE, send=send,
+                                 emit=lambda _: None), 0)
+        self.assertEqual(send.call_count, 2)
+        self.assertTrue(all(str(call.args[0]['Subject']).startswith('Wildkamera - ')
+                            for call in send.call_args_list))
 
     def test_default_mime_boundary(self):
         row = ready_rows(self.db, 1, 400, 1)[0]
@@ -146,6 +163,30 @@ class QueueSMTPTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT count(*) FROM deliveries WHERE accepted_utc IS NOT NULL').fetchone()[0], 2)
         self.run_batch(send)
         self.assertEqual(send.call_count, 2)
+
+    def test_language_change_does_not_resend_or_rewrite_accepted_receipts(self):
+        send = Mock()
+        self.run_batch(send)
+        before = (self.db.execute('SELECT * FROM deliveries').fetchall(),
+                  self.db.execute('SELECT * FROM delivery_routes').fetchall(), self.states())
+        self.run_batch(send, mail_language='en')
+        self.assertEqual(send.call_count, 2)
+        after = (self.db.execute('SELECT * FROM deliveries').fetchall(),
+                 self.db.execute('SELECT * FROM delivery_routes').fetchall(), self.states())
+        self.assertEqual(after, before)
+
+    def test_language_change_preserves_uncertain_receipts_and_blocks_resend(self):
+        send = Mock(side_effect=TimeoutError)
+        self.assertEqual(self.run_batch(send), 1)
+        before = (self.db.execute('SELECT * FROM deliveries').fetchall(),
+                  self.db.execute('SELECT * FROM delivery_routes').fetchall(), self.states())
+        later = Mock()
+        with self.assertRaises(DeliveryError):
+            self.run_batch(later, mail_language='en')
+        later.assert_not_called()
+        after = (self.db.execute('SELECT * FROM deliveries').fetchall(),
+                 self.db.execute('SELECT * FROM delivery_routes').fetchall(), self.states())
+        self.assertEqual(after, before)
 
     def test_uncertain_before_send_and_failure(self):
         def fail(msg):
@@ -299,6 +340,24 @@ class QueueSMTPTests(unittest.TestCase):
         for message in messages:
             self.assertTrue(message['Subject'].startswith('Wildkamera - native.jpg - '))
             self.assertEqual(len(list(message.iter_attachments())), 1)
+
+    def test_english_fallback_subjects_without_camera(self):
+        send = Mock()
+        self.run_batch(send, mail_language='en')
+        self.assertEqual([str(call.args[0]['Subject']) for call in send.call_args_list], [
+            'Trail camera - native.jpg - 1970-01-01T00:01:40+00:00',
+            'Trail camera - native.jpg - 1970-01-01T00:03:20+00:00',
+        ])
+
+    def test_english_grouped_fallback_without_camera(self):
+        send = Mock()
+        self.run_batch(send, mode='grouped', mail_language='en')
+        message = send.call_args.args[0]
+        self.assertEqual(message['Subject'], 'Trail camera - 2 original photos')
+        body = message.get_body().get_content()
+        self.assertIn('Image 1\n', body)
+        self.assertIn('Image 2\n', body)
+        self.assertNotIn('Bild ', body)
 
     def test_grouped_mode_metadata_bytes_and_receipts(self):
         send = Mock()

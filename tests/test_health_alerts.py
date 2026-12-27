@@ -3,10 +3,12 @@ import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from unittest.mock import Mock
 
-from trailcam_smtp_bridge.health_alerts import (AlertSettings, build_alert, dispatch_due, due_notices,
+from trailcam_smtp_bridge.health_alerts import (AlertSettings, Notice, build_alert, dispatch_due, due_notices,
                            init_health, observe, parse_alerts)
 
 
@@ -170,3 +172,46 @@ class HealthAlertTests(unittest.TestCase):
         self.assertEqual(msg.get_content_type(), 'text/plain')
         self.assertEqual(msg['To'], 'r@example.invalid')
         self.assertIn('SMTP-Alarmtest', msg.get_content())
+
+    def test_manual_test_english(self):
+        msg = build_alert(replace(self.settings, mail_language='en'))
+        self.assertEqual(msg['Subject'], 'Trail camera: Health alert test')
+        self.assertEqual(msg.get_content(),
+                         'This is a manual SMTP health alert test. No camera failure was detected.\n')
+
+    def test_all_alert_categories_failures_repeats_and_recoveries_in_english(self):
+        categories = {
+            'login': 'Login', 'api': 'Cloud API', 'camera': 'Original download',
+            'inactivity': 'Missing activity',
+        }
+        settings = replace(self.settings, mail_language='en')
+        for category, label in categories.items():
+            with self.subTest(category=category):
+                notice = Notice(category, 'scope', 'Cam_1', 0, 60, 2, 20005, None)
+                message = build_alert(settings, notice)
+                decoded = BytesParser(policy=policy.default).parsebytes(message.as_bytes())
+                self.assertEqual(str(decoded['Subject']), f'Trail camera: Failure – Cam_1 / {label}')
+                body = decoded.get_content()
+                self.assertIn(f'Failure: Cam_1 / {label}', body)
+                self.assertIn('First failure: 1970-01-01T00:00:00+00:00', body)
+                self.assertIn('Last failure: 1970-01-01T00:01:00+00:00', body)
+                self.assertIn('Failed checks: 2', body)
+                self.assertIn('API code: 20005', body)
+                repeated = build_alert(settings, notice)
+                self.assertEqual(str(repeated['Subject']), str(message['Subject']))
+                self.assertEqual(repeated.get_content(), message.get_content())
+                if category == 'inactivity':
+                    self.assertIn('this alone does not prove that the camera is offline', body)
+                recovered = build_alert(settings, replace(notice, recovered_at=120))
+                self.assertIn('Recovery', str(recovered['Subject']))
+                self.assertIn('Successful check: 1970-01-01T00:02:00+00:00', recovered.get_content())
+                if category == 'inactivity':
+                    self.assertIn('New activity reported.', recovered.get_content())
+
+    def test_invalid_language_stops_before_alarm_queue_write_or_send(self):
+        self.check('login', 'ucon', 0, code=20005, blocked=True)
+        before = self.db.serialize()
+        with self.assertRaisesRegex(ValueError, 'Invalid mail_language'):
+            self.dispatch(900, replace(self.settings, mail_language='DE'))
+        self.send.assert_not_called()
+        self.assertEqual(self.db.serialize(), before)

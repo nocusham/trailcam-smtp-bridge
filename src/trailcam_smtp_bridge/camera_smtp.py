@@ -14,6 +14,9 @@ from trailcam_smtp_bridge import queue_schema, route_state
 from trailcam_smtp_bridge.cloud_providers import DEFAULT_PROVIDER, camera_key, get_provider
 from trailcam_smtp_bridge.history_receipts import camera_uncertain
 from trailcam_smtp_bridge.local_credentials import read_secret_values
+from trailcam_smtp_bridge.mail_i18n import (
+    DEFAULT_MAIL_LANGUAGE, config_mail_language, parse_mail_language,
+)
 from trailcam_smtp_bridge.mail_subject import DEFAULT_TIMEZONE
 from trailcam_smtp_bridge.queue_smtp import DeliveryError, process, ready_rows
 from trailcam_smtp_bridge.safe_diagnostics import DownloadMigrationError, error_fields
@@ -80,6 +83,7 @@ class Destination:
     camera_timezone: str | None = None
     image_footer: ImageFooter = ImageFooter()
     provider: str = DEFAULT_PROVIDER
+    mail_language: str = DEFAULT_MAIL_LANGUAGE
 
     @property
     def queue_key(self) -> str:
@@ -115,6 +119,7 @@ class Camera:
     image_footer: ImageFooter
     video_jpeg: VideoJpegSettings = VideoJpegSettings()
     provider: str = DEFAULT_PROVIDER
+    mail_language: str = DEFAULT_MAIL_LANGUAGE
 
     @property
     def queue_key(self) -> str:
@@ -198,9 +203,10 @@ def camera_download(raw, default_limit, *, active):
 def load_profiles(path, *, offline=False):
     with Path(path).open('rb') as source:
         data = tomllib.load(source)
-    if set(data) - {'timezone', 'cameras', 'alerts', 'download_retry', 'retention', 'download',
-                    'smtp_pacing', 'logging'}:
+    if set(data) - {'timezone', 'mail_language', 'cameras', 'alerts', 'download_retry', 'retention',
+                    'download', 'smtp_pacing', 'logging'}:
         raise DeliveryError('Unknown top-level configuration option')
+    mail_language = config_mail_language(data)
     if not isinstance(data.get('cameras'), list) or not data['cameras']:
         raise DeliveryError('Expected a nonempty [[cameras]] list')
     timezone = data.get('timezone', DEFAULT_TIMEZONE)
@@ -211,7 +217,7 @@ def load_profiles(path, *, offline=False):
     from trailcam_smtp_bridge.local_logging import parse_logging
     parse_logging(data.get('logging'))
     from trailcam_smtp_bridge.health_alerts import parse_alerts
-    parse_alerts(data.get('alerts'))
+    parse_alerts(data.get('alerts'), mail_language=mail_language)
     from trailcam_smtp_bridge.download_retry import parse_retry
     parse_retry(data.get('download_retry'))
     from trailcam_smtp_bridge.media_retention import parse_retention
@@ -305,12 +311,12 @@ def load_profiles(path, *, offline=False):
                                       username, password_env, mode, limit, route_name,
                                       allow_insecure_auth=allow_insecure_auth, max_message_bytes=max_message_bytes,
                                       timezone=timezone, camera_timezone=camera_zone, image_footer=effective,
-                                      provider=provider))
+                                      provider=provider, mail_language=mail_language))
         if enabled and not any(r.enabled for r in routes):
             raise DeliveryError('Enabled camera requires an enabled SMTP route')
         profiles.append(Camera(name, uid, enabled, tuple(routes), inactivity_warning, inactivity_days,
                                download_limit, timezone, reader, camera_zone, footer, video_jpeg,
-                               provider=provider))
+                               provider=provider, mail_language=mail_language))
     return profiles
 
 
@@ -353,6 +359,8 @@ def warn_paused(db, profiles, days, now, *, emit=print):
 def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=False,
                 load_image, build_message, send_message, environ=None, emit=print, pacer=None,
                 observations=None, route_name=None, wait=False, priority_due=None):
+    for profile in profiles:
+        parse_mail_language(getattr(profile, 'mail_language', DEFAULT_MAIL_LANGUAGE))
     if preview_sent and send_enabled:
         raise DeliveryError('Sent preview cannot send')
     route_state.check_bindings(db, profiles)
@@ -419,6 +427,7 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
                            send=send if send_enabled else None, route=p.route(), emit=emit, pacer=pacer,
                            max_message_bytes=p.max_message_bytes, timezone=p.timezone,
                            footer_timezone=p.footer_timezone,
+                           mail_language=getattr(p, 'mail_language', DEFAULT_MAIL_LANGUAGE),
                            observation=observations.get(p.queue_key) if observations else None)
         except sqlite3.Error:
             raise

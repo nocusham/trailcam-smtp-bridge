@@ -9,6 +9,7 @@ from PIL.ExifTags import Base
 from trailcam_smtp_bridge.camera_telemetry import observed_signal
 from trailcam_smtp_bridge.cloud_image import MAX_PIXELS, validate_original
 from trailcam_smtp_bridge.event_metadata import event_battery, valid_event_timestamp
+from trailcam_smtp_bridge.mail_i18n import DEFAULT_MAIL_LANGUAGE
 from trailcam_smtp_bridge.mail_subject import capture_time
 from trailcam_smtp_bridge.safe_diagnostics import (
     FooterOrientationError, FooterRenderError, FooterValidationError, VideoValidationError,
@@ -36,11 +37,12 @@ class FooterLine:
         return f'{self.alias} | BAT {self.charge} | SIG {self.reception} | {self.when}'
 
 
-def footer_line(camera_name, event, timezone, observation=None):
+def footer_line(camera_name, event, timezone, observation=None, *,
+                mail_language=DEFAULT_MAIL_LANGUAGE):
     if not camera_name or not valid_event_timestamp(event.get('et_utc')):
         raise FooterRenderError
     return FooterLine(camera_name, event_battery(event), observed_signal(observation),
-                      capture_time(event['et_utc'], timezone=timezone))
+                      capture_time(event['et_utc'], timezone=timezone, mail_language=mail_language))
 
 
 def _battery(height, percent):
@@ -274,12 +276,14 @@ def encode_scene_jpeg(scene, line=None, *, quality=85, filename='capture.jpg'):
 class FooterBatch:
     """Keep only small receipts until size splitting determines each message."""
 
-    def __init__(self, timezone):
+    def __init__(self, timezone, *, mail_language=DEFAULT_MAIL_LANGUAGE):
         self.timezone = timezone
+        self.mail_language = mail_language
         self.receipts = {}
 
     def render(self, image, camera_name, event, observation):
-        line = footer_line(camera_name, event, self.timezone, observation)
+        line = footer_line(camera_name, event, self.timezone, observation,
+                           mail_language=self.mail_language)
         copy = delivery_copy(image, line)
         data, _, width, height, _ = copy
         self.receipts[event['itemid']] = {

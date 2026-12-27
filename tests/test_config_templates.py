@@ -33,6 +33,8 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(profile.download_batch_limit, 3)
         self.assertEqual((profile.reader, profile.camera_timezone), ('native', 'Europe/Berlin'))
         self.assertEqual(profile.timezone, 'Europe/Berlin')
+        self.assertEqual(profile.mail_language, 'de')
+        self.assertEqual(profile.routes[0].mail_language, 'de')
         self.assertFalse(profile.image_footer.enabled)
         self.assertIsNone(profile.routes[0].footer_timezone)
         self.assertTrue(profiles[1].inactivity_warning)
@@ -56,6 +58,7 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(len(comment_lines), 4)  # 3 single-line block titles + 1 divider rule
         with path.open('rb') as source:
             raw = tomllib.load(source)
+        self.assertEqual(raw['mail_language'], 'de')
         self.assertEqual(raw['cameras'][0]['image_footer'], {'enabled': False})
         self.assertEqual(len(raw['cameras'][2]['video_jpeg']), 10)
         self.assertFalse(parse_alerts(raw['alerts']).enabled)

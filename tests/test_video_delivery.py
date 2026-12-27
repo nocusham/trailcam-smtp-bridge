@@ -231,7 +231,8 @@ class VideoDeliveryTests(unittest.TestCase):
                     expected_scene_h = panels * 360 + (panels - 1) * 4
                     self.assertEqual(w, 640)
                     body = msg.get_body().get_content()
-                    self.assertIn('video-derived, kein SD-Originalfoto', body)
+                    self.assertIn('Bildquelle: Aus Video erzeugtes JPEG', body)
+                    self.assertIn('(kein SD-Originalfoto)', body)
                     self.assertIn('Clip-ID: ' + ident, body)
                     self.assertIn('MD5 des Anhangs: ' + hashlib.md5(data, usedforsecurity=False).hexdigest(), body)
                     receipt = self._receipt(ident)
@@ -254,6 +255,44 @@ class VideoDeliveryTests(unittest.TestCase):
                         self.assertEqual(h, expected_scene_h)
                         self.assertNotIn('Fußzeile:', body)
                         self.assertEqual(receipt['attachments'][0]['sha256'], hashlib.sha256(data).hexdigest())
+
+    def test_english_video_footer_text_and_mime_receipt(self):
+        route = replace(
+            self.route, mail_language='en',
+            image_footer=replace(self.route.image_footer, enabled=True, timezone='Europe/Berlin'),
+        )
+        self._seed_video('english_video', 100, panel_count=1, route=route,
+                         extra_vd={'classification': 'global disturbance',
+                                   'fallback_reason': 'global_disturbance'})
+        self.assertEqual(self._run_route(route), 0)
+        self.sent.assert_called_once()
+        sent = self.sent.call_args.args[0]
+        wire = sent.as_bytes(policy=policy.SMTP)
+        message = BytesParser(policy=policy.default).parsebytes(wire)
+        self.assertEqual(str(message['Subject']), 'Trail camera Cam_Video_1 - 1970-01-01 00:01:40 UTC')
+        self.assertEqual(message['X-Trailcam-Source-Kind'], 'video-derived')
+        body = message.get_body().get_content()
+        footer = 'Cam_Video_1 | BAT 87% | SIG - | 1970-01-01 01:01:40 CET'
+        self.assertIn('Event: Video recording (JPEG derived from video)', body)
+        self.assertIn('Image source: Video-derived JPEG with footer (not an SD original photo)', body)
+        self.assertIn('Video selection: Global disturbance', body)
+        self.assertIn('Fallback reason: Global disturbance', body)
+        self.assertIn('Footer: ' + footer, body)
+        self.assertNotIn('Bildquelle:', body)
+        attachment, = message.iter_attachments()
+        data = attachment.get_payload(decode=True)
+        receipt = self._receipt('english_video')
+        self.assertEqual(receipt['source_kind'], 'video_derived')
+        video, = receipt['video_derived']
+        self.assertEqual(video['classification'], 'global disturbance')
+        self.assertEqual(video['fallback_reason'], 'global_disturbance')
+        self.assertEqual(video['mime_bytes'], len(wire))
+        self.assertEqual(video['mime_bytes'], message_bytes(sent))
+        self.assertEqual(video['size'], len(data))
+        self.assertEqual(video['sha256'], hashlib.sha256(data).hexdigest())
+        footer_receipt, = receipt['image_footer']['attachments']
+        self.assertEqual(footer_receipt['text'], footer)
+        self.assertEqual(footer_receipt['sha256'], hashlib.sha256(data).hexdigest())
 
     def test_footer_render_failure_fails_closed(self):
         self._seed_video('fail_footer', 100, battery=50)
@@ -444,6 +483,31 @@ class VideoDeliveryTests(unittest.TestCase):
             self.assertEqual(rc3, 1)
             self.assertEqual(self.sent.call_count, 1)
             self.assertIn('Clip ID already exists with conflicting timestamp or clip hash', '\n'.join(qlog3))
+
+    def test_cli_queue_mode_uses_configured_english(self):
+        config = self.root / 'english.toml'
+        config.write_text(CONFIG_TOML.replace(
+            'timezone = "UTC"\n', 'timezone = "UTC"\nmail_language = "en"\n', 1), encoding='utf-8')
+        queue = self.root / 'english_queue.sqlite3'
+        media = self.root / 'english_media'
+        with (patch('trailcam_smtp_bridge.video_delivery.send_message', self.sent),
+              patch('trailcam_smtp_bridge.video_delivery.read_secret_values', return_value={})):
+            rc = video_delivery.main([
+                '--clip', str(self.clip), '--config', str(config), '--queue-db', str(queue),
+                '--output-dir', str(media), '--camera', 'Cam_Video_1',
+                '--capture-utc', '1700000400', '--send',
+            ], emit=self.log.append)
+        self.assertEqual(rc, 0, '\n'.join(self.log))
+        self.sent.assert_called_once()
+        message = self.sent.call_args.args[0]
+        self.assertEqual(message['Subject'],
+                         'Trail camera Cam_Video_1 - 2023-11-14 22:20:00 UTC')
+        self.assertEqual(message['X-Trailcam-Source-Kind'], 'video-derived')
+        body = message.get_body().get_content()
+        self.assertIn('Image source: Video-derived JPEG (not an SD original photo)', body)
+        self.assertIn('Video selection: Motion', body)
+        self.assertIn('Filename: 20231114_232000_Cam_Video_1_video.jpg', body)
+        self.assertNotIn('Bildquelle:', body)
 
     def test_cli_multi_route_ingest_enables_subsequent_second_route_delivery(self):
         multi_cfg = self.root / 'multi.toml'

@@ -81,6 +81,21 @@ class CameraRoutingTests(unittest.TestCase):
             self.assertLessEqual(p.route().items(), json.loads(snapshot).items())
             self.assertNotIn('password', snapshot)
 
+    def test_one_global_english_choice_applies_to_multiple_routes(self):
+        first = replace(self.a, mail_language='en')
+        second = replace(self.b, mail_language='en')
+        send = Mock()
+        self.assertEqual(self.route([second, first], send, send_enabled=True,
+                                    environ={'PASS1': 'a', 'PASS2': 'b'}), 0)
+        self.assertEqual(send.call_count, 2)
+        subjects = [str(call.args[0]['Subject']) for call in send.call_args_list]
+        self.assertEqual(subjects, [
+            'Trail camera two - 1 original photo - 1970-01-01 01:03:20 CET',
+            'Trail camera one - 1970-01-01 01:01:40 CET',
+        ])
+        for (snapshot,) in self.db.execute('SELECT route_json FROM delivery_routes'):
+            self.assertNotIn('mail_language', json.loads(snapshot))
+
     def test_unknown_disabled_and_preview(self):
         send = Mock()
         self.assertEqual(self.route([self.a, replace(self.b, enabled=False)], send), 0)

@@ -20,6 +20,8 @@ The [internal camera interface](INTERNAL_CAMERA_LIBRARY.md#read-only-interface) 
 
 After receipt verification, automatic and historical senders share the same preparation path in `queue_smtp`. When the [image footer](../en/CONFIGURATION.md#image-footer) is enabled, `image_footer` constructs and validates a separate expanded JPEG in memory for each requesting destination. The mail body, attachment check and MIME size calculation use this copy. The final message grouping determines which footer records are written to the private `route_json` snapshot. For DL04 photos, an archive route can attach the original bytes while another route receives the labelled copy. UBox routes receive JPEGs derived from the video.
 
+Readable mail text comes from the stdlib-only catalogs in `mail_i18n`. The validated top-level `mail_language` value travels through the existing camera, destination and alert settings into individual, grouped, historical and video-quality-stepdown builders. Footer rendering and serialized MIME measurements use the final localized content. The selection is not persisted in queue rows or route snapshots, so restarts and language changes preserve accepted and uncertain evidence. Adding a catalog language does not require caller changes.
+
 ## Queue state and tables
 
 SQLite schema 4 (`user_version = 4`) creates all 24 tables and their indexes together. `queue_schema.py` and `deploy/schema_compatibility.py` use identical literal DDL. Runtime and maintenance reject existing schema 1, 2 and 3 queues (versions 0, 2 and 3) before mutation or activation. There is no migration tool. The 20 camera-scoped tables use canonical `{provider}:{uid}` keys. Only `ubox:` keys are valid in `ubox_intake`. `cloud_runtime` keeps separate rows for Ucon and UBox.
