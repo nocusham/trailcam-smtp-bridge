@@ -2,23 +2,15 @@
 import smtplib
 import ssl
 from email.message import Message
-from email.utils import getaddresses
 
 from trailcam_smtp_bridge.safe_diagnostics import SMTP_STAGES, KINDS, allowed, error_fields, error_kind, number_field
 from trailcam_smtp_bridge.smtp_size import message_bytes
 
 
-def public_revierwelt_route(host, username, recipients):
-    addresses = getaddresses([str(header) for header in recipients])
-    return (host.lower().rstrip('.') == 'smtp.revierwelt.de'
-            and username.lower() == 'cam@revierwelt.de'
-            and len(addresses) == 1 and addresses[0][1].lower().endswith('@revierwelt.de'))
-
-
-def require_secure_authentication(security, host, username, password, recipients):
-    if security == 'none' and username and not (
-            password == 'mail' and public_revierwelt_route(host, username, recipients)):
-        raise ValueError('Private SMTP credentials require certificate-verified TLS or STARTTLS')
+def require_secure_authentication(security, username, *, allow_insecure_auth=False):
+    if security == 'none' and username and allow_insecure_auth is not True:
+        raise ValueError('Unencrypted SMTP credentials require explicit allow_insecure_auth=true; '
+                         'configure certificate-verified TLS or STARTTLS when available')
 
 
 class SafeSMTPFailure(OSError):
@@ -57,13 +49,11 @@ def smtp_failure_fields(exc):
     return error_fields(exc)
 
 
-def transmit(msg, host, port, security, username=None, password=None):
+def transmit(msg, host, port, security, username=None, password=None, *, allow_insecure_auth=False):
     if security not in ('tls', 'starttls', 'none'):
         raise ValueError('Unsupported SMTP security mode')
     if security == 'none' and username:
-        recipients = ([value for header in ('To','Cc','Bcc') for value in msg.get_all(header, [])]
-                      if isinstance(msg, Message) else [])
-        require_secure_authentication(security, host, username, password, recipients)
+        require_secure_authentication(security, username, allow_insecure_auth=allow_insecure_auth)
     started = accepted = False
     stage = 'tls_context'
     try:

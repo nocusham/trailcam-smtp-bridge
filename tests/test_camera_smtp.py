@@ -3,13 +3,32 @@ import unittest
 from tests.route_fixtures import camera
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from PIL import Image
 import hashlib
 
 from tests import test_queue_smtp
-from trailcam_smtp_bridge.camera_smtp import Destination, load_profiles, route_batch, warn_shared_revierwelt
+from trailcam_smtp_bridge.camera_smtp import Destination, load_profiles, route_batch, warn_plaintext
 from trailcam_smtp_bridge.queue_smtp import DeliveryError, process, ready_rows
+from trailcam_smtp_bridge.mail_message import send_message
+
+
+PLAIN_ROUTE = """[[cameras]]
+name = "one"
+provider = "ucon"
+uid = "own"
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
+[[cameras.smtp_routes]]
+name = "primary"
+host = "smtp.portal.example.invalid"
+security = "none"
+from = "s@example.invalid"
+to = "r@example.invalid"
+"""
+AUTH = 'username = "s@example.invalid"\npassword_env = "SMTP_PORTAL_PASSWORD"\n'
+OPT_IN = 'allow_insecure_auth = true\n'
 
 
 class CameraRoutingTests(unittest.TestCase):
@@ -46,6 +65,7 @@ class CameraRoutingTests(unittest.TestCase):
                                     environ={'PASS1': 'a', 'PASS2': 'b'}), 0)
         self.assertEqual(send.call_count, 2)
         for call, p, secret in zip(send.call_args_list, [self.b, self.a], ['b', 'a']):
+            self.assertEqual(call.kwargs, {})
             msg, host, port, security, user, password = call.args
             self.assertEqual((host, port, security, user, password),
                              (p.host, p.port, p.security, p.username, secret))
@@ -185,127 +205,105 @@ reader = "native"
 camera_timezone = "UTC"
 ''' + route('primary', recipient, mode)
 
-        first = entry('one', 'a', 'a@revierwelt.de')
-        path.write_text(first + entry('two', 'b', 'r@example.invalid', 'grouped'))
-        self.assertEqual([p.routes[0].mode for p in load_profiles(path)], ['single', 'grouped'])
-        second = entry('two', 'b', 'A@revierwelt.de')
-        path.write_text(first + second)
-        logs = []
-        warn_shared_revierwelt(load_profiles(path), emit=logs.append)
-        self.assertEqual(logs, ['WARNING: Shared Revierwelt recipient configured across cameras: '
-                                'one/primary, two/primary. Deliveries will appear under the same Revierwelt device.'])
-        duplicate = route('other', 'A@revierwelt.de')
+        first = entry('one', 'a', 'portal@example.invalid')
+        path.write_text(first + entry('two', 'b', 'PORTAL@example.invalid', 'grouped'))
+        profiles = load_profiles(path)
+        self.assertEqual([p.routes[0].mode for p in profiles], ['single', 'grouped'])
+        emit = Mock()
+        warn_plaintext(profiles, emit=emit)
+        emit.assert_not_called()
+        duplicate = route('other', 'PORTAL@example.invalid')
         for enabled in ('true', 'false'):
             path.write_text(first + duplicate + f'enabled = {enabled}\n')
             with self.assertRaisesRegex(DeliveryError, 'Duplicate SMTP recipient'):
                 load_profiles(path)
         for bad in (first + entry('two', 'a', 'r@example.invalid'),
-                    entry('one', 'a', 'a@revierwelt.de', 'grouped'),
-                    entry('one', 'a', 'a@x.invalid,b@x.invalid'),
-                    first + 'password = "secret"\n'):
+                    entry('one', 'a', 'a@example.invalid,b@example.invalid')):
             path.write_text(bad)
             with self.assertRaises(DeliveryError):
                 load_profiles(path)
 
-    def test_shared_warning_only_includes_active_revierwelt_routes(self):
-        first = camera(replace(self.a, recipient='a@revierwelt.de'))
-        other = replace(self.b, route_name='portal', mode='single', recipient='A@REVIERWELT.DE')
-        disabled = replace(camera(other), enabled=False)
-        paused = camera(self.b, replace(other, enabled=False))
-        emit = Mock()
-        for profiles in ([first, disabled], [first, paused], [camera(self.a), camera(self.b)]):
-            warn_shared_revierwelt(profiles, emit=emit)
-        emit.assert_not_called()
+    def test_plain_auth_requires_explicit_boolean_opt_in(self):
+        path = Path(self.fixture.tmp.name) / 'profiles.toml'
+        for option in ('', 'allow_insecure_auth = false'):
+            path.write_text(PLAIN_ROUTE + AUTH + option)
+            with self.subTest(option=option), self.assertRaisesRegex(DeliveryError, 'explicit allow_insecure_auth=true'):
+                load_profiles(path)
+        for value in ('0', '1', '"true"', '"false"', '[]', '{}'):
+            path.write_text(PLAIN_ROUTE + AUTH + 'allow_insecure_auth = ' + value)
+            with self.subTest(value=value), self.assertRaisesRegex(DeliveryError, 'must be a boolean'):
+                load_profiles(path)
+        for config in (PLAIN_ROUTE, PLAIN_ROUTE.replace('"none"', '"starttls"') + AUTH,
+                       PLAIN_ROUTE.replace('"none"', '"tls"') + AUTH):
+            path.write_text(config + OPT_IN)
+            with self.subTest(config=config), self.assertRaisesRegex(DeliveryError, 'only valid'):
+                load_profiles(path)
 
-    def test_shared_warning_groups_follow_configuration_order(self):
-        first = replace(self.a, recipient='b@revierwelt.de')
-        second = replace(self.a, route_name='other', recipient='a@revierwelt.de')
-        peer = replace(self.b, mode='single', recipient='A@REVIERWELT.DE')
-        third = replace(first, name='three', uid='third')
-        profiles = [camera(first, second), camera(peer), camera(third)]
+    def test_password_env_is_the_only_credential_source_even_on_disabled_routes(self):
+        path = Path(self.fixture.tmp.name) / 'profiles.toml'
+        for security in ('none', 'starttls', 'tls'):
+            base = PLAIN_ROUTE.replace('"none"', f'"{security}"')
+            for auth in ('username = "fixture"\n', 'password_env = "PASS"\n',
+                         AUTH.replace('SMTP_PORTAL_PASSWORD', '1PASS'), AUTH.replace('SMTP_PORTAL_PASSWORD', 'NOT-A-KEY')):
+                path.write_text(base + auth)
+                with self.subTest(auth=auth, security=security), self.assertRaisesRegex(DeliveryError, 'password_env'):
+                    load_profiles(path)
+            for route in (base, base.replace('portal.', '').replace('r@', 'other@') + 'enabled = false\n'):
+                for literal in ('password = ""', 'password = "REPLACE_WITH_PASSWORD"',
+                                AUTH + 'password = "REPLACE_WITH_PASSWORD"'):
+                    path.write_text(route + literal)
+                    with self.subTest(route=route, literal=literal), self.assertRaisesRegex(DeliveryError, 'Unknown SMTP route'):
+                        load_profiles(path)
+
+    def test_plain_auth_validated_before_queue_submission(self):
+        path = Path(self.fixture.tmp.name) / 'profiles.toml'
+        path.write_text(PLAIN_ROUTE + AUTH + OPT_IN)
+        route, = load_profiles(path)[0].selected()
+        self.assertTrue(route.allow_insecure_auth)
+        self.assertEqual(route.mode, 'single')
+        self.assertFalse(hasattr(route, 'password'))
+        values = {'SMTP_PORTAL_PASSWORD': 'REPLACE_WITH_PASSWORD'}
+        with patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as factory:
+            with self.assertRaisesRegex(DeliveryError, 'Missing configured SMTP password'):
+                self.route([route], send_message, send_enabled=True, environ={})
+            with self.assertRaisesRegex(ValueError, 'allow_insecure_auth'):
+                self.route([replace(route, allow_insecure_auth=False)], send_message, send_enabled=True, environ=values)
+            with self.assertRaisesRegex(ValueError, 'new route name'):
+                self.route([replace(route, recipient='other@example.invalid')], send_message, send_enabled=True, environ=values)
+            factory.assert_not_called()
+            self.assertEqual(self.fixture.states(), ['downloaded', 'downloaded', 'pending'])
+            client = factory.return_value.__enter__.return_value
+            client.send_message.return_value = {}
+            self.assertEqual(self.route([route], send_message, send_enabled=True, environ=values), 0)
+            client.starttls.assert_not_called()
+            client.login.assert_called_once_with(route.username, values[route.password_env])
+            client.send_message.assert_called_once()
+        self.assertEqual(self.fixture.states(), ['sent', 'downloaded', 'pending'])
+        snapshot, = self.db.execute('SELECT route_json FROM delivery_routes').fetchone()
+        self.assertNotIn(values[route.password_env], snapshot)
+        self.assertNotIn(route.password_env, snapshot)
+
+    def test_plaintext_warning_only_names_active_routes_and_identifies_auth(self):
+        path = Path(self.fixture.tmp.name) / 'profiles.toml'
+        path.write_text(PLAIN_ROUTE)
+        relay, = load_profiles(path)[0].selected()
+        self.assertFalse(relay.allow_insecure_auth)
+        auth = replace(self.b, security='none', allow_insecure_auth=True)
+        disabled = replace(camera(auth), enabled=False)
+        paused = replace(auth, enabled=False, route_name='paused')
         logs = []
-        warn_shared_revierwelt(profiles, emit=logs.append)
-        self.assertEqual(len(logs), 2)
-        self.assertIn('one/primary, three/primary', logs[0])
-        self.assertIn('one/other, two/primary', logs[1])
-        self.assertNotIn('@', ''.join(logs))
-        selected = []
-        warn_shared_revierwelt(profiles, camera='two', emit=selected.append)
-        self.assertEqual(selected, logs[1:])
-
-    def test_public_revierwelt_password_and_exclusive_source(self):
-        path = Path(self.fixture.tmp.name) / 'profiles.toml'
-        config = '''[[cameras]]
-name = "one"
-provider = "ucon"
-uid = "own"
-[cameras.download]
-reader = "native"
-camera_timezone = "UTC"
-[[cameras.smtp_routes]]
-name = "primary"
-host = "smtp.revierwelt.de"
-port = 5025
-from = "s@example.invalid"
-to = "r@revierwelt.de"
-username = "cam@revierwelt.de"
-password = "mail"
-'''
-        path.write_text(config)
-        p, = load_profiles(path)[0].selected()
-        self.assertEqual(p.password, 'mail')
-        self.assertNotIn('password', p.route())
-        self.assertNotIn('mail\'', repr(p).split('password_env=')[1])
-        send = Mock()
-        # A previously planned mailbox cannot be repointed to the public relay.
-        with self.assertRaisesRegex(ValueError, 'new route name'):
-            self.route([p], send, send_enabled=True, environ={})
-        self.db.execute("UPDATE smtp_route_bindings SET recipient_key=? WHERE camera_uid='ucon:own'", (p.recipient,))
-        self.db.execute("UPDATE events SET plan_json=? WHERE camera_uid='ucon:own'", (json.dumps({'primary':p.recipient}),))
-        self.db.commit()
-        self.assertEqual(self.route([p], send, send_enabled=True, environ={}), 0)
-        self.assertEqual(send.call_args.args[-1], 'mail')
-        for bad in (config + 'password_env = "PASS1"\n',
-                    config.replace('smtp.revierwelt.de', 'smtp.example.invalid'),
-                    config.replace('password = "mail"', 'password = "secret"')):
-            path.write_text(bad)
-            with self.assertRaises(DeliveryError):
-                load_profiles(path)
-
-    def test_explicit_plaintext_profiles_and_startup_warning(self):
-        from trailcam_smtp_bridge.camera_smtp import warn_plaintext
-        path = Path(self.fixture.tmp.name) / 'profiles.toml'
-        config = '''[[cameras]]
-name = "fixture"
-provider = "ucon"
-uid = "own"
-[cameras.download]
-reader = "native"
-camera_timezone = "UTC"
-[[cameras.smtp_routes]]
-name = "primary"
-host = "smtp.revierwelt.de"
-security = "none"
-port = 5025
-from = "s@example.invalid"
-to = "r@revierwelt.de"
-'''
-        public = config + 'username = "cam@revierwelt.de"\npassword = "mail"\n'
-        for value in (config, public):
-            path.write_text(value)
-            logger = Mock()
-            warn_plaintext(load_profiles(path), emit=logger)
-            logger.assert_called_once()
-            self.assertIn('TLS or STARTTLS', logger.call_args.args[0])
-        path.write_text(config + 'username = "private-user"\npassword_env = "PASS"\n')
-        with self.assertRaisesRegex(DeliveryError, 'Private SMTP credentials require'):
-            load_profiles(path)
+        warn_plaintext([camera(relay), disabled, camera(self.b, paused)], emit=logs.append)
+        self.assertEqual(logs, ['WARNING: Unencrypted SMTP configured for: one/primary. '
+                                'Configure certificate-verified TLS or STARTTLS when available.'])
+        warn_plaintext([camera(relay), camera(auth, paused)], emit=logs.append)
+        self.assertEqual(logs[-1], 'WARNING: Unencrypted SMTP configured for: one/primary, two/primary. '
+                                   'Unencrypted authentication enabled for: two/primary. '
+                                   'Configure certificate-verified TLS or STARTTLS when available.')
 
     def test_camera_password_loaded_from_file(self):
         path = Path(self.fixture.tmp.name) / '.env'
         path.write_text('PASS1=local-secret\n')
         path.chmod(0o600)
-        from unittest.mock import patch
         import os
         send = Mock()
         with patch.dict(os.environ, {'TRAILCAM_SECRETS_FILE': str(path)}, clear=True):

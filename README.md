@@ -2,9 +2,15 @@ English | [Deutsch](README.de.md)
 
 # Trailcam SMTP Bridge
 
-Send photos from Ucon and UBox (UBIA) trail cameras to your own mailboxes or Revierwelt. This self-hosted bridge verifies **Ucon SD originals** (reference camera DEATTI DL04) and uses FFmpeg and Pillow to turn **UBox PIR clips** into JPEGs (verified on XEGA XG-23 and WOLFANG WT08).
+Send photos from Ucon and UBox (UBIA) trail cameras to SMTP mailboxes or third-party image portals. This self-hosted bridge verifies **Ucon SD originals** (reference camera DEATTI DL04) and uses FFmpeg and Pillow to turn **UBox PIR clips** into JPEGs (verified on XEGA XG-23 and WOLFANG WT08).
 
-Give each camera named SMTP routes, such as a STARTTLS archive and a dedicated or shared Revierwelt device. An optional footer identifies the camera on the emailed copy. A persistent SQLite schema-4 queue tracks retries and receipts across restarts. Health alerts, retention, backups, updates and software rollback support unattended operation.
+Give each camera named SMTP routes, such as a STARTTLS archive and a [single-image portal](docs/en/CONFIGURATION.md#third-party-image-portals). An optional footer identifies the camera on the emailed copy. A persistent SQLite schema-4 queue tracks retries and receipts across restarts. Health alerts, retention, backups, updates and software rollback support unattended operation.
+
+## Legal & Non-Affiliation Notice
+
+**Trailcam SMTP Bridge is an independent, unofficial open-source project.** It has no affiliation, partnership, sponsorship, endorsement or official relationship with Revierwelt or any other third-party portal, camera manufacturer, cloud provider or app provider, including UBIA, Ucon, UBox, DEATTI, XEGA and WOLFANG.
+
+All brand, product and service names and trademarks belong to their respective owners. They appear solely to identify technical compatibility. The project bundles no third-party portal endpoints or credentials. Operators are solely responsible for configuring their target servers and complying with the terms of service and legal requirements applicable to each connected service.
 
 ## Quickstart
 
@@ -31,6 +37,6 @@ Use a non-root account on Linux x86-64 with Python 3.12+ (`venv` and `pip`). Aut
 
 ## Scope and license
 
-This experimental version needs a **fresh schema-4 queue**. Earlier production approval covers a [specific DL04 setup](docs/development/RELEASE_ROADMAP.md#dl04-schema-2-production-decision). Grouped mail still awaits live acceptance. Revierwelt on port 5025 transmits photos and metadata **unencrypted**. Review the [release roadmap](docs/development/RELEASE_ROADMAP.md), [production readiness](docs/development/PRODUCTION_READINESS.md) and [test evidence](docs/development/TEST_EVIDENCE.md) before deployment.
+This experimental version needs a **fresh schema-4 queue**. Earlier production approval covers a [specific DL04 setup](docs/development/RELEASE_ROADMAP.md#dl04-schema-2-production-decision). Grouped mail still awaits live acceptance. Use verified TLS or STARTTLS. Plain SMTP exposes photos, metadata and any login credentials. Review the [release roadmap](docs/development/RELEASE_ROADMAP.md), [production readiness](docs/development/PRODUCTION_READINESS.md) and [test evidence](docs/development/TEST_EVIDENCE.md) before deployment.
 
 [MIT License](LICENSE). The [`_p4p.py` codec](src/trailcam_smtp_bridge/camera/_p4p.py) retains its upstream MIT notice and disclaimer. `kcp==0.1.6` is a separate dependency. Build privately from source. The local ZIP contains no third-party wheels.

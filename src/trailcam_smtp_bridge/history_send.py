@@ -9,11 +9,12 @@ from itertools import islice
 from pathlib import Path
 
 from trailcam_smtp_bridge import route_state
+from trailcam_smtp_bridge.camera_smtp import warn_plaintext_routes
 from trailcam_smtp_bridge.camera_telemetry import latest_camera_observation
 from trailcam_smtp_bridge.history_download import read_original, read_original_bytes
 from trailcam_smtp_bridge.history_receipts import camera_uncertain, reserve, finish, rollback_unsent
 from trailcam_smtp_bridge.image_footer import FooterBatch
-from trailcam_smtp_bridge.queue_smtp import prepare, message_batches, validate_destination
+from trailcam_smtp_bridge.queue_smtp import prepare, message_batches
 from trailcam_smtp_bridge.mail_message import build_message
 from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, require_secure_authentication, smtp_failure_fields
 from trailcam_smtp_bridge.smtp_retry import retry_due
@@ -38,11 +39,10 @@ def eligible(state,resend=False,allow_unknown=False):
 def _credentials(profile, secrets):
     if not profile.enabled:
         raise ValueError('Camera disabled')
-    validate_destination(profile.mode,profile.host,profile.recipient)
-    password = profile.password or secrets.get(profile.password_env) if profile.username else None
+    password = secrets.get(profile.password_env) if profile.username else None
     if profile.username and not password:
         raise ValueError('Missing configured SMTP password')
-    require_secure_authentication(profile.security, profile.host, profile.username, password, [profile.recipient])
+    require_secure_authentication(profile.security, profile.username, allow_insecure_auth=profile.allow_insecure_auth)
     return password
 
 
@@ -198,7 +198,7 @@ class _RoutePlan:
                 message_id = str(msg['Message-ID'])
                 reserve_group(group, message_id, self.footer.route(self.route, group))
                 try:
-                    send_message(msg, p.host, p.port, p.security, p.username or None, password)
+                    p.submit(msg, password, send_message)
                 except SMTPSizeLimit as exc:
                     rollback_unsent(self.db, uid, message_id, len(group), name=name)
                     if not 0 < exc.limit < self.limit:
@@ -251,10 +251,7 @@ def _preflight_export(db, jobs, records, observation, resend, allow_unknown, emi
     if len(selected) != len(records):
         raise ValueError('Historical selection changed')
 
-    plaintext = [plan.profile.route_name for plan, _ in plans if plan.profile.security == 'none']
-    if plaintext:
-        emit(f'WARNING: SMTP is unencrypted. Routes: {", ".join(plaintext)}. '
-             'Configure certificate-verified TLS or STARTTLS when available.')
+    warn_plaintext_routes((plan.profile for plan, _ in plans), emit=emit)
     if allow_unknown:
         emit('WARNING: unknown delivery history explicitly allowed; duplicates are possible.')
     return plans
@@ -302,4 +299,4 @@ def send_routes(db, jobs, root, pacer, send_message, *, resend=False, allow_unkn
 
 def send_export(db, profile, root, pacer, send, **options):
     """Use the same preflight and dispatch for one preconfigured sender."""
-    return send_routes(db, [(profile, None)], root, pacer, lambda msg, *_: send(msg), **options)
+    return send_routes(db, [(profile, None)], root, pacer, lambda msg, *_, **kw: send(msg), **options)

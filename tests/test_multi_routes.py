@@ -55,17 +55,20 @@ mode = "grouped"
 limit = 3
 """
 PORTAL = """[[cameras.smtp_routes]]
-name = "revierwelt"
-host = "smtp.revierwelt.de"
-port = 5025
+name = "portal"
+host = "smtp.portal.example.invalid"
+port = 25
 security = "none"
-from = "cam@revierwelt.de"
-to = "fixture@revierwelt.de"
-username = "cam@revierwelt.de"
-password = "mail"
+from = "sender@example.invalid"
+to = "fixture@example.invalid"
+username = "sender@example.invalid"
+password_env = "SMTP_PORTAL_PASSWORD"
+allow_insecure_auth = true
 mode = "single"
 image_footer = { enabled = true }
 """
+
+PORTAL_SECRETS = {'SMTP_PORTAL_PASSWORD': 'REPLACE_WITH_PASSWORD'}
 
 
 class MultiRouteTests(unittest.TestCase):
@@ -113,7 +116,7 @@ class MultiRouteTests(unittest.TestCase):
         profile = replace(self.profile, routes=routes or self.profile.routes)
         return route_batch(self.db, [profile], 1, self.now + 1, load_image=load_original,
                            build_message=build_message, send_message=self.mail, send_enabled=True,
-                           pacer=Pacer(self.db), emit=self.logs.append, environ={}, **options)
+                           pacer=Pacer(self.db), emit=self.logs.append, environ=PORTAL_SECRETS, **options)
 
     def state(self):
         return dict(self.db.execute('SELECT itemid,state FROM events'))
@@ -127,13 +130,15 @@ class MultiRouteTests(unittest.TestCase):
 
     def test_strict_single_syntax_names_and_mailboxes_even_if_disabled(self):
         self.assertEqual(len(self.parse(BASE + ARCHIVE).routes), 1)
+        grouped = self.parse(BASE + PORTAL.replace('"single"', '"grouped"'))
+        self.assertEqual(grouped.routes[0].mode, 'grouped')
         for text in (BASE, BASE + ARCHIVE.replace('[[cameras.smtp_routes]]', '[cameras.smtp]'),
                      BASE + ARCHIVE + '[cameras.smtp]\n', BASE + ARCHIVE + 'enabled=false\n',
                      BASE + ARCHIVE + 'other=true\n', BASE + ARCHIVE.replace('archiv', 'two words'),
-                     BASE + ARCHIVE + PORTAL.replace('"revierwelt"', '"archiv"'),
+                     BASE + ARCHIVE + PORTAL.replace('"portal"', '"archiv"'),
                      BASE + ARCHIVE + ARCHIVE.replace('archiv"', 'new"').replace('archive@', 'ARCHIVE@')
-                     + 'enabled=false\n', BASE + PORTAL.replace('"single"', '"grouped"'),
-                     BASE + PORTAL.replace('cam@revierwelt.de', 'other@revierwelt.de'),
+                     + 'enabled=false\n', BASE + PORTAL.replace('"single"', '"invalid"'),
+                     BASE + PORTAL.replace('allow_insecure_auth = true', 'allow_insecure_auth = false'),
                      BASE + PORTAL + BASE[BASE.index('[[cameras]]'):].replace('fixture', 'other')
                      + PORTAL.replace('fixture@', 'FIXTURE@') + 'enabled=false\n'):
             with self.subTest(text=text), self.assertRaises((ValueError, DeliveryError)):
@@ -148,7 +153,7 @@ class MultiRouteTests(unittest.TestCase):
         self.intake()
         paused = self.parse(BASE + ARCHIVE + PORTAL + 'enabled = false\n')
         warn_paused(self.db, [paused], 90, self.now, emit=self.logs.append)
-        self.assertIn('fixture/revierwelt', self.logs[0])
+        self.assertIn('fixture/portal', self.logs[0])
         self.assertIn('paused=1', self.logs[1])
         self.assertNotIn(UID, str(self.logs))
         self.assertNotIn('@', str(self.logs))
@@ -157,7 +162,7 @@ class MultiRouteTests(unittest.TestCase):
         self.intake(profile=self.parse(BASE + ARCHIVE))
         self.assertEqual(self.intake()[:2], (0, 1))
         self.assertEqual(self.query('SELECT route_name FROM event_routes'), [('archiv',)])
-        self.assertIsNone(plan_download(self.db, KEY, self.now, 1, active=['revierwelt']))
+        self.assertIsNone(plan_download(self.db, KEY, self.now, 1, active=['portal']))
         self.assertIsNotNone(plan_download(self.db, KEY, self.now, 1, active=['archiv']))
         route = self.archive.route()
         remember_limit(self.db, KEY, route, 30000)
@@ -208,13 +213,15 @@ class MultiRouteTests(unittest.TestCase):
             part, = call.args[0].iter_attachments()
             self.assertNotEqual(part.get_payload(decode=True), data)
             self.assertEqual(call.args[1], self.portal.host)
+            self.assertEqual(call.kwargs, {'allow_insecure_auth': True})
+            self.assertEqual(call.args[-1], PORTAL_SECRETS[self.portal.password_env])
         self.assertEqual(self.state(), {'one':'sent', 'two':'sent'})
         self.assertEqual(len(self.query('SELECT * FROM downloads')), 2)
         for path, in self.query('SELECT path FROM downloads'):
             self.assertEqual(Path(path).read_bytes(), data)
         for name, raw in self.query('SELECT route_name,route_json FROM delivery_routes'):
             self.assertNotIn('password', raw)
-            self.assertIn('image_footer' if name == 'revierwelt' else 'attachments', json.loads(raw))
+            self.assertIn('image_footer' if name == 'portal' else 'attachments', json.loads(raw))
         self.assertEqual(check_state(self.queue, self.media, self.media), {'sent': 2})
 
     def test_safe_failure_rotates_even_after_restart_and_long_pause(self):
@@ -261,7 +268,7 @@ class MultiRouteTests(unittest.TestCase):
         self.now += 30
         self.assertEqual(self.send(), 1)
         group, = automatic_receipts.list_uncertain(self.db, KEY, 'archiv')
-        self.assertEqual(self.query("SELECT state FROM event_routes WHERE route_name='revierwelt'"), [('accepted',)])
+        self.assertEqual(self.query("SELECT state FROM event_routes WHERE route_name='portal'"), [('accepted',)])
         self.assertEqual(check_state(self.queue, self.media, self.media), {'uncertain':1})
         self.assertEqual(self.clean(self.now+200*DAY), 0)
         automatic_receipts.resolve_uncertain(self.db, group, 'not-submitted', self.now, 'fixture', cutoff=STAMP+1)
@@ -302,7 +309,7 @@ class MultiRouteTests(unittest.TestCase):
                       path='/fixture/export.jpg', sha256='a'*64, size=1)
         history_receipts.reserve(self.db, KEY, [record], 'mid', self.now, self.archive.route())
         self.assertEqual(self.state()['one'], 'uncertain')
-        self.assertEqual(plan_download(self.db, KEY, self.now, 1, active=['revierwelt'])[2], ['one'])
+        self.assertEqual(plan_download(self.db, KEY, self.now, 1, active=['portal'])[2], ['one'])
         with self.db:
             self.db.execute("INSERT INTO health_incidents VALUES ('camera',?,1,2,2,NULL,0,NULL,NULL,NULL)", (KEY,))
             for ident in ('one','second'):
@@ -324,7 +331,7 @@ class MultiRouteTests(unittest.TestCase):
             check_state(self.queue, self.media, self.media)
         for query in ("UPDATE events SET plan_json='{}'", "UPDATE delivery_routes SET route_json='{}'",
                       'DELETE FROM delivery_marks', "UPDATE events SET state='sent'",
-                      "DELETE FROM event_routes WHERE route_name='revierwelt'"):
+                      "DELETE FROM event_routes WHERE route_name='portal'"):
             with self.subTest(query=query), self.assertRaises(BackupError):
                 with self.db:
                     self.db.execute(query)
@@ -335,8 +342,10 @@ class MultiRouteTests(unittest.TestCase):
         def advance(value):
             self.now += value
         log = StringIO()
+        if secrets is None:
+            secrets = PORTAL_SECRETS
         with (redirect_stdout(log), patch('httpx.AsyncClient'),
-              patch('trailcam_smtp_bridge.local_credentials.read_secret_values', return_value=secrets or {}),
+              patch('trailcam_smtp_bridge.local_credentials.read_secret_values', return_value=secrets),
               patch('trailcam_smtp_bridge.ucon_auth.read_credentials', return_value=('fixture','fixture')) as login,
               patch('trailcam_smtp_bridge.cloud_api.discover_devices', return_value=({}, [{'device_uid':UID}])),
               patch('trailcam_smtp_bridge.cloud_api.list_cloud_events', return_value={'items':[]}),
@@ -366,12 +375,18 @@ class MultiRouteTests(unittest.TestCase):
         counts_at_submission = []
         with (patch.object(history_send, 'prepare', wraps=history_send.prepare) as prepare,
               patch.object(image_footer, 'delivery_copy', wraps=image_footer.delivery_copy) as render):
-            self.mail.side_effect = lambda *_: counts_at_submission.append((prepare.call_count, render.call_count))
+            self.mail.side_effect = lambda *args, **kwargs: counts_at_submission.append(
+                (prepare.call_count, render.call_count))
             self.assertEqual(self.history('--allow-unknown-history'), (0,1), self.logs)
             self.mail.side_effect = None
         self.assertEqual(counts_at_submission, [(2, 1), (2, 1)])
         self.assertEqual(self.query('SELECT last_end FROM cloud_cursors'), cursor)
-        self.assertEqual(self.logs[-1].count('SMTP is unencrypted'), 1)
+        self.assertEqual(self.logs[-1].count('Unencrypted SMTP'), 1)
+        self.assertIn('Unencrypted authentication enabled for: fixture/portal', self.logs[-1])
+        archive, portal = self.mail.call_args_list
+        self.assertEqual(archive.kwargs, {})
+        self.assertEqual(portal.kwargs, {'allow_insecure_auth': True})
+        self.assertEqual(portal.args[-1], PORTAL_SECRETS[self.portal.password_env])
         self.assertEqual(self.logs[-1].count('unknown delivery history explicitly allowed'), 1)
         self.assertEqual(self.mail.call_count, 2)
         manifest, = (self.root/'exports').glob('*/manifest.jsonl')
@@ -390,7 +405,7 @@ class MultiRouteTests(unittest.TestCase):
         self.assertEqual(self.history(), (1, 1), self.logs)
         self.assertEqual(self.mail.call_count, 2)
         self.assertEqual(self.query('SELECT route_name FROM smtp_retries'), [('archiv',)])
-        self.assertEqual(self.query('SELECT route_name FROM historical_deliveries'), [('revierwelt',)])
+        self.assertEqual(self.query('SELECT route_name FROM historical_deliveries'), [('portal',)])
         self.assertEqual(self.state(), {'one': 'downloaded'})
         self.assertEqual(self.history('--route', 'archiv'), (1, 0))
         self.now += 600
@@ -406,8 +421,8 @@ class MultiRouteTests(unittest.TestCase):
         self.assertEqual(self.send(route_name='archiv'), 1)
         with self.db:
             self.db.execute('DELETE FROM downloads')
-        self.assertIsNone(plan_download(self.db, KEY, self.now, 1, active=['revierwelt']))
-        self.assertEqual(self.history('--route', 'revierwelt'), (1, 1))
+        self.assertIsNone(plan_download(self.db, KEY, self.now, 1, active=['portal']))
+        self.assertEqual(self.history('--route', 'portal'), (1, 1))
         self.assertEqual(self.mail.call_count, 1)
         with self.assertRaises(BackupError):
             check_state(self.queue, None, self.media)

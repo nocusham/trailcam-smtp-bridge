@@ -100,7 +100,6 @@ async def run(args, *, monitor=None):
         route_batch,
         warn_paused,
         warn_plaintext,
-        warn_shared_revierwelt,
     )
     from trailcam_smtp_bridge.cloud_api import (
         ApiError,
@@ -121,7 +120,6 @@ async def run(args, *, monitor=None):
     if not profiles:
         raise ValueError('No enabled cameras')
     warn_plaintext(profiles)
-    warn_shared_revierwelt(profiles)
     settings = load_alerts(args.config)
     with args.config.open('rb') as source:
         raw = tomllib.load(source)

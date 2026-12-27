@@ -2,9 +2,15 @@
 
 # Trailcam SMTP Bridge
 
-Die SMTP-Bridge läuft auf deinem eigenen Linux-System und schickt Bilder von Ucon- und UBox-Wildkameras (UBIA) an deine Postfächer oder an Revierwelt. Bei **Ucon** prüft sie die Originalfotos von der SD-Karte (Referenzmodell DEATTI DL04). Aus **PIR-Videos von UBox** erzeugt sie mit FFmpeg und Pillow JPEGs (getestet mit XEGA XG-23 und WOLFANG WT08).
+Die SMTP-Bridge läuft auf deinem eigenen Linux-System und schickt Bilder von Ucon- und UBox-Wildkameras (UBIA) an SMTP-Postfächer oder Bildportale von Drittanbietern. Bei **Ucon** prüft sie die Originalfotos von der SD-Karte (Referenzmodell DEATTI DL04). Aus **PIR-Videos von UBox** erzeugt sie mit FFmpeg und Pillow JPEGs (getestet mit XEGA XG-23 und WOLFANG WT08).
 
-Richte pro Kamera benannte SMTP-Routen ein, etwa für ein Archiv mit STARTTLS und ein eigenes oder gemeinsam genutztes Revierwelt-Gerät. Eine optionale Fußzeile kennzeichnet die Kamera auf der versendeten Kopie. Die SQLite-Warteschlange mit Schema 4 speichert Wiederholungsversuche und Versandbelege über Neustarts hinweg. Für den Dauerbetrieb stehen Warnmeldungen, automatische Bereinigung, Sicherungen, Updates und die Rückkehr zur vorherigen Programmversion bereit.
+Richte pro Kamera benannte SMTP-Routen ein, etwa für ein Archiv mit STARTTLS und ein [Bildportal für Einzelbilder](docs/de/CONFIGURATION.md#bildportale-von-drittanbietern). Eine optionale Fußzeile kennzeichnet die Kamera auf der versendeten Kopie. Die SQLite-Warteschlange mit Schema 4 speichert Wiederholungsversuche und Versandbelege über Neustarts hinweg. Für den Dauerbetrieb stehen Warnmeldungen, automatische Bereinigung, Sicherungen, Updates und die Rückkehr zur vorherigen Programmversion bereit.
+
+## Rechtlicher Hinweis und Abgrenzung
+
+**Trailcam SMTP Bridge ist ein unabhängiges, inoffizielles Open-Source-Projekt.** Es steht in keiner offiziellen Beziehung zu Revierwelt oder anderen Drittportalen, Kameraherstellern, Cloud- oder App-Anbietern wie UBIA, Ucon, UBox, DEATTI, XEGA und WOLFANG. Es besteht weder eine Zugehörigkeit noch eine Partnerschaft mit diesen Anbietern. Sie sponsern das Projekt nicht und sprechen keine offizielle Empfehlung dafür aus.
+
+Alle Marken-, Produkt- und Dienstnamen sowie Warenzeichen gehören ihren jeweiligen Inhabern. Sie dienen ausschließlich der sachlichen Angabe technischer Kompatibilität. Das Projekt liefert keine Serveradressen oder Zugangsdaten für Drittportale mit. Wer die Bridge betreibt, ist allein dafür verantwortlich, die eigenen Zielserver einzurichten und die geltenden Nutzungsbedingungen und gesetzlichen Vorgaben für jeden angebundenen Dienst einzuhalten.
 
 ## Schnellstart
 
@@ -31,6 +37,6 @@ Du brauchst Linux x86-64, ein Konto ohne Root-Rechte und Python 3.12 oder neuer 
 
 ## Einsatzbereich und Lizenz
 
-Diese experimentelle Version braucht eine **neue Warteschlange mit Schema 4**. Die bisherige Freigabe für den Produktivbetrieb gilt für eine [bestimmte DL04-Konfiguration](docs/development/RELEASE_ROADMAP.md#dl04-schema-2-production-decision). Der Praxistest für den gebündelten Versand steht noch aus. Über Port 5025 gelangen Fotos und Metadaten **unverschlüsselt** zu Revierwelt. Prüfe vor dem Einsatz die [Roadmap](docs/development/RELEASE_ROADMAP.md), den [Freigabestand](docs/development/PRODUCTION_READINESS.md) und die [Testergebnisse](docs/development/TEST_EVIDENCE.md).
+Diese experimentelle Version braucht eine **neue Warteschlange mit Schema 4**. Die bisherige Freigabe für den Produktivbetrieb gilt für eine [bestimmte DL04-Konfiguration](docs/development/RELEASE_ROADMAP.md#dl04-schema-2-production-decision). Der Praxistest für den gebündelten Versand steht noch aus. Nutze TLS oder STARTTLS mit Zertifikatsprüfung. Bei unverschlüsseltem SMTP sind Fotos, Metadaten und etwaige Zugangsdaten mitlesbar. Prüfe vor dem Einsatz die [Roadmap](docs/development/RELEASE_ROADMAP.md), den [Freigabestand](docs/development/PRODUCTION_READINESS.md) und die [Testergebnisse](docs/development/TEST_EVIDENCE.md).
 
 [MIT-Lizenz](LICENSE). Der [Codec `_p4p.py`](src/trailcam_smtp_bridge/camera/_p4p.py) behält den ursprünglichen MIT-Lizenzhinweis und Haftungsausschluss. `kcp==0.1.6` ist eine separate Abhängigkeit. Erstelle das ZIP privat aus dem Quellcode. Es enthält keine Wheels von Drittanbietern.

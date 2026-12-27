@@ -12,7 +12,7 @@ Write one literal UTF-8 `KEY=value` per line in `config/.env`. Everything after 
 | --- | --- |
 | `UCON_ACCOUNT`, `UCON_PASSWORD` | Ucon discovery, enabled Ucon cameras and Ucon history |
 | `UBOX_ACCOUNT`, `UBOX_PASSWORD` | UBox discovery and enabled UBox cameras |
-| `SMTP_PASSWORD` or the key named by each `password_env` | Private SMTP route authentication |
+| `SMTP_PASSWORD`, `SMTP_PORTAL_PASSWORD` or another key named by `password_env` | Authentication for the corresponding SMTP route |
 | `ALERT_SMTP_PASSWORD` | Optional independent alert account when referenced |
 
 Use separate Ucon and UBox accounts. Mixed setups need both pairs. Keep each account exclusive to one client. Close the phone app during operation and stop the worker before manual account access.
@@ -29,7 +29,7 @@ Put `timezone = "Europe/Berlin"` (the default) **before the first table**. This 
 
 ### Health alerts
 
-Set `enabled = true` in `[alerts]` and start the worker with `--send-alerts`. Configure an independent `[alerts.smtp]` account with `host`, `port`, `from`, `to` and, for authentication, `username` and `password_env`. Only certificate-verified `security = "starttls"` (587) or `"tls"` (implicit SSL/TLS, 465) is allowed. Revierwelt is excluded. Subjects begin with `Wildkamera: ...`.
+Set `enabled = true` in `[alerts]` and start the worker with `--send-alerts`. Configure an independent `[alerts.smtp]` account with `host`, `port`, `from`, `to` and, for authentication, `username` and `password_env`. Only certificate-verified `security = "starttls"` (587) or `"tls"` (implicit SSL/TLS, 465) is allowed. The parser rejects `allow_insecure_auth` in `[alerts.smtp]`, even when set to `false`. Subjects begin with `Wildkamera: ...`.
 
 - Provider login and API failures default to `login_minutes = 15` and `api_minutes = 30`. A confirmed login rejection persists even without more attempts.
 - Repeated camera download or decode failures must span `camera_hours = 24`. A successful UBox scan, even an empty one, clears the failure. Idle polling alone cannot confirm recovery.
@@ -113,7 +113,7 @@ Automatic UBox processing and manual [`video-jpeg`](OPERATIONS.md#manual-video-c
 | `target_mime_bytes = 7340032` | Keep the complete serialized MIME message strictly **< 7 MiB** by default, including headers, body, Base64 and footer. |
 | `initial_quality = 85`, `quality_step = 8`, `min_quality = 35` | Reduce JPEG quality by 8 at each step, ending at 35. Measure the whole message after each encoding. |
 
-Each clip yields one JPEG per message, even on a grouped route. See the [video delivery tests](../development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25). Without clear motion the bridge selects one usable frame. A decode failure sends nothing. Automatic attachments use `YYYYMMDD_HHMMSS_<alias>_video.jpg` and the header `X-Trailcam-Source-Kind: video-derived`.
+Each clip yields one JPEG per message, even on a grouped route. See the [video delivery tests](../development/TEST_EVIDENCE.md#automatic-ubox-clip-intake-and-sqlite-schema-4-2026-12-26). Without clear motion the bridge selects one usable frame. A decode failure sends nothing. Automatic attachments use `YYYYMMDD_HHMMSS_<alias>_video.jpg` and the header `X-Trailcam-Source-Kind: video-derived`.
 
 ## Named SMTP routes
 
@@ -124,15 +124,20 @@ Add one `[[cameras.smtp_routes]]` per destination, even for a single mailbox. Ev
 | `name`, `enabled` | Unique route name per camera, same syntax as the alias. Enabled by default. |
 | `host`, `port`, `security` | Host without URL scheme, port 1–65535. Use `"starttls"` (default 587), `"tls"` for implicit SSL/TLS (465) or `"none"` for plain SMTP (25). The strings `"ssl"` and `"plain"` are invalid. |
 | `from`, `to` | Use `from` for the sender and `to` for the recipient, one bare address each. Duplicate recipients within one camera are rejected case-insensitively, including disabled routes. |
-| `username`, `password_env` | Supply both for private authentication with verified TLS. Omit both for an unauthenticated relay. The template's public Revierwelt account is the only literal `password` exception. |
+| `username`, `password_env` | Set both for authentication or omit both. `password_env` names a key in `config/.env` such as `SMTP_PORTAL_PASSWORD`. Keys start with an ASCII letter or underscore and contain only ASCII letters, digits and underscores. A literal `password` key is invalid, even on disabled routes. |
+| `allow_insecure_auth` | Boolean, default `false`. Only `security = "none"` with `username` and `password_env` permits `true`. With plain SMTP, authentication is blocked unless you explicitly set it to `true`. |
 | `mode`, `limit` | `"single"` by default. `"grouped"` combines originals from one camera, up to `limit` (default 3, range 1–10). Live grouped acceptance is still open. |
 | `max_message_bytes` | **10 MiB = 10,485,760 bytes** by default for the entire serialized message. The separate original JPEG limit is 16 MiB. A smaller server-advertised `SIZE` also applies. |
 
-### Revierwelt
+### Third-party image portals
 
-Use the Revierwelt route in the public template with your own device address. Port **5025** uses `security = "none"` and transmits **photos and metadata unencrypted**. Port 5465 [failed TLS certificate verification](../development/REVIERWELT_PORT_5465_TEST_REPORT.md). Keep verification enabled. The parser rejects `mode = "grouped"` for `@revierwelt.de`.
+Use the `portal` route in [examples 2 and 3](../../config/config.example.toml) with the server, port and addresses supplied by your portal. Keep `mode = "single"` (the default) for one image per message. If several cameras share a recipient, set `image_footer = { enabled = true }` on each portal route to [identify the camera](#image-footer).
 
-Use distinct recipients for separate devices. Different cameras may share one `@revierwelt.de` recipient. At startup `warn_shared_revierwelt` lists only `<camera>/<route>` pairs for active routes, omitting the address. Enable the [image footer](#image-footer) so you can identify the camera on a shared device.
+Prefer certificate-verified STARTTLS or TLS. **Plain SMTP exposes images, metadata and any login credentials to anyone who can read the connection.** Only if the server offers no working verified TLS and you accept this risk, set `security = "none"` and the server's plain SMTP port. If it requires a login, also set `allow_insecure_auth = true`, `username` and `password_env = "SMTP_PORTAL_PASSWORD"`. Store the password under that key in `config/.env`. For a relay without authentication, omit all three login settings.
+
+The standalone SMTP probe and queue sender use `SMTP_ALLOW_INSECURE_AUTH=true` only with `SMTP_SECURITY=none` and `SMTP_USERNAME`. Unset, empty or `false` keeps the protection on. Values are case-insensitive. Other values fail validation. This variable never enables authentication for a camera route.
+
+Independent portals such as Revierwelt can receive images through these standard SMTP options when you provide your own endpoint and credentials. The bridge includes no portal presets or credentials. See the [Legal & Non-Affiliation Notice](../../README.md#legal--non-affiliation-notice).
 
 ### Changing a route
 

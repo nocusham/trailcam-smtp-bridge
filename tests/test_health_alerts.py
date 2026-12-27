@@ -156,9 +156,11 @@ class HealthAlertTests(unittest.TestCase):
         raw = {'enabled': True, 'smtp': {'host': 'smtp.example.invalid', 'from': 's@example.invalid',
                                          'to': 'r@example.invalid', 'username': 'u', 'password_env': 'ALERT_PASS'}}
         self.assertEqual(parse_alerts(raw).password_env, 'ALERT_PASS')
-        for change in ({'security': 'none'}, {'to': 'r@revierwelt.de'}, {'host': 'smtp.revierwelt.de'},
-                       {'password': 'secret'}, {'password_env': ''}, {'to': 'a@x.invalid,b@y.invalid'}):
-            with self.assertRaises(ValueError):
+        for change in ({'security': 'none'}, {'allow_insecure_auth': True}, {'allow_insecure_auth': False},
+                       {'host': 'smtp://smtp.example.invalid'}, {'other': True},
+                       {'password': 'REPLACE_WITH_PASSWORD'}, {'password_env': ''},
+                       {'to': 'a@example.invalid,b@example.invalid'}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
                 parse_alerts({**raw, 'smtp': {**raw['smtp'], **change}})
         with self.assertRaises(ValueError):
             parse_alerts({**raw, 'login_minutes': True})

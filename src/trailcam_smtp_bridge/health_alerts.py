@@ -71,9 +71,8 @@ def parse_alerts(raw):
     for address in (sender, recipient):
         if not re.fullmatch(r'[A-Za-z0-9.!#$%&*+/=?^_~\-]+@[A-Za-z0-9.-]+\.[A-Za-z0-9-]+', address):
             raise ValueError('Alert SMTP requires one bare email address')
-    if (not re.fullmatch(r'[A-Za-z0-9.:-]+', host) or host.lower().rstrip('.') == 'smtp.revierwelt.de'
-            or recipient.lower().endswith('@revierwelt.de')):
-        raise ValueError('Alert SMTP must not use a Revierwelt destination')
+    if not re.fullmatch(r'[A-Za-z0-9.:-]+', host):
+        raise ValueError('Invalid alert SMTP host')
     security = smtp.get('security', 'starttls')
     if security not in ('starttls', 'tls'):
         raise ValueError('Alert SMTP requires TLS')

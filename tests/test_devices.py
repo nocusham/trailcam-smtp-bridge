@@ -389,7 +389,14 @@ class DevicesCliTests(unittest.TestCase):
             self.assertEqual(route['limit'], 1)
             self.assertEqual(route['password_env'], 'SMTP_PASSWORD')
         self.assertIn('# [[cameras.smtp_routes]]', stdout)
-        self.assertIn('# name = "revierwelt"', stdout)
+        portal = stdout.split('# [[cameras.smtp_routes]]', 1)[1].split('\n\n', 1)[0]
+        self.assertEqual(tomllib.loads(portal.replace('# ', '')), {
+            'name': 'portal', 'enabled': True, 'host': 'smtp.portal.example.invalid',
+            'port': 587, 'security': 'starttls', 'from': 'sender@example.invalid',
+            'to': 'portal@example.invalid', 'username': 'sender@example.invalid',
+            'password_env': 'SMTP_PORTAL_PASSWORD', 'mode': 'single', 'limit': 1,
+            'image_footer': {'enabled': True},
+        })
 
         # Must load cleanly through camera_smtp.load_profiles both disabled and enabled!
         cfg_path = self.root / 'generated.toml'

@@ -35,10 +35,18 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(profile.timezone, 'Europe/Berlin')
         self.assertFalse(profile.image_footer.enabled)
         self.assertIsNone(profile.routes[0].footer_timezone)
-        self.assertEqual([r.route_name for r in profiles[1].routes], ['archiv', 'revierwelt'])
         self.assertTrue(profiles[1].inactivity_warning)
-        self.assertEqual([r.route_name for r in profiles[2].routes], ['archiv', 'revierwelt'])
-        self.assertNotEqual(profiles[1].routes[1].recipient, profiles[2].routes[1].recipient)
+        for camera in profiles[1:]:
+            self.assertEqual([r.route_name for r in camera.routes], ['archiv', 'portal'])
+            portal = camera.routes[1]
+            self.assertEqual((portal.host, portal.port, portal.security),
+                             ('smtp.portal.example.invalid', 587, 'starttls'))
+            self.assertEqual(portal.recipient, f'portal-{camera.provider}@example.invalid')
+            self.assertEqual(portal.username, portal.sender)
+            self.assertEqual(portal.password_env, 'SMTP_PORTAL_PASSWORD')
+            self.assertEqual((portal.mode, portal.limit), ('single', 1))
+            self.assertTrue(portal.image_footer.enabled)
+            self.assertFalse(portal.allow_insecure_auth)
         # Ensure top config section contains no prose comments between keys/blocks.
         text = path.read_text(encoding='utf-8')
         divider = '# Reference: Configuration Options'
@@ -154,6 +162,7 @@ class ConfigTemplateTests(unittest.TestCase):
             path = Path(tmp) / '.env'
             path.write_bytes((CONFIG / '.env.example').read_bytes())
             path.chmod(0o600)
+            self.assertIn('# SMTP_PORTAL_PASSWORD=', path.read_text().splitlines())
             self.assertEqual(read_secret_values({}, path=path), {
                 'UCON_ACCOUNT': '', 'UCON_PASSWORD': '',
                 'UBOX_ACCOUNT': '', 'UBOX_PASSWORD': '',

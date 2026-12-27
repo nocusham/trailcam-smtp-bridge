@@ -10,7 +10,6 @@ import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deploy.schema_compatibility import check_schema
-from deploy.config_compatibility import check_config
 from deploy.state_backup import verify_backup
 from deploy.program_backup import verify_program, read_info, check_artifact
 from deploy.backup_rotation import verified_group
@@ -69,9 +68,61 @@ def append(root, db, name, stamp, *, uncertain=False):
 def seed(root):
     check_environment(root)
     cfg = root/'config/config.toml'
-    cfg.write_text(cfg.read_text().replace('REPLACE_WITH_CAMERA_UID','fixture'))
-    (root/'config/.env').write_text('UCON_ACCOUNT=fixture@example.invalid\nUCON_PASSWORD=synthetic-only\nSMTP_PASSWORD=synthetic-only\n')
-    check_config(cfg,root/'config/.env')
+    # Keep the fixture independent of disabled examples in either release.
+    cfg.write_text("""timezone = "Europe/Berlin"
+
+[logging]
+max_mib = 5
+backups = 5
+retention_days = 30
+
+[smtp_pacing]
+interval_seconds = 30
+
+[download]
+batch_limit = 3
+
+[download_retry]
+initial_minutes = 5
+max_minutes = 360
+
+[retention]
+automatic_days = 90
+sent_image_hours = 24
+metadata_days = 90
+delivery_receipt_days = 90
+incomplete_days = 7
+telemetry_days = 90
+
+[alerts]
+enabled = false
+
+[[cameras]]
+name = "ucon-camera-1"
+provider = "ucon"
+uid = "fixture"
+enabled = true
+
+[cameras.download]
+reader = "native"
+camera_timezone = "Europe/Berlin"
+
+[[cameras.smtp_routes]]
+name = "archiv"
+enabled = true
+host = "smtp.example.invalid"
+port = 587
+security = "starttls"
+from = "sender@example.invalid"
+to = "recipient@example.invalid"
+username = "sender@example.invalid"
+password_env = "SMTP_PASSWORD"
+mode = "single"
+limit = 3
+""", encoding='utf-8')
+    (root/'config/.env').write_text('UCON_ACCOUNT=fixture@example.invalid\n'
+                                    'UCON_PASSWORD=REPLACE_WITH_UCON_PASSWORD\n'
+                                    'SMTP_PASSWORD=REPLACE_WITH_SMTP_PASSWORD\n', encoding='utf-8')
     queue = root/'data/events.sqlite3'
     assert not queue.exists()
     with closing(open_queue(queue)) as db:

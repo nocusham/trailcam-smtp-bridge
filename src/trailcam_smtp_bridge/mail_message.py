@@ -164,5 +164,5 @@ def build_message(sender, recipient, image, event=None, *, camera_name=None,
     return msg
 
 
-def send_message(msg, host, port, security, username=None, password=None):
-    return transmit(msg, host, port, security, username, password)
+def send_message(msg, host, port, security, username=None, password=None, *, allow_insecure_auth=False):
+    return transmit(msg, host, port, security, username, password, allow_insecure_auth=allow_insecure_auth)

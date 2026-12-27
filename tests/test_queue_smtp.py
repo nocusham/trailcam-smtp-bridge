@@ -12,9 +12,10 @@ from email.policy import SMTP
 from pathlib import Path
 from unittest.mock import Mock, patch
 from PIL import Image
-from io import BytesIO
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
 from trailcam_smtp_bridge.mail_message import build_message
-from trailcam_smtp_bridge.queue_smtp import DeliveryError, message_batches, ready_rows, process, validate_destination
+from trailcam_smtp_bridge.queue_smtp import DeliveryError, message_batches, ready_rows, process, main
 from trailcam_smtp_bridge.smtp_size import effective_limit, message_bytes
 from trailcam_smtp_bridge.smtp_transport import transmit
 
@@ -336,10 +337,23 @@ class QueueSMTPTests(unittest.TestCase):
         self.assertEqual(self.states(), ['sent', 'sent', 'pending'])
         self.assertEqual(self.db.execute('SELECT * FROM deliveries').fetchall(), before)
 
-    def test_revierwelt_single_only(self):
-        for host, recipient in [('smtp.revierwelt.de', 'r@example.invalid'),
-                                ('smtp.example.invalid', 'Camera <r@revierwelt.de>')]:
-            with self.assertRaises(DeliveryError):
-                validate_destination('grouped', host, recipient)
-            validate_destination('single', host, recipient)
-        validate_destination('grouped', 'smtp.example.invalid', 'r@example.invalid')
+    def test_queue_cli_forwards_plain_auth_opt_in_for_grouped_delivery(self):
+        values = {'SMTP_HOST': 'smtp.portal.example.invalid', 'SMTP_SECURITY': 'none',
+                  'SMTP_FROM': 'sender@example.invalid', 'SMTP_TO': ROUTE['recipient'],
+                  'SMTP_USERNAME': 'sender@example.invalid', 'SMTP_PASSWORD': 'REPLACE_WITH_PASSWORD'}
+        args = ['queue_smtp', '--queue-db', str(Path(self.tmp.name) / 'test.sqlite3'),
+                '--day', '1970-01-01', '--tz', 'UTC', '--mode', 'grouped', '--send']
+        with (patch.object(sys, 'argv', args), redirect_stdout(StringIO()),
+              patch('trailcam_smtp_bridge.smtp_settings.read_secret_values', return_value=values),
+              patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as factory):
+            self.assertEqual(main(), 1)
+            factory.assert_not_called()
+            self.assertEqual(self.states(), ['downloaded', 'downloaded', 'pending'])
+            values['SMTP_ALLOW_INSECURE_AUTH'] = 'true'
+            client = factory.return_value.__enter__.return_value
+            client.send_message.return_value = {}
+            self.assertEqual(main(), 0)
+            client.login.assert_called_once_with(values['SMTP_USERNAME'], values['SMTP_PASSWORD'])
+            client.send_message.assert_called_once()
+            self.assertEqual(len(list(client.send_message.call_args.args[0].iter_attachments())), 2)
+            self.assertEqual(self.states(), ['sent', 'sent', 'pending'])

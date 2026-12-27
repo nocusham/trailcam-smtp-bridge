@@ -28,9 +28,9 @@ def main():
         if not args.send:
             print('Validation only. No SMTP connection or message sent.')
             return 0
-        sender, recipient, host, port, security, username, password = read_smtp_settings()
+        sender, recipient, host, port, security, username, password, allow_insecure_auth = read_smtp_settings()
         send_message(build_message(sender, recipient, image, event), host, port, security,
-                     username or None, password)
+                     username, password, allow_insecure_auth=allow_insecure_auth)
     except (Exception, KeyboardInterrupt) as exc:
         print(f'SMTP probe failed: {type(exc).__name__}. Details suppressed; delivery may be uncertain.')
         return 1

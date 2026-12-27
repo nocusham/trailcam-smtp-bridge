@@ -32,8 +32,7 @@ def check_config(config, secrets):
         for route in profile.selected():
             if route.password_env and not values.get(route.password_env):
                 raise ValueError('Missing camera SMTP credential')
-            require_secure_authentication(route.security, route.host, route.username,
-                                          route.password or values.get(route.password_env), [route.recipient])
+            require_secure_authentication(route.security, route.username, allow_insecure_auth=route.allow_insecure_auth)
     if alerts.enabled and alerts.password_env and not values.get(alerts.password_env):
         raise ValueError('Missing alert SMTP credential')
     return {'enabled_cameras': len(profiles), 'alerts_enabled': alerts.enabled}

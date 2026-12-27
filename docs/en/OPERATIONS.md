@@ -149,6 +149,8 @@ python3 -m deploy.program_backup verify --backup "$SAVE/program"
 
 Use a different reviewed schema-4 commit. Stop all writers, verify a backup and run [configuration preflight](CONFIGURATION.md#offline-preflight) from the candidate checkout. Rebuilds can need package downloads. Run each step separately and stop on failure.
 
+**Before updating older routes**, replace every `password` entry in TOML with a `password_env` reference and move the value to `config/.env`. Check disabled examples too. Keep existing route names and recipients for pending deliveries. Older versions reject the new `allow_insecure_auth` key, so check compatibility before rollback.
+
 1. **Prepare** a fresh `backups/update-NAME` group. This stages the candidate and backs up the old program and state. Never start the staged copy.
 
    ```bash
@@ -191,6 +193,7 @@ Purge requires the exact canonical absolute path and no embedded mounts. It can 
 | Credentials missing | Check `TRAILCAM_SECRETS_FILE`, ownership and permissions. Regenerate old units and repeat the [offline check](CONFIGURATION.md#offline-preflight). |
 | UBox `video_decode` | Check `ffmpeg -version` and HEVC support under the service account. Pending work retries with backoff. |
 | Extra UBox scan with `downloaded=0` | A 4G sleep update can arrive 80–110 s after logout. Check [PIR mode](CONFIGURATION.md#ubox-pir-clips). Disable unsupported 24/7 recording. |
-| Revierwelt warning or TLS failure | `warn_shared_revierwelt` indicates a shared device. Label images or split recipients. Port 5025 is unencrypted and 5465 failed verification. See [Revierwelt](CONFIGURATION.md#revierwelt). |
+| Portal misses images or mixes cameras | Check the recipient and use `mode = "single"`. For a shared address, enable the [image footer](CONFIGURATION.md#image-footer). |
+| TLS failure or unencrypted SMTP warning | Check the server, port and certificate. The warning lists only `<camera>/<route>` and flags unencrypted logins. Review the [third-party image portal settings](CONFIGURATION.md#third-party-image-portals) before enabling plain SMTP. |
 | `smtp_oversize` | Compare serialized MIME size with `max_message_bytes` and server `SIZE`. Video quality already steps down to the configured minimum. Preserve the held file and receipt. Later images can proceed. |
 | Startup blocked by maintenance | Keep writers stopped and use [verified recovery](#interrupted-maintenance) with the matching group. |

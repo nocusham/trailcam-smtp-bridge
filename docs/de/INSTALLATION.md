@@ -72,6 +72,8 @@ Trage nur die benötigten [Zugangsdaten](CONFIGURATION.md#zugangsdaten) ein. Sto
 
 `devices` meldet sich an und liest ausschließlich die Geräteliste aus der Cloud. Der Befehl braucht weder TOML-Datei noch Warteschlange, öffnet keine Relay-Verbindung, weckt keine Kamera und versendet keine E-Mails. `--tz` bestimmt die Zeitzone für die Anzeige der letzten Aktivität. Ergänze einen der Befehle um `--toml`, um private `[[cameras]]`-Blöcke mit `enabled = false` zu erhalten. Prüfe vor dem Aktivieren UID, Alias, Kamerazeitzone und Routen mit Platzhaltern. Halte die gesamte Ausgabe einschließlich der erzeugten TOML-Blöcke privat.
 
+Die auskommentierte zweite Route zeigt, wie du ein weiteres Postfach oder ein [Bildportal eines Drittanbieters](CONFIGURATION.md#bildportale-von-drittanbietern) einbindest. Ersetze den Beispielserver und die Adressen und trage das Passwort unter `SMTP_PORTAL_PASSWORD` in `config/.env` ein.
+
 ## Debian und Proxmox LXC
 
 Verwende für den Dienst einen unprivilegierten Container mit systemd als PID 1 und darin ein normales Benutzerkonto. Prüfe `python3 --version` (ab 3.12) und installiere dazu passend `python3-venv`, `python3-pip` und für UBox `ffmpeg`. Damit eine Benutzer-Unit nach dem Abmelden weiterläuft und nach einem Neustart automatisch startet, kann die Administration für das Installationskonto `loginctl enable-linger "$SERVICE_USER"` ausführen. Die [früheren LXC-Tests](../development/LXC.md) dokumentieren den geprüften Aufbau.

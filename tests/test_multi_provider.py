@@ -128,8 +128,8 @@ reader = "native"
 camera_timezone = "UTC"
 {UBOX_ROUTE}"""
 
-SHARED_PORTAL = (MIXED_CONFIG.replace('ucon-archive@example.invalid', 'a@revierwelt.de')
-                 .replace('ubox-archive@example.invalid', 'A@revierwelt.de'))
+SHARED_PORTAL = (MIXED_CONFIG.replace('ucon-archive@example.invalid', 'portal@example.invalid')
+                 .replace('ubox-archive@example.invalid', 'PORTAL@example.invalid'))
 
 EXTRA_CAMERA = f"""[[cameras]]
 name = "extra"
@@ -313,19 +313,17 @@ class MultiProviderSchemaAndBackupTests(unittest.TestCase):
                 with self.assertRaisesRegex(state_backup.BackupError, 'Invalid SMTP binding'):
                     state_backup.check_routes(bad_db)
 
-    def test_shared_revierwelt_receipts_survive_backup_and_rehearsal(self):
+    def test_shared_recipient_receipts_survive_backup_and_rehearsal(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config, state = root / 'config', root / 'state'
         config.mkdir(mode=0o700)
         state.mkdir(mode=0o700)
-        extra = EXTRA_CAMERA.replace('ucon-archive@example.invalid', 'a@revierwelt.de')
+        extra = EXTRA_CAMERA.replace('ucon-archive@example.invalid', 'portal@example.invalid')
         profiles = load_profiles(_private_file(config / 'config.toml', SHARED_PORTAL + extra))
         _private_file(config / '.env', '')
         logs = []
-        camera_smtp.warn_shared_revierwelt(profiles, emit=logs.append)
-        warning, = logs
-        self.assertIn('ucon_shared/ucon_archive, ubox_shared/ubox_archive, extra/ucon_archive', warning)
-        self.assertNotIn('@', warning)
+        camera_smtp.warn_plaintext(profiles, emit=logs.append)
+        self.assertEqual(logs, [])
 
         # All three cameras use the same event ID, capture second and portal device.
         queue = state / 'events.sqlite3'
@@ -346,13 +344,13 @@ class MultiProviderSchemaAndBackupTests(unittest.TestCase):
                 self.assertEqual(send.call_count, 3)
             for call, jpeg in zip(send.call_args_list, images, strict=True):
                 message = call.args[0]
-                self.assertEqual(str(message['To']).lower(), 'a@revierwelt.de')
+                self.assertEqual(str(message['To']).lower(), 'portal@example.invalid')
                 attachment, = message.iter_attachments()
                 self.assertEqual(attachment.get_payload(decode=True), jpeg)
             keys = sorted(p.queue_key for p in profiles)
             for table in ('smtp_route_bindings', 'delivery_marks'):
                 rows = db.execute(f'SELECT camera_uid,recipient_key FROM {table} ORDER BY camera_uid')
-                self.assertEqual(rows.fetchall(), [(key, 'a@revierwelt.de') for key in keys])
+                self.assertEqual(rows.fetchall(), [(key, 'portal@example.invalid') for key in keys])
             self.assertEqual(db.execute('SELECT camera_uid FROM deliveries WHERE accepted_utc IS NOT NULL '
                                         'ORDER BY camera_uid').fetchall(), [(key,) for key in keys])
         backup = root / 'backup'
@@ -653,7 +651,7 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
             ])
         return rc, out.getvalue(), mail_mock, dl_mock
 
-    def test_shared_revierwelt_warning_in_worker_and_selected_camera_commands(self):
+    def test_shared_recipient_stays_private_in_worker_and_selected_camera_commands(self):
         self.config.write_text(SHARED_PORTAL + EXTRA_CAMERA)
         profiles = load_profiles(self.config)
 
@@ -662,28 +660,25 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
             devices = [{'device_uid': p.uid} for p in profiles if p.provider == provider]
             return cloud_api.ProviderSession(provider, {}, origin), devices
 
-        def check(output, shared):
-            warnings = [line for line in output.splitlines() if 'Shared Revierwelt' in line]
-            self.assertEqual(len(warnings), int(shared), output)
-            if shared:
-                self.assertIn('ucon_shared/ucon_archive, ubox_shared/ubox_archive', warnings[0])
-                self.assertNotIn('extra/', warnings[0])
-            self.assertNotIn('@revierwelt.de', output.lower())
+        def check(output):
+            self.assertNotIn('portal@example.invalid', output.lower())
+            self.assertNotIn('shared recipient', output.lower())
+            self.assertNotIn('Unencrypted SMTP', output)
 
         rc, output, _, _ = self._run_service([], open_session_fn=open_sess)
         self.assertEqual(rc, 0, output)
-        check(output, True)
+        check(output)
         for name in ('ubox_shared', 'extra'):
             args = ['--config', str(self.config), '--queue-db', str(self.queue), '--camera', name]
             out = io.StringIO()
             with redirect_stdout(out), patch('sys.argv', ['camera_smtp', *args, '--day', '2026-01-01']):
                 self.assertEqual(camera_smtp.main(), 0, out.getvalue())
-            check(out.getvalue(), name != 'extra')
+            check(out.getvalue())
             lines = []
             rc = video_delivery.main([*args, '--clip', str(self.clip), '--output-dir', str(self.media),
                                       '--capture-utc', str(BASE_NOW + 30)], emit=lines.append)
             self.assertEqual(rc, 0, lines)
-            check('\n'.join(lines), name != 'extra')
+            check('\n'.join(lines))
 
     def test_ubox_20005_block_does_not_block_ucon_worker_history_or_smtp_and_resume_is_scoped(self):
         async def open_sess(client, account, password, *, provider='ucon'):
