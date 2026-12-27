@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from ucon_trailcam_smtp.camera import (
+from trailcam_smtp_bridge.camera import (
     CameraError,
     Device,
     ReadSession,
@@ -349,7 +349,7 @@ class CameraImportTests(unittest.TestCase):
         src = Path(__file__).resolve().parents[1] / 'src'
         code = ('import sys\n'
                 'sys.path.insert(0, sys.argv[1])\n'
-                'import ucon_trailcam_smtp.camera\n')
+                'import trailcam_smtp_bridge.camera\n')
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([sys.executable, '-I', '-S', '-B', '-c', code, str(src)],
                            cwd=tmp, check=True, timeout=10)

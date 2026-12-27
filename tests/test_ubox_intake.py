@@ -12,18 +12,18 @@ from ipaddress import IPv4Address
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from ucon_trailcam_smtp import cloud_api, route_state, trailcam_service, ubox_download as intake
-from ucon_trailcam_smtp.camera import CameraError, Reason, Recording, Stage, ubox_relay
-from ucon_trailcam_smtp.camera_smtp import load_profiles
-from ucon_trailcam_smtp.cloud_image import validate_original
-from ucon_trailcam_smtp.cloud_intake import init_intake
-from ucon_trailcam_smtp.download_retry import RetryPolicy
-from ucon_trailcam_smtp.event_queue import open_queue
-from ucon_trailcam_smtp.health_alerts import AlertSettings, due_notices
-from ucon_trailcam_smtp.media_retention import cleanup, parse_retention
-from ucon_trailcam_smtp.queue_download import batch_lock, store_download
-from ucon_trailcam_smtp.safe_diagnostics import DownloadMigrationError, VideoDecodeError
-from ucon_trailcam_smtp.service_download import delivery_hold
+from trailcam_smtp_bridge import cloud_api, route_state, trailcam_service, ubox_download as intake
+from trailcam_smtp_bridge.camera import CameraError, Reason, Recording, Stage, ubox_relay
+from trailcam_smtp_bridge.camera_smtp import load_profiles
+from trailcam_smtp_bridge.cloud_image import validate_original
+from trailcam_smtp_bridge.cloud_intake import init_intake
+from trailcam_smtp_bridge.download_retry import RetryPolicy
+from trailcam_smtp_bridge.event_queue import open_queue
+from trailcam_smtp_bridge.health_alerts import AlertSettings, due_notices
+from trailcam_smtp_bridge.media_retention import cleanup, parse_retention
+from trailcam_smtp_bridge.queue_download import batch_lock, store_download
+from trailcam_smtp_bridge.safe_diagnostics import DownloadMigrationError, VideoDecodeError
+from trailcam_smtp_bridge.service_download import delivery_hold
 from .test_dl04_relay import Clock
 from .test_dl04_sd import page
 from .test_multi_provider import (
@@ -124,7 +124,7 @@ class ActivityTests(unittest.TestCase):
             output.write_bytes(payload)
             return output
 
-        with patch('ucon_trailcam_smtp.queue_download.refresh', side_effect=OSError), self.assertRaises(OSError):
+        with patch('trailcam_smtp_bridge.queue_download.refresh', side_effect=OSError), self.assertRaises(OSError):
             store_download(self.queue, UBOX_KEY, 'test', T, T, self.root / 'media', write, validate_original,
                            expected=(hashlib.sha256(payload).hexdigest(), len(payload), 64, 48),
                            new_event=('{}', [('example', 'owner@example.invalid')]))
@@ -170,15 +170,15 @@ class WorkerTests(unittest.TestCase):
         self.enterContext(patch('time.time_ns', side_effect=lambda: self.now * 10**9))
         self.enterContext(patch('asyncio.sleep', side_effect=self.advance))
         self.enterContext(patch('httpx.AsyncClient'))
-        self.enterContext(patch('ucon_trailcam_smtp.ucon_auth.read_credentials',
+        self.enterContext(patch('trailcam_smtp_bridge.ucon_auth.read_credentials',
                                 side_effect=lambda interactive, provider: (provider, 'synthetic')))
-        self.enterContext(patch('ucon_trailcam_smtp.camera_smtp.read_secret_values',
+        self.enterContext(patch('trailcam_smtp_bridge.camera_smtp.read_secret_values',
                                 return_value={'SMTP_PASSWORD': 'synthetic', 'ALERT_SMTP_PASSWORD': 'synthetic'}))
         self.enterContext(patch.object(cloud_api, 'open_session', side_effect=self.open_session))
         self.enterContext(patch.object(cloud_api, 'list_devices', self.refresh))
         self.enterContext(patch.object(cloud_api, 'list_cloud_events', self.events))
-        self.enterContext(patch('ucon_trailcam_smtp.native_download.download_pending', self.native))
-        self.enterContext(patch('ucon_trailcam_smtp.mail_message.send_message', self.sent))
+        self.enterContext(patch('trailcam_smtp_bridge.native_download.download_pending', self.native))
+        self.enterContext(patch('trailcam_smtp_bridge.mail_message.send_message', self.sent))
         self.enterContext(patch.object(intake.p4p_relay, 'discover_relay_endpoints', self.directory))
         self.enterContext(patch.object(ubox_relay, 'socket', side_effect=self.link))
         self.enterContext(patch.object(ubox_relay, 'monotonic', self.clock))
@@ -254,7 +254,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.rows('SELECT baseline_active_utc,pending_active_utc,last_session_utc FROM ubox_intake'),
                          [(T+50, None, T+50)])
         msg = self.sent.call_args.args[0]
-        self.assertEqual(msg['X-Ucon-Source-Kind'], 'video-derived')
+        self.assertEqual(msg['X-Trailcam-Source-Kind'], 'video-derived')
         self.assertIn('BAT 82% | SIG 5', msg.get_body().get_content())
         self.assertEqual([a.get_content_type() for a in msg.iter_attachments()], ['image/jpeg'])
         (key, ident, state, raw), = self.rows('SELECT camera_uid,itemid,state,metadata_json FROM events')

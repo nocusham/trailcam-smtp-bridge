@@ -9,11 +9,11 @@ import unittest
 from tests.route_fixtures import seed, ROUTE
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.event_queue import open_queue
-from ucon_trailcam_smtp.history_receipts import reserve
-from ucon_trailcam_smtp.queue_download import batch_lock
-from ucon_trailcam_smtp.queue_smtp import begin_delivery
-from ucon_trailcam_smtp.trailcam_service import main
+from trailcam_smtp_bridge.event_queue import open_queue
+from trailcam_smtp_bridge.history_receipts import reserve
+from trailcam_smtp_bridge.queue_download import batch_lock
+from trailcam_smtp_bridge.queue_smtp import begin_delivery
+from trailcam_smtp_bridge.trailcam_service import main
 
 
 class ResolveCLITests(unittest.TestCase):
@@ -96,7 +96,7 @@ security = "tls"
 
     def test_listing_is_read_only_and_uses_saved_destination(self):
         before = self.queue.read_bytes()
-        with patch('ucon_trailcam_smtp.camera_smtp.read_secret_values',side_effect=AssertionError):
+        with patch('trailcam_smtp_bridge.camera_smtp.read_secret_values',side_effect=AssertionError):
             code,out,calls = self.call()
         self.assertEqual((code,calls),(0,0))
         self.assertIn(self.mid,out)

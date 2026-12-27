@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
-from ucon_trailcam_smtp.health_alerts import (AlertSettings, build_alert, dispatch_due, due_notices,
+from trailcam_smtp_bridge.health_alerts import (AlertSettings, build_alert, dispatch_due, due_notices,
                            init_health, observe, parse_alerts)
 
 
@@ -125,7 +125,7 @@ class HealthAlertTests(unittest.TestCase):
         self.assertEqual(self.dispatch(4500), (0, 0))
 
     def test_shared_pacer_defers_without_marking_alarm_attempt(self):
-        from ucon_trailcam_smtp.smtp_pacing import Pacer, NANOSECONDS
+        from trailcam_smtp_bridge.smtp_pacing import Pacer, NANOSECONDS
         now = 900
         self.check('login', 'ucon', 0, code=20005, blocked=True)
         pacer = Pacer(self.db, clock=lambda: now * NANOSECONDS)

@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from ucon_trailcam_smtp.camera.dl04_metrics import MeasuredSocket, Meter
+from trailcam_smtp_bridge.camera.dl04_metrics import MeasuredSocket, Meter
 
 
 class TrafficTests(unittest.TestCase):

@@ -7,10 +7,10 @@ from unittest.mock import patch
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
 
-from ucon_trailcam_smtp.camera_telemetry import CameraObservation
-from ucon_trailcam_smtp.cloud_image import validate_original
-from ucon_trailcam_smtp.image_footer import FooterLine, _antenna, _battery, delivery_copy, footer_line
-from ucon_trailcam_smtp.safe_diagnostics import (
+from trailcam_smtp_bridge.camera_telemetry import CameraObservation
+from trailcam_smtp_bridge.cloud_image import validate_original
+from trailcam_smtp_bridge.image_footer import FooterLine, _antenna, _battery, delivery_copy, footer_line
+from trailcam_smtp_bridge.safe_diagnostics import (
     FooterOrientationError, FooterRenderError, FooterValidationError,
 )
 
@@ -105,7 +105,7 @@ class FooterTests(unittest.TestCase):
             def blank(*args):
                 return Image.new('L', symbol(*args).size)
 
-            with patch('ucon_trailcam_smtp.image_footer.' + symbol.__name__, side_effect=blank):
+            with patch('trailcam_smtp_bridge.image_footer.' + symbol.__name__, side_effect=blank):
                 control = strip(30, 2)
             delta = ImageChops.difference(one, control).point(lambda v: 255 if v > 100 else 0)
             x, y, x1, y1 = delta.getbbox()
@@ -177,6 +177,6 @@ class FooterTests(unittest.TestCase):
         other_scene = delivery_copy(original(background='black'), EXAMPLE)[0]
         other_strip = delivery_copy(source, replace(EXAMPLE, alias='Bar'))[0]
         for invalid in (b'not a JPEG', source[0], original((639, 512))[0], other_scene, other_strip):
-            with patch('ucon_trailcam_smtp.image_footer._encode', return_value=invalid):
+            with patch('trailcam_smtp_bridge.image_footer._encode', return_value=invalid):
                 with self.assertRaises(FooterValidationError):
                     delivery_copy(source, EXAMPLE)

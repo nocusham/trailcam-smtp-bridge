@@ -16,8 +16,8 @@ import httpx
 from kcp.extension import KCP
 
 from tools import ubox_probe
-from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.camera.contracts import CameraError, Reason, Recording, Stage
+from trailcam_smtp_bridge.camera import _p4p as wire
+from trailcam_smtp_bridge.camera.contracts import CameraError, Reason, Recording, Stage
 
 
 SECRET_ACCOUNT = 'ubox-private@example.invalid'

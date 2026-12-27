@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
-from ucon_trailcam_smtp.camera import _p4p as wire
+from trailcam_smtp_bridge.camera import _p4p as wire
 
 from .dl04_evidence import write_json
 

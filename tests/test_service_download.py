@@ -2,8 +2,8 @@ import json
 import sqlite3
 import unittest
 from tests.route_fixtures import initialize, seed
-from ucon_trailcam_smtp.download_retry import init_retry, reserve, RetryPolicy
-from ucon_trailcam_smtp.service_download import plan_download, parse_batch_limit, effective_batch_limit
+from trailcam_smtp_bridge.download_retry import init_retry, reserve, RetryPolicy
+from trailcam_smtp_bridge.service_download import plan_download, parse_batch_limit, effective_batch_limit
 from types import SimpleNamespace
 
 

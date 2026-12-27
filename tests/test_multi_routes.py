@@ -14,22 +14,22 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from deploy.state_backup import BackupError, check_state
-from ucon_trailcam_smtp import automatic_receipts, history_receipts, history_send, image_footer, route_state
-from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch, warn_paused, warn_plaintext
-from ucon_trailcam_smtp.cloud_image import validate_original
-from ucon_trailcam_smtp.cloud_intake import init_intake
-from ucon_trailcam_smtp.event_queue import QueueError, ingest_diagnostic_events, ingest_events, open_queue
-from ucon_trailcam_smtp.mail_message import build_message, load_original
-from ucon_trailcam_smtp.media_retention import (
+from trailcam_smtp_bridge import automatic_receipts, history_receipts, history_send, image_footer, route_state
+from trailcam_smtp_bridge.camera_smtp import load_profiles, route_batch, warn_paused, warn_plaintext
+from trailcam_smtp_bridge.cloud_image import validate_original
+from trailcam_smtp_bridge.cloud_intake import init_intake
+from trailcam_smtp_bridge.event_queue import QueueError, ingest_diagnostic_events, ingest_events, open_queue
+from trailcam_smtp_bridge.mail_message import build_message, load_original
+from trailcam_smtp_bridge.media_retention import (
     Retention, cleanup, discard_expired_retry, expire_pending, prune_metadata, reconcile_originals,
 )
-from ucon_trailcam_smtp.queue_download import store_download
-from ucon_trailcam_smtp.queue_smtp import DeliveryError
-from ucon_trailcam_smtp.service_download import plan_download
-from ucon_trailcam_smtp.smtp_pacing import Pacer, NANOSECONDS
-from ucon_trailcam_smtp.smtp_size import effective_limit, remember_limit
-from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
-from ucon_trailcam_smtp.trailcam_service import main
+from trailcam_smtp_bridge.queue_download import store_download
+from trailcam_smtp_bridge.queue_smtp import DeliveryError
+from trailcam_smtp_bridge.service_download import plan_download
+from trailcam_smtp_bridge.smtp_pacing import Pacer, NANOSECONDS
+from trailcam_smtp_bridge.smtp_size import effective_limit, remember_limit
+from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure
+from trailcam_smtp_bridge.trailcam_service import main
 
 DAY = 86400
 UID = 'fixture-camera'
@@ -336,12 +336,12 @@ class MultiRouteTests(unittest.TestCase):
             self.now += value
         log = StringIO()
         with (redirect_stdout(log), patch('httpx.AsyncClient'),
-              patch('ucon_trailcam_smtp.local_credentials.read_secret_values', return_value=secrets or {}),
-              patch('ucon_trailcam_smtp.ucon_auth.read_credentials', return_value=('fixture','fixture')) as login,
-              patch('ucon_trailcam_smtp.cloud_api.discover_devices', return_value=({}, [{'device_uid':UID}])),
-              patch('ucon_trailcam_smtp.cloud_api.list_cloud_events', return_value={'items':[]}),
-              patch('ucon_trailcam_smtp.mail_message.send_message', self.mail),
-              patch('ucon_trailcam_smtp.native_download.read_native', side_effect=AssertionError('unexpected read')) as native,
+              patch('trailcam_smtp_bridge.local_credentials.read_secret_values', return_value=secrets or {}),
+              patch('trailcam_smtp_bridge.ucon_auth.read_credentials', return_value=('fixture','fixture')) as login,
+              patch('trailcam_smtp_bridge.cloud_api.discover_devices', return_value=({}, [{'device_uid':UID}])),
+              patch('trailcam_smtp_bridge.cloud_api.list_cloud_events', return_value={'items':[]}),
+              patch('trailcam_smtp_bridge.mail_message.send_message', self.mail),
+              patch('trailcam_smtp_bridge.native_download.read_native', side_effect=AssertionError('unexpected read')) as native,
               patch('time.time_ns', side_effect=lambda: (advance(31) or self.now*NANOSECONDS))):
             result = main(['history','--config',str(self.config),'--queue-db',str(self.queue),
                            '--camera','fixture','--from','2026-01-01','--to','2026-01-01','--tz','UTC',

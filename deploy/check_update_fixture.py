@@ -14,13 +14,13 @@ from deploy.config_compatibility import check_config
 from deploy.state_backup import verify_backup
 from deploy.program_backup import verify_program, read_info, check_artifact
 from deploy.backup_rotation import verified_group
-from ucon_trailcam_smtp.event_queue import open_queue
-from ucon_trailcam_smtp import route_state
-from ucon_trailcam_smtp.history_receipts import snapshot
-from ucon_trailcam_smtp.cloud_intake import init_intake
-from ucon_trailcam_smtp.camera_telemetry import init_telemetry
-from ucon_trailcam_smtp.download_retry import init_retry
-from ucon_trailcam_smtp.queue_download import batch_lock
+from trailcam_smtp_bridge.event_queue import open_queue
+from trailcam_smtp_bridge import route_state
+from trailcam_smtp_bridge.history_receipts import snapshot
+from trailcam_smtp_bridge.cloud_intake import init_intake
+from trailcam_smtp_bridge.camera_telemetry import init_telemetry
+from trailcam_smtp_bridge.download_retry import init_retry
+from trailcam_smtp_bridge.queue_download import batch_lock
 from PIL import Image
 
 
@@ -103,11 +103,11 @@ def receipts(path):
 
 
 def verify(root,group,old,new,old_sha,new_sha):
-    import ucon_trailcam_smtp as package
+    import trailcam_smtp_bridge as package
     check_environment(root)
     assert Path(sys.prefix) == root/'.venv'
     assert Path(package.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
-    assert metadata.version('ucon-trailcam-smtp') == '0.0.0.dev0'
+    assert metadata.version('trailcam-smtp-bridge') == '0.0.0.dev0'
     info = read_info(root/'install-info.json')[1]
     assert (info['source_commit'],info['bundle_sha256'],info['directory']) == (new,new_sha,str(root))
     check_artifact(root/'artifacts/current.zip',info)
@@ -149,8 +149,8 @@ def append_next(root, step):
 
 
 def check_holds(db):
-    from ucon_trailcam_smtp.automatic_receipts import list_uncertain
-    from ucon_trailcam_smtp.history_receipts import camera_uncertain
+    from trailcam_smtp_bridge.automatic_receipts import list_uncertain
+    from trailcam_smtp_bridge.history_receipts import camera_uncertain
     assert camera_uncertain(db, 'ucon:held') and not camera_uncertain(db, 'ucon:fixture')
     group, = list_uncertain(db, 'ucon:held')
     assert (group.message_id, group.started_utc, group.items) == (
@@ -167,12 +167,12 @@ def expected_receipts(step):
 
 
 def verify_rollback(root,group,old,new,old_sha,new_sha,step):
-    import ucon_trailcam_smtp as package
+    import trailcam_smtp_bridge as package
     check_environment(root)
     assert step in (1,2,3)
     assert Path(sys.prefix) == root/'.venv'
     assert Path(package.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
-    assert metadata.version('ucon-trailcam-smtp') == '0.0.0.dev0'
+    assert metadata.version('trailcam-smtp-bridge') == '0.0.0.dev0'
     info = read_info(root/'install-info.json')[1]
     assert (info['source_commit'],info['bundle_sha256'],info['directory']) == (new,new_sha,str(root))
     check_artifact(root/'artifacts/current.zip',info)
@@ -218,7 +218,7 @@ if __name__ == '__main__':
     action = sys.argv[1]
     root = Path(sys.argv[2]).resolve(strict=True)
     # Only the exact disposable installation produced by check-update.sh.
-    assert root.name == 'install with spaces' and root.parent.name.startswith('ucon-update-check.')
+    assert root.name == 'install with spaces' and root.parent.name.startswith('trailcam-update-check.')
     if action == 'seed':
         seed(root)
     elif action == 'later':

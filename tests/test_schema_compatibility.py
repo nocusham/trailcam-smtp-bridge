@@ -7,10 +7,10 @@ import unittest
 
 from deploy.schema_compatibility import DDL, REQUIRED, check_schema, check_backup_schema
 from deploy.state_backup import BackupError, check_routes, create_backup, rehearse, verify_backup
-from ucon_trailcam_smtp.event_queue import open_queue
-from ucon_trailcam_smtp.cloud_intake import init_intake
-from ucon_trailcam_smtp.camera_telemetry import init_telemetry
-from ucon_trailcam_smtp.download_retry import init_retry
+from trailcam_smtp_bridge.event_queue import open_queue
+from trailcam_smtp_bridge.cloud_intake import init_intake
+from trailcam_smtp_bridge.camera_telemetry import init_telemetry
+from trailcam_smtp_bridge.download_retry import init_retry
 
 
 class SchemaCompatibilityTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
         init_retry(self.db)
 
     def test_contract_matches_all_literal_runtime_ddl(self):
-        package = Path(__file__).resolve().parents[1] / 'src/ucon_trailcam_smtp'
+        package = Path(__file__).resolve().parents[1] / 'src/trailcam_smtp_bridge'
         definitions = {}
         for path in sorted(package.glob('*.py')):
             for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
@@ -71,7 +71,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
         self.assertEqual(check_schema(self.db)['tables'], 24)
 
     def test_legacy_versions_are_rejected_by_both_readers(self):
-        from ucon_trailcam_smtp.queue_schema import validate
+        from trailcam_smtp_bridge.queue_schema import validate
         for version in (0, 2, 3):
             with self.subTest(version=version):
                 self.db.execute(f'PRAGMA user_version={version}')

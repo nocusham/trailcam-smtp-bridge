@@ -9,9 +9,9 @@ from cloud_probe import query_events, summarize, ApiError, describe_fields, prin
 from contextlib import redirect_stdout
 from io import StringIO
 
-from ucon_trailcam_smtp.cloud_watch import watch
-from ucon_trailcam_smtp.event_queue import open_queue
-from ucon_trailcam_smtp.queue_download import batch_lock
+from trailcam_smtp_bridge.cloud_watch import watch
+from trailcam_smtp_bridge.event_queue import open_queue
+from trailcam_smtp_bridge.queue_download import batch_lock
 
 
 def hold_queue(path, locked, release):
@@ -79,7 +79,7 @@ class CloudProbeTests(unittest.IsolatedAsyncioTestCase):
                 await query_events(client, 'test@example.invalid', 'secret', 0, 1, 2)
 
     async def test_transport_failure_has_safe_category(self):
-        from ucon_trailcam_smtp.safe_diagnostics import cloud_fields
+        from trailcam_smtp_bridge.safe_diagnostics import cloud_fields
         def respond(request):
             raise httpx.ReadTimeout('private URL?token=secret', request=request)
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
@@ -89,7 +89,7 @@ class CloudProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('secret', str(caught.exception))
 
     async def test_invalid_json_has_safe_category(self):
-        from ucon_trailcam_smtp.safe_diagnostics import cloud_fields
+        from trailcam_smtp_bridge.safe_diagnostics import cloud_fields
         async with httpx.AsyncClient(transport=httpx.MockTransport(
                 lambda _: httpx.Response(200, text='private response'))) as client:
             with self.assertRaises(ApiError) as caught:

@@ -11,9 +11,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from ucon_trailcam_smtp.camera import CameraError, Original, Reason, Recording, Stage
-from ucon_trailcam_smtp.camera.dl04 import match_photo
-from ucon_trailcam_smtp.history_download import export_history
+from trailcam_smtp_bridge.camera import CameraError, Original, Reason, Recording, Stage
+from trailcam_smtp_bridge.camera.dl04 import match_photo
+from trailcam_smtp_bridge.history_download import export_history
 
 
 class HistoryDownloadTests(unittest.TestCase):

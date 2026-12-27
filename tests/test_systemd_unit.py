@@ -40,14 +40,15 @@ class SystemdUnitTests(unittest.TestCase):
 
     def test_user_unit_defaults_are_discovery_only(self):
         unit = render(self.root,'user')
+        self.assertIn('Description=Trail camera SMTP bridge\n',unit)
         self.assertIn('WantedBy=default.target',unit)
         self.assertNotIn('User=',unit)
         self.assertIn('WorkingDirectory='+str(self.root)+'\n',unit)
         self.assertIn(f'ConditionPathExists=!{self.root}/.maintenance-in-progress\n', unit)
         self.assertIn(f'ConditionPathExists=!{self.root}/.maintenance-in-progress.pending\n', unit)
         self.assertIn(f'ConditionPathExists={self.marker}\n', unit)
-        self.assertIn('ExecStart="'+str(self.root/'.venv/bin/python')+'" -I -u',unit)
-        self.assertIn('Environment="UCON_SECRETS_FILE='+str(self.root/'config/.env')+'"',unit)
+        self.assertIn('ExecStart="'+str(self.root/'.venv/bin/python')+'" -I -u -m trailcam_smtp_bridge.trailcam_service ',unit)
+        self.assertIn('Environment="TRAILCAM_SECRETS_FILE='+str(self.root/'config/.env')+'"',unit)
         self.assertIn('--queue-db "'+str(self.root/'data/events.sqlite3')+'"',unit)
         self.assertIn('StandardOutput=journal',unit)
         self.assertIn('StandardError=journal',unit)

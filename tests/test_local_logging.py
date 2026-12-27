@@ -10,8 +10,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.local_logging import LocalLog, local_logging, parse_logging, LogSettings
-from ucon_trailcam_smtp.trailcam_service import main
+from trailcam_smtp_bridge.local_logging import LocalLog, local_logging, parse_logging, LogSettings
+from trailcam_smtp_bridge.trailcam_service import main
 
 
 class LocalLogTests(unittest.TestCase):
@@ -108,7 +108,7 @@ class LocalLogTests(unittest.TestCase):
             print('Service cycle 1')
             raise RuntimeError('PRIVATE-ERROR')
         with (contextlib.redirect_stdout(out),contextlib.redirect_stderr(err),
-              patch('ucon_trailcam_smtp.trailcam_service.run',side_effect=fail)):
+              patch('trailcam_smtp_bridge.trailcam_service.run',side_effect=fail)):
             self.assertEqual(main(['--config',str(self.config),'--queue-db','unused',
                                    '--log-file',str(self.path)]),1)
         self.assertIn('Service stopped;',self.path.read_text())
@@ -117,7 +117,7 @@ class LocalLogTests(unittest.TestCase):
     def test_invalid_log_prevents_service_run(self):
         self.root.chmod(0o755)
         with (contextlib.redirect_stderr(io.StringIO()),
-              patch('ucon_trailcam_smtp.trailcam_service.run') as run):
+              patch('trailcam_smtp_bridge.trailcam_service.run') as run):
             self.assertEqual(main(['--config',str(self.config),'--queue-db','unused',
                                    '--log-file',str(self.path)]),1)
             run.assert_not_called()
@@ -179,7 +179,7 @@ class LocalLogTests(unittest.TestCase):
             print('new cycle')
             return 0
         with (contextlib.redirect_stdout(io.StringIO()),
-              patch('ucon_trailcam_smtp.trailcam_service.run',side_effect=emit)):
+              patch('trailcam_smtp_bridge.trailcam_service.run',side_effect=emit)):
             self.assertEqual(main(['--config',str(self.config),'--queue-db','unused',
                                    '--log-file',str(self.path)]),0)
         self.assertIn('new cycle',self.path.read_text())
@@ -189,7 +189,7 @@ class LocalLogTests(unittest.TestCase):
     def test_invalid_config_blocks_even_console_mode(self):
         self.config.write_text('[logging]\nbackups=true\n')
         with (contextlib.redirect_stderr(io.StringIO()) as err,
-              patch('ucon_trailcam_smtp.trailcam_service.run') as run):
+              patch('trailcam_smtp_bridge.trailcam_service.run') as run):
             self.assertEqual(main(['--config',str(self.config),'--queue-db','unused']),1)
             run.assert_not_called()
         self.assertIn('invalid or unreadable configuration',err.getvalue())

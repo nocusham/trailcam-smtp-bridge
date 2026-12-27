@@ -71,7 +71,7 @@ Use a clean checkout with at least two schema-4 commits, a non-root Linux user a
 set -eu
 umask 077
 test -x "$REF_PY"
-OLD=$(git log --reverse -S 'SCHEMA_VERSION = 4' --format=%H -- src/ucon_trailcam_smtp/queue_schema.py | head -n 1)
+OLD=$(git log --reverse -S 'SCHEMA_VERSION = 4' --format=%H -- src/trailcam_smtp_bridge/queue_schema.py | head -n 1)
 NEW=$(git rev-parse HEAD)
 test "$OLD" != "$NEW"
 test -z "$(git status --porcelain)"

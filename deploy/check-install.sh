@@ -11,7 +11,7 @@ REF_PY="${1:?Usage: bash deploy/check-install.sh /absolute/path/to/reference/pyt
 MODE="${2:-}"
 [[ "$#" -le 2 && ( -z "$MODE" || "$MODE" == --systemd-user || "$MODE" == --systemd-system-prepare ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-install-check.XXXXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/trailcam-install-check.XXXXXXXX")"
 WORK="$(cd -- "$WORK" && pwd -P)"
 # Preserve only this disposable workspace on failure, for inspection.
 finish() {
@@ -28,7 +28,7 @@ trap finish EXIT
 export PYTHONDONTWRITEBYTECODE=1
 export PIP_DISABLE_PIP_VERSION_CHECK=1
 export PIP_CONFIG_FILE=/dev/null
-unset PYTHONPATH PYTHONHOME VIRTUAL_ENV UCON_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER PIP_REQUIRE_VIRTUALENV
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV TRAILCAM_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER PIP_REQUIRE_VIRTUALENV
 
 echo "=== Committed source ==="
 COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
@@ -81,8 +81,8 @@ import pkgutil
 import stat
 import sys
 import zipfile
-import ucon_trailcam_smtp as package
-from ucon_trailcam_smtp.local_credentials import _default_secret_path, read_secret_values
+import trailcam_smtp_bridge as package
+from trailcam_smtp_bridge.local_credentials import _default_secret_path, read_secret_values
 
 target, source = map(Path, sys.argv[1:3])
 commit, digest = sys.argv[3:5]
@@ -107,7 +107,7 @@ assert info['directory'] == str(target)
 artifact = target/'artifacts/current.zip'
 assert artifact.stat().st_mode & 0o777 == 0o600
 assert hashlib.sha256(artifact.read_bytes()).hexdigest() == digest
-assert info['project_version'] == metadata.version('ucon-trailcam-smtp')
+assert info['project_version'] == metadata.version('trailcam-smtp-bridge')
 assert not (target/'.install-info.pending').exists()
 assert Path(sys.prefix) == target/'.venv' and sys.prefix != sys.base_prefix
 path = Path(package.__file__).resolve()
@@ -128,12 +128,12 @@ for module in modules:
 print(f'Installed layout, permissions, metadata, empty credentials and {len(modules)} module imports OK.')
 PY
     "$PY" -I -m pip --isolated check
-    "$TARGET/.venv/bin/ucon-trailcam-smtp" --help > "$WORK/help.txt"
+    "$TARGET/.venv/bin/trailcam-smtp-bridge" --help > "$WORK/help.txt"
     grep -q -- '--config' "$WORK/help.txt"
     grep -q -- '--queue-db' "$WORK/help.txt"
-    "$TARGET/.venv/bin/ucon-trailcam-smtp" history --help > "$WORK/history-help.txt"
+    "$TARGET/.venv/bin/trailcam-smtp-bridge" history --help > "$WORK/history-help.txt"
     grep -q -- '--batch-limit' "$WORK/history-help.txt"
-    "$TARGET/.venv/bin/ucon-trailcam-smtp" resolve --help > "$WORK/resolve-help.txt"
+    "$TARGET/.venv/bin/trailcam-smtp-bridge" resolve --help > "$WORK/resolve-help.txt"
     grep -q -- '--message-id' "$WORK/resolve-help.txt"
 )
 
@@ -174,8 +174,8 @@ from pathlib import Path
 import os
 import sys
 import tomllib
-from ucon_trailcam_smtp.camera_smtp import load_profiles
-from ucon_trailcam_smtp.local_logging import LogSettings, local_logging, parse_logging
+from trailcam_smtp_bridge.camera_smtp import load_profiles
+from trailcam_smtp_bridge.local_logging import LogSettings, local_logging, parse_logging
 
 target, work = map(Path, sys.argv[1:])
 config = target/'config/config.toml'

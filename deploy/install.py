@@ -65,7 +65,7 @@ def write_private(path, data):
 
 def run_command(argv, *, cwd):
     env = dict(os.environ)
-    for key in ('PYTHONPATH','PYTHONHOME','VIRTUAL_ENV','UCON_SECRETS_FILE',
+    for key in ('PYTHONPATH','PYTHONHOME','VIRTUAL_ENV','TRAILCAM_SECRETS_FILE',
                 'PIP_TARGET','PIP_PREFIX','PIP_USER','PIP_REQUIRE_VIRTUALENV'):
         env.pop(key,None)
     env['PYTHONDONTWRITEBYTECODE'] = '1'
@@ -85,11 +85,11 @@ def build_runtime(target, work, *, runner=run_command):
     code = """from importlib.metadata import version
 from pathlib import Path
 import sys
-import ucon_trailcam_smtp as package
-from ucon_trailcam_smtp.local_credentials import _default_secret_path
+import trailcam_smtp_bridge as package
+from trailcam_smtp_bridge.local_credentials import _default_secret_path
 assert sys.prefix != sys.base_prefix
 assert Path(package.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
-assert version('ucon-trailcam-smtp') == '0.0.0.dev0'
+assert version('trailcam-smtp-bridge') == '0.0.0.dev0'
 assert _default_secret_path() is None
 for line in Path(sys.argv[1]).read_text().splitlines():
     if line.strip() and not line.startswith('#'):
@@ -97,7 +97,7 @@ for line in Path(sys.argv[1]).read_text().splitlines():
         assert version(name) == expected, name
 """
     runner([py,'-I','-c',code,work/REQUIREMENTS],cwd=work)
-    runner([target/'.venv/bin/ucon-trailcam-smtp','--help'],cwd=work)
+    runner([target/'.venv/bin/trailcam-smtp-bridge','--help'],cwd=work)
 
 
 def install(bundle, target, commit, digest, *, runner=run_command):
@@ -108,7 +108,7 @@ def install(bundle, target, commit, digest, *, runner=run_command):
     target = target_path(target)
     previous_umask = os.umask(0o077)
     try:
-        with tempfile.TemporaryDirectory(prefix='ucon-install-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='trailcam-install-') as tmp:
             work = Path(tmp)
             snapshot = work/'bundle.zip'
             manifest = copy_verified(bundle,snapshot,digest,commit)
@@ -148,7 +148,7 @@ def main(argv=None):
     parser.add_argument('--bundle',required=True,type=Path)
     parser.add_argument('--commit',required=True)
     parser.add_argument('--sha256',required=True,help='Trusted full bundle SHA-256')
-    parser.add_argument('--directory',type=Path,default=Path.home()/'ucon-trailcam-smtp')
+    parser.add_argument('--directory',type=Path,default=Path.home()/'trailcam-smtp-bridge')
     args = parser.parse_args(argv)
     try:
         info = install(args.bundle,args.directory,args.commit,args.sha256)

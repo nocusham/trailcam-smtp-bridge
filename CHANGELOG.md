@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
+
+### Trailcam SMTP Bridge ([#73](https://github.com/nocusham/ucon-trailcam-smtp/issues/73))
+
+- The distribution and command are now `trailcam-smtp-bridge`. Import `trailcam_smtp_bridge` in Python. The default installation directory is `~/trailcam-smtp-bridge`.
+- Set `TRAILCAM_SECRETS_FILE` in place of `UCON_SECRETS_FILE` and regenerate systemd units. The old variable is ignored. Provider credentials and schema-4 camera keys are unchanged.
+- Mail subjects now start with `Wildkamera`. Filters for video-derived JPEGs should match `X-Trailcam-Source-Kind: video-derived`.
 
 ### DL04 multi-route acceptance
 

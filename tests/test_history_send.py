@@ -8,15 +8,15 @@ from tests.route_fixtures import seed, initialize
 from pathlib import Path
 from unittest.mock import Mock, patch
 from PIL import Image
-from ucon_trailcam_smtp import history_send
-from ucon_trailcam_smtp.camera_smtp import Destination
-from ucon_trailcam_smtp.camera_telemetry import record_history
-from ucon_trailcam_smtp.history_send import send_export,preflight,eligible
-from ucon_trailcam_smtp.history_receipts import camera_uncertain
-from ucon_trailcam_smtp.smtp_pacing import Pacer,NANOSECONDS
-from ucon_trailcam_smtp.smtp_size import message_bytes
-from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit
-from ucon_trailcam_smtp.smtp_retry import retry_due
+from trailcam_smtp_bridge import history_send
+from trailcam_smtp_bridge.camera_smtp import Destination
+from trailcam_smtp_bridge.camera_telemetry import record_history
+from trailcam_smtp_bridge.history_send import send_export,preflight,eligible
+from trailcam_smtp_bridge.history_receipts import camera_uncertain
+from trailcam_smtp_bridge.smtp_pacing import Pacer,NANOSECONDS
+from trailcam_smtp_bridge.smtp_size import message_bytes
+from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure, SMTPSizeLimit
+from trailcam_smtp_bridge.smtp_retry import retry_due
 
 
 class HistorySendTests(unittest.TestCase):
@@ -75,7 +75,7 @@ class HistorySendTests(unittest.TestCase):
         for item, when, call in zip(('a', 'b'), ('00:01:40', '00:03:20'), self.send.call_args_list):
             message = call.args[0]
             body = message.get_body(preferencelist=('plain',)).get_content()
-            self.assertEqual(message['Subject'], f'UCON fixture - 01.01.1970 {when} UTC')
+            self.assertEqual(message['Subject'], f'Wildkamera fixture - 01.01.1970 {when} UTC')
             self.assertIn('Kameraprofil: fixture\n', body)
             self.assertIn(f'Aufnahme (UBIA): 01.01.1970, {when} UTC\n', body)
             self.assertIn('Empfang: UBIA-Signalwert 0 · Stand 01.01.1970, 00:16:40 UTC\n', body)

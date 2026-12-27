@@ -5,8 +5,8 @@ import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.h4_transport import kcp_segments
+from trailcam_smtp_bridge.camera import _p4p as wire
+from trailcam_smtp_bridge.h4_transport import kcp_segments
 
 from . import dl04_pcap as pcap
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 from deploy.uninstall import uninstall, main
 from deploy.state_backup import BackupError
 from deploy.systemd_unit import installation
-from ucon_trailcam_smtp.queue_download import batch_lock
+from trailcam_smtp_bridge.queue_download import batch_lock
 from tests import test_program_backup
 
 

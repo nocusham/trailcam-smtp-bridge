@@ -4,7 +4,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from ucon_trailcam_smtp.event_match import match_events, queued_times
+from trailcam_smtp_bridge.event_match import match_events, queued_times
 
 
 def photo(t, kind=4, length=65535):

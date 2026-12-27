@@ -7,7 +7,7 @@ import zipfile
 
 
 def check(wheel, source):
-    package = 'ucon_trailcam_smtp'
+    package = 'trailcam_smtp_bridge'
     expected = {p.relative_to(source).as_posix(): p
                 for p in (source / package).rglob('*.py')}
     if not expected:
@@ -31,7 +31,7 @@ def check(wheel, source):
             if archive.read(name) != path.read_bytes():
                 raise ValueError('Wheel runtime differs from source: ' + name)
         info = BytesParser().parsebytes(archive.read(metadata[0]))
-        if info['Name'] != 'ucon-trailcam-smtp' or info['Version'] != '0.0.0.dev0':
+        if info['Name'] != 'trailcam-smtp-bridge' or info['Version'] != '0.0.0.dev0':
             raise ValueError('Unexpected development wheel metadata')
         project = tomllib.loads((source.parent / 'pyproject.toml').read_text(encoding='utf-8'))['project']
         declared = sorted(pin.lower() for pin in project['dependencies'])
@@ -43,7 +43,7 @@ def check(wheel, source):
             raise ValueError('Incomplete wheel metadata')
         if not {prefix + 'licenses/LICENSE', prefix + 'LICENSE'} & set(names):
             raise ValueError('Project license is missing')
-        if b'ucon_trailcam_smtp.trailcam_service:main' not in archive.read(prefix + 'entry_points.txt'):
+        if b'trailcam_smtp_bridge.trailcam_service:main' not in archive.read(prefix + 'entry_points.txt'):
             raise ValueError('Missing service entrypoint')
     print(f'Wheel contents OK: {len(expected)} runtime Python files, project metadata and license only')
 

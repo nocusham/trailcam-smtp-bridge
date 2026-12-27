@@ -2,11 +2,11 @@ import sqlite3
 import tempfile
 import unittest
 from tests.route_fixtures import initialize, ingest, seed
-from ucon_trailcam_smtp.event_queue import open_queue
+from trailcam_smtp_bridge.event_queue import open_queue
 from pathlib import Path
 
-from ucon_trailcam_smtp.cloud_intake import Intake, init_intake, login_blocked, resume_login, window
-from ucon_trailcam_smtp.health_alerts import AlertSettings, due_notices
+from trailcam_smtp_bridge.cloud_intake import Intake, init_intake, login_blocked, resume_login, window
+from trailcam_smtp_bridge.health_alerts import AlertSettings, due_notices
 
 
 class ApiError(Exception):

@@ -5,11 +5,11 @@ from dataclasses import asdict
 from ipaddress import IPv4Address
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.camera import CameraError, Device, ReadSession, Reason, Stage
-from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.camera import dl04_relay as relay
-from ucon_trailcam_smtp.camera import p4p_relay
-from ucon_trailcam_smtp.camera.dl04_metrics import MeasuredSocket, Meter
+from trailcam_smtp_bridge.camera import CameraError, Device, ReadSession, Reason, Stage
+from trailcam_smtp_bridge.camera import _p4p as wire
+from trailcam_smtp_bridge.camera import dl04_relay as relay
+from trailcam_smtp_bridge.camera import p4p_relay
+from trailcam_smtp_bridge.camera.dl04_metrics import MeasuredSocket, Meter
 
 from .test_dl04_discovery import reply as directory_reply
 from .test_dl04_relay import ADDRESS, CONV, PASSWORD, UID, Clock, MemoryRelay, wake_reply

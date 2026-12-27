@@ -1,10 +1,10 @@
 import sqlite3
 import unittest
-from ucon_trailcam_smtp.camera_telemetry import (
+from trailcam_smtp_bridge.camera_telemetry import (
     CameraObservation, camera_observation, fresh_scopes, init_telemetry,
     latest_camera_observation, prune_history, record_history, record_snapshot,
 )
-from ucon_trailcam_smtp.health_alerts import AlertSettings, due_notices, build_alert
+from trailcam_smtp_bridge.health_alerts import AlertSettings, due_notices, build_alert
 
 
 class TelemetryTests(unittest.TestCase):
@@ -151,7 +151,7 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT battery FROM camera_telemetry').fetchone(),(99,))
 
     def test_history_config_and_missing_table(self):
-        from ucon_trailcam_smtp.media_retention import parse_retention
+        from trailcam_smtp_bridge.media_retention import parse_retention
         self.assertEqual(parse_retention(None).telemetry_days,90)
         self.assertEqual(parse_retention({'telemetry_days':7}).telemetry_days,7)
         for v in (True,0,3651,'90'):

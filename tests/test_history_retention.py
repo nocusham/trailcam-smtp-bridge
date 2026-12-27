@@ -9,9 +9,9 @@ from tests.route_fixtures import seed, initialize, ROUTE, ADDRESS, snapshot
 from pathlib import Path
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.history_receipts import reserve, finish, protected
-from ucon_trailcam_smtp.media_retention import cleanup, prune_metadata, parse_retention
-from ucon_trailcam_smtp.history import local_events
+from trailcam_smtp_bridge.history_receipts import reserve, finish, protected
+from trailcam_smtp_bridge.media_retention import cleanup, prune_metadata, parse_retention
+from trailcam_smtp_bridge.history import local_events
 
 DAY=86400
 
@@ -116,7 +116,7 @@ class HistoryRetentionTests(unittest.TestCase):
 
     def test_interrupted_unlink_reconciles(self):
         a=self.add('a',100,self.now-100*DAY)
-        with patch('ucon_trailcam_smtp.media_retention.finish_cleanup',side_effect=sqlite3.OperationalError):
+        with patch('trailcam_smtp_bridge.media_retention.finish_cleanup',side_effect=sqlite3.OperationalError):
             with self.assertRaises(sqlite3.OperationalError):
                 self.clean()
         self.assertFalse(a.exists())

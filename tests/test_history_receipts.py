@@ -3,11 +3,11 @@ import json
 import sqlite3
 import unittest
 from tests.route_fixtures import seed, initialize, ROUTE, ADDRESS
-from ucon_trailcam_smtp.history_receipts import reserve,finish,rollback_unsent,protected,camera_uncertain
-from ucon_trailcam_smtp.history import local_events
-from ucon_trailcam_smtp.queue_smtp import ready_rows,begin_delivery,DeliveryError
-from ucon_trailcam_smtp.download_retry import init_retry,due_ids
-from ucon_trailcam_smtp.media_retention import expire_pending
+from trailcam_smtp_bridge.history_receipts import reserve,finish,rollback_unsent,protected,camera_uncertain
+from trailcam_smtp_bridge.history import local_events
+from trailcam_smtp_bridge.queue_smtp import ready_rows,begin_delivery,DeliveryError
+from trailcam_smtp_bridge.download_retry import init_retry,due_ids
+from trailcam_smtp_bridge.media_retention import expire_pending
 
 
 class HistoryReceiptTests(unittest.TestCase):

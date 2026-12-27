@@ -4,7 +4,7 @@ import unittest
 from ipaddress import IPv4Address
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.camera import (
+from trailcam_smtp_bridge.camera import (
     CameraError,
     Device,
     ReadSession,
@@ -12,9 +12,9 @@ from ucon_trailcam_smtp.camera import (
     Recording,
     Stage,
 )
-from ucon_trailcam_smtp.camera import dl04_relay as relay
-from ucon_trailcam_smtp.camera import dl04_sd as sd
-from ucon_trailcam_smtp.camera.dl04 import match_photo
+from trailcam_smtp_bridge.camera import dl04_relay as relay
+from trailcam_smtp_bridge.camera import dl04_sd as sd
+from trailcam_smtp_bridge.camera.dl04 import match_photo
 
 from .test_dl04_relay import (
     ADDRESS,

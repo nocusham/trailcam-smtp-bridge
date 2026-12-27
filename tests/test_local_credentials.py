@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.local_credentials import CredentialError, read_secret_values
-from ucon_trailcam_smtp.ucon_auth import read_credentials
+from trailcam_smtp_bridge.local_credentials import CredentialError, read_secret_values
+from trailcam_smtp_bridge.ucon_auth import read_credentials
 
 
 class LocalCredentialsTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class LocalCredentialsTests(unittest.TestCase):
             read_secret_values({}, path=self.path)
         self.path.unlink()
         with self.assertRaises(CredentialError):
-            read_secret_values({'UCON_SECRETS_FILE': str(self.path)})
+            read_secret_values({'TRAILCAM_SECRETS_FILE': str(self.path)})
 
     def test_reject_bad_lines_without_disclosing_secret(self):
         for bad in ('export PASS=private', 'PASS=private\nPASS=other', 'PASS=private\x00'):
@@ -53,11 +53,18 @@ class LocalCredentialsTests(unittest.TestCase):
 
     def test_ucon_reads_file_without_prompt(self):
         self.write('UCON_ACCOUNT=local@example.invalid\nUCON_PASSWORD=local-secret\n')
-        with patch.dict(os.environ, {'UCON_SECRETS_FILE': str(self.path)}, clear=True):
+        with patch.dict(os.environ, {'TRAILCAM_SECRETS_FILE': str(self.path)}, clear=True):
             self.assertEqual(read_credentials(interactive=False), ('local@example.invalid', 'local-secret'))
 
+    def test_legacy_secrets_path_is_ignored(self):
+        self.write('FILE_ONLY=unexpected\n')
+        legacy_key = 'TRAILCAM_SECRETS_FILE'.replace('TRAILCAM_', 'UCON_')
+        with patch('trailcam_smtp_bridge.local_credentials._default_secret_path', return_value=None):
+            values = read_secret_values({legacy_key: str(self.path)})
+        self.assertNotIn('FILE_ONLY', values)
+
     def test_no_prompt_if_noninteractive(self):
-        with patch('ucon_trailcam_smtp.ucon_auth.read_secret_values', return_value={}), patch('builtins.input') as prompt:
+        with patch('trailcam_smtp_bridge.ucon_auth.read_secret_values', return_value={}), patch('builtins.input') as prompt:
             with self.assertRaises(ValueError):
                 read_credentials(interactive=False)
             prompt.assert_not_called()

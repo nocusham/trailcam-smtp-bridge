@@ -95,7 +95,7 @@ def render(directory, mode, *, user=None, download=False, send=False, send_alert
     if uid == 0:
         raise ValueError('Root runtime forbidden')
     root = installation(directory,uid)
-    args = [quote(root/'.venv/bin/python'), '-I', '-u', '-m', 'ucon_trailcam_smtp.trailcam_service',
+    args = [quote(root/'.venv/bin/python'), '-I', '-u', '-m', 'trailcam_smtp_bridge.trailcam_service',
             '--config',quote(root/'config/config.toml'), '--queue-db',quote(root/'data/events.sqlite3'),
             '--output-dir',quote(root/'media'), '--loop','--interval',str(interval)]
     for enabled,flag in ((download,'--download'),(send,'--send'),(send_alerts,'--send-alerts')):
@@ -103,7 +103,7 @@ def render(directory, mode, *, user=None, download=False, send=False, send_alert
             args.append(flag)
     return (
         '# Development template; review before installing. No automatic activation.\n'
-        '[Unit]\nDescription=Ucon trail camera SMTP bridge\n'
+        '[Unit]\nDescription=Trail camera SMTP bridge\n'
         + ordering +
         f'ConditionPathExists=!{root/MARKER}\n'
         f'ConditionPathExists=!{root/PENDING}\n'
@@ -111,7 +111,7 @@ def render(directory, mode, *, user=None, download=False, send=False, send_alert
         'StartLimitIntervalSec=600\nStartLimitBurst=3\n'
         '\n[Service]\nType=simple\n' + account_line +
         f'WorkingDirectory={root}\n'
-        f'Environment={quote("UCON_SECRETS_FILE="+str(root/"config/.env"))}\n'
+        f'Environment={quote("TRAILCAM_SECRETS_FILE="+str(root/"config/.env"))}\n'
         'UMask=0077\nNoNewPrivileges=true\n'
         'ExecStart=' + ' '.join(args) + '\n'
         'Restart=on-failure\nRestartSec=60s\n'

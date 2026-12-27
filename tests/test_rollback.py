@@ -11,7 +11,7 @@ from unittest.mock import patch
 from deploy.rollback import rollback
 from deploy.program_backup import read_info, verify_program, check_artifact
 from deploy.state_backup import BackupError, verify_backup
-from ucon_trailcam_smtp.queue_download import batch_lock
+from trailcam_smtp_bridge.queue_download import batch_lock
 from tests import test_update_apply
 
 

@@ -8,8 +8,8 @@ import unittest
 from tests.route_fixtures import initialize, seed
 from pathlib import Path
 
-from ucon_trailcam_smtp.download_attempts import register_attempt, cleanup_attempts
-from ucon_trailcam_smtp.media_retention import parse_retention
+from trailcam_smtp_bridge.download_attempts import register_attempt, cleanup_attempts
+from trailcam_smtp_bridge.media_retention import parse_retention
 
 
 DAY = 86400
@@ -78,7 +78,7 @@ class AttemptTests(unittest.TestCase):
         attempt = self.add('mounted')
         def mount(fd):
             return 2 if Path(os.readlink(f'/proc/self/fd/{fd}')) == attempt else 1
-        with patch('ucon_trailcam_smtp.media_mounts.mount_id', side_effect=mount):
+        with patch('trailcam_smtp_bridge.media_mounts.mount_id', side_effect=mount):
             self.assertEqual(self.cleanup(), (0,1))
         self.assertEqual((attempt/'photo.jpg').read_bytes(), b'partial')
 

@@ -1,9 +1,9 @@
-"""Legacy checkout entrypoint for ucon_trailcam_smtp.queue_smtp."""
+"""Legacy checkout entrypoint for trailcam_smtp_bridge.queue_smtp."""
 import sys
 from _checkout import use_checkout_source
 
 use_checkout_source()
-from ucon_trailcam_smtp import queue_smtp as _impl
+from trailcam_smtp_bridge import queue_smtp as _impl
 
 if __name__ == '__main__':
     raise SystemExit(_impl.main())

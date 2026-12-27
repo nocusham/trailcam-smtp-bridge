@@ -4,12 +4,12 @@ import tempfile
 import tomllib
 import unittest
 
-from ucon_trailcam_smtp.camera_smtp import load_profiles, DeliveryError
-from ucon_trailcam_smtp.local_logging import parse_logging
-from ucon_trailcam_smtp.health_alerts import parse_alerts
-from ucon_trailcam_smtp.download_retry import parse_retry
-from ucon_trailcam_smtp.media_retention import parse_retention
-from ucon_trailcam_smtp.local_credentials import read_secret_values
+from trailcam_smtp_bridge.camera_smtp import load_profiles, DeliveryError
+from trailcam_smtp_bridge.local_logging import parse_logging
+from trailcam_smtp_bridge.health_alerts import parse_alerts
+from trailcam_smtp_bridge.download_retry import parse_retry
+from trailcam_smtp_bridge.media_retention import parse_retention
+from trailcam_smtp_bridge.local_credentials import read_secret_values
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +56,7 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(parse_retention(raw['retention']).incomplete_days, 7)
         self.assertEqual(parse_retention(raw['retention']).telemetry_days, 90)
         self.assertEqual(parse_retry(raw['download_retry']), parse_retry(None))
-        from ucon_trailcam_smtp.smtp_pacing import parse_interval
+        from trailcam_smtp_bridge.smtp_pacing import parse_interval
         self.assertEqual(parse_interval(raw['smtp_pacing']), 30)
         self.assertEqual(parse_logging(raw['logging']), parse_logging(None))
 

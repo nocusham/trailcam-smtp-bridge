@@ -8,9 +8,9 @@ from ipaddress import IPv4Address
 from unittest.mock import patch
 
 
-from ucon_trailcam_smtp.camera import CameraError, Device, ReadSession, Reason, Stage
-from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.camera import dl04_relay as relay
+from trailcam_smtp_bridge.camera import CameraError, Device, ReadSession, Reason, Stage
+from trailcam_smtp_bridge.camera import _p4p as wire
+from trailcam_smtp_bridge.camera import dl04_relay as relay
 
 UID = 'fixture-dl04'
 PASSWORD = 'fixture-relay'

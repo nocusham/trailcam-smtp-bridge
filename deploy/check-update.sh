@@ -11,11 +11,11 @@ REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/pyth
 MODE="${2:-}"
 [[ ( "$#" -le 2 || "$#" == 4 ) && ( -z "$MODE" || "$MODE" == --rollback-rotation || "$MODE" == --uninstall || "$MODE" == --recover ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
-OLD="${3:-$(git -C "$ROOT" log --reverse -S 'SCHEMA_VERSION = 4' --format=%H -- src/ucon_trailcam_smtp/queue_schema.py | head -n 1)}"
+OLD="${3:-$(git -C "$ROOT" log --reverse -S 'SCHEMA_VERSION = 4' --format=%H -- src/trailcam_smtp_bridge/queue_schema.py | head -n 1)}"
 INCOMPATIBLE="ff188a57c96d9b6477bb99e0635e910342df2ada"
 NEW="${4:-$(git -C "$ROOT" rev-parse HEAD)}"
 [[ "$OLD" =~ ^[0-9a-f]{40}$ && "$NEW" =~ ^[0-9a-f]{40}$ && "$OLD" != "$NEW" ]]
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-update-check.XXXXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/trailcam-update-check.XXXXXXXX")"
 WORK="$(cd -- "$WORK" && pwd -P)"
 finish() {
     result=$?
@@ -27,7 +27,7 @@ finish() {
 }
 trap finish EXIT
 export PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_CONFIG_FILE=/dev/null
-unset PYTHONPATH PYTHONHOME VIRTUAL_ENV UCON_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER PIP_REQUIRE_VIRTUALENV
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV TRAILCAM_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER PIP_REQUIRE_VIRTUALENV
 MAINT="$WORK/maintenance"
 mkdir "$MAINT" "$WORK/empty"
 git -C "$ROOT" archive HEAD | tar -xf - -C "$MAINT"
@@ -38,10 +38,14 @@ BUILD_PY="$WORK/build/bin/python"
 build_bundle() {
     local commit="$1" name="$2"
     local source="$WORK/$name-source" wheels="$WORK/$name-wheels"
-    local wheel="$wheels/ucon_trailcam_smtp-0.0.0.dev0-py3-none-any.whl"
     mkdir "$source" "$wheels"
     git -C "$ROOT" archive "$commit" | tar -xf - -C "$source"
     "$BUILD_PY" -I -m pip --isolated wheel --no-deps --no-build-isolation --wheel-dir "$wheels" "$source"
+    # Each commit checks its own wheel name, including the schema-3 fixture.
+    shopt -s nullglob
+    local built=("$wheels/"*.whl)
+    [[ "${#built[@]}" -eq 1 ]]
+    local wheel="${built[0]}"
     "$BUILD_PY" -I "$source/deploy/check_wheel.py" "$wheel" "$source/src"
     (
         cd "$source"
@@ -95,10 +99,13 @@ if PYTHON="$REF_PY" bash "$MAINT/update.sh" --directory "$TARGET" --bundle "$WOR
     echo "Unexpected acceptance of a schema-3 program." >&2
     exit 1
 fi
-grep -q 'Unexpected SQLite schema version' "$WORK/incompatible.log"
+# The renamed wheel allowlist can reject the legacy bundle before staging.
+grep -Fq -e 'Unexpected SQLite schema version' -e 'Update preparation failed (ValueError)' "$WORK/incompatible.log"
 [[ ! -e "$rejected/prepared.json" && ! -e "$TARGET/.maintenance-in-progress" ]]
 sha256sum -c "$WORK/before-prepare.sha256"
-mv -- "$rejected" "$WORK/rejected-incompatible"
+if [[ -d "$rejected" ]]; then
+    mv -- "$rejected" "$WORK/rejected-incompatible"
+fi
 echo "=== Prepare actual candidate ==="
 PYTHON="$REF_PY" bash "$MAINT/update.sh" --directory "$TARGET" --bundle "$WORK/new.zip" --commit "$NEW" --sha256 "$NEW_SHA" --destination "$GROUP"
 sha256sum -c "$WORK/before-prepare.sha256"
@@ -132,7 +139,7 @@ PY
     "$PY" -I -B - "$TARGET" <<'PY'
 from pathlib import Path
 import sys
-from ucon_trailcam_smtp.maintenance_guard import MaintenanceBlocked, require_startable
+from trailcam_smtp_bridge.maintenance_guard import MaintenanceBlocked, require_startable
 root = Path(sys.argv[1])
 try:
     require_startable(root/'config/config.toml', root/'data/events.sqlite3')
@@ -155,7 +162,7 @@ sha256sum -c "$WORK/before-apply.sha256"
 (
     cd "$WORK/empty"
     "$PY" -I -m pip --isolated check
-    "$TARGET/.venv/bin/ucon-trailcam-smtp" --help > "$WORK/help.txt"
+    "$TARGET/.venv/bin/trailcam-smtp-bridge" --help > "$WORK/help.txt"
     grep -q -- '--queue-db' "$WORK/help.txt"
     "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" verify "$TARGET" "$GROUP" "$OLD" "$NEW" "$OLD_SHA" "$NEW_SHA"
 )
@@ -299,7 +306,7 @@ for step in 1 2 3; do
     (
         cd "$WORK/empty"
         "$PY" -I -m pip --isolated check
-        "$TARGET/.venv/bin/ucon-trailcam-smtp" --help > "$WORK/rollback-help.txt"
+        "$TARGET/.venv/bin/trailcam-smtp-bridge" --help > "$WORK/rollback-help.txt"
         grep -q -- '--queue-db' "$WORK/rollback-help.txt"
         "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" verify-rollback "$TARGET" "$destination" "$active_commit" "$expected_commit" "$active_sha" "$expected_sha" "$step"
     )

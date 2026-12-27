@@ -13,18 +13,18 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from tests.test_image_footer import original
-from ucon_trailcam_smtp import automatic_receipts, camera_smtp
-from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch
-from ucon_trailcam_smtp.camera_telemetry import CameraObservation, record_history
-from ucon_trailcam_smtp.cloud_image import validate_original
-from ucon_trailcam_smtp.download_retry import init_retry
-from ucon_trailcam_smtp.event_queue import ingest_events, open_queue
-from ucon_trailcam_smtp.image_footer import FooterLine, delivery_copy
-from ucon_trailcam_smtp.mail_message import build_message, load_original
-from ucon_trailcam_smtp.queue_download import digest_file, record_download
-from ucon_trailcam_smtp.service_download import plan_download
-from ucon_trailcam_smtp.smtp_size import effective_limit, message_bytes
-from ucon_trailcam_smtp.smtp_transport import SMTPSizeLimit
+from trailcam_smtp_bridge import automatic_receipts, camera_smtp
+from trailcam_smtp_bridge.camera_smtp import load_profiles, route_batch
+from trailcam_smtp_bridge.camera_telemetry import CameraObservation, record_history
+from trailcam_smtp_bridge.cloud_image import validate_original
+from trailcam_smtp_bridge.download_retry import init_retry
+from trailcam_smtp_bridge.event_queue import ingest_events, open_queue
+from trailcam_smtp_bridge.image_footer import FooterLine, delivery_copy
+from trailcam_smtp_bridge.mail_message import build_message, load_original
+from trailcam_smtp_bridge.queue_download import digest_file, record_download
+from trailcam_smtp_bridge.service_download import plan_download
+from trailcam_smtp_bridge.smtp_size import effective_limit, message_bytes
+from trailcam_smtp_bridge.smtp_transport import SMTPSizeLimit
 
 
 CAMERA = """[[cameras]]
@@ -88,8 +88,8 @@ class FooterDeliveryTests(unittest.TestCase):
                 '--day', '1970-01-01', '--tz', 'UTC', '--send', '--camera', 'Wald_1']
         with (patch('sys.argv', args), redirect_stdout(StringIO()),
               patch.object(camera_smtp, 'read_secret_values', return_value={}),
-              patch('ucon_trailcam_smtp.mail_message.send_message', self.sent),
-              patch('ucon_trailcam_smtp.smtp_pacing.time.time_ns', return_value=10**12) as clock):
+              patch('trailcam_smtp_bridge.mail_message.send_message', self.sent),
+              patch('trailcam_smtp_bridge.smtp_pacing.time.time_ns', return_value=10**12) as clock):
             self.assertEqual(camera_smtp.main(), 0)
             args[-1] = "Wald_2"
             clock.return_value += 60 * 10**9
@@ -218,7 +218,7 @@ class FooterDeliveryTests(unittest.TestCase):
     def test_receipt_mismatch_precedes_rendering(self):
         path = self.add('a', 100)
         path.write_bytes(original(background='black')[0])
-        with patch('ucon_trailcam_smtp.image_footer.delivery_copy') as render:
+        with patch('trailcam_smtp_bridge.image_footer.delivery_copy') as render:
             self.assertEqual(self.route(), 1)
             render.assert_not_called()
         self.sent.assert_not_called()

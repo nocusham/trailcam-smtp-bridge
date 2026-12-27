@@ -12,11 +12,11 @@ from tests.route_fixtures import seed
 from deploy.schema_compatibility import check_backup_schema
 from deploy.state_backup import (BackupError, create_installation_backup,
                                  locked_installation_backup, verify_backup, rehearse)
-from ucon_trailcam_smtp.event_queue import open_queue
-from ucon_trailcam_smtp.cloud_intake import init_intake
-from ucon_trailcam_smtp.camera_telemetry import init_telemetry
-from ucon_trailcam_smtp.download_retry import init_retry
-from ucon_trailcam_smtp.queue_download import batch_lock
+from trailcam_smtp_bridge.event_queue import open_queue
+from trailcam_smtp_bridge.cloud_intake import init_intake
+from trailcam_smtp_bridge.camera_telemetry import init_telemetry
+from trailcam_smtp_bridge.download_retry import init_retry
+from trailcam_smtp_bridge.queue_download import batch_lock
 
 
 class InstallationBackupTests(unittest.TestCase):

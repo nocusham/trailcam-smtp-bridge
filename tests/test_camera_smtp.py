@@ -8,8 +8,8 @@ from PIL import Image
 import hashlib
 
 from tests import test_queue_smtp
-from ucon_trailcam_smtp.camera_smtp import Destination, load_profiles, route_batch, warn_shared_revierwelt
-from ucon_trailcam_smtp.queue_smtp import DeliveryError, process, ready_rows
+from trailcam_smtp_bridge.camera_smtp import Destination, load_profiles, route_batch, warn_shared_revierwelt
+from trailcam_smtp_bridge.queue_smtp import DeliveryError, process, ready_rows
 
 
 class CameraRoutingTests(unittest.TestCase):
@@ -51,8 +51,8 @@ class CameraRoutingTests(unittest.TestCase):
                              (p.host, p.port, p.security, p.username, secret))
             self.assertEqual(str(msg['From']), p.sender)
             self.assertEqual(str(msg['To']), p.recipient)
-            expected_subject = ('UCON two - 1 Originalbild - 01.01.1970 01:03:20 MEZ'
-                                if p.uid == 'second' else 'UCON one - 01.01.1970 01:01:40 MEZ')
+            expected_subject = ('Wildkamera two - 1 Originalbild - 01.01.1970 01:03:20 MEZ'
+                                if p.uid == 'second' else 'Wildkamera one - 01.01.1970 01:01:40 MEZ')
             self.assertEqual(str(msg['Subject']), expected_subject)
             attachment, = msg.iter_attachments()
             expected = self.second_path if p.uid == 'second' else self.fixture.path
@@ -72,7 +72,7 @@ class CameraRoutingTests(unittest.TestCase):
         self.assertEqual(send.call_count, 1)
 
     def test_automatic_capture_window_excludes_old_smtp_rows(self):
-        from ucon_trailcam_smtp.media_retention import capture_cutoff
+        from trailcam_smtp_bridge.media_retention import capture_cutoff
         now = 90 * 86400 + 200
         send = Mock()
         self.assertEqual(route_batch(
@@ -127,7 +127,7 @@ max_message_bytes = 12582912
                          [('b',)])
 
     def test_paced_global_oldest_and_deferral(self):
-        from ucon_trailcam_smtp.smtp_pacing import Pacer, NANOSECONDS
+        from trailcam_smtp_bridge.smtp_pacing import Pacer, NANOSECONDS
         now = 100 * NANOSECONDS
         pacer = Pacer(self.db, clock=lambda: now)
         send = Mock()
@@ -273,7 +273,7 @@ password = "mail"
                 load_profiles(path)
 
     def test_explicit_plaintext_profiles_and_startup_warning(self):
-        from ucon_trailcam_smtp.camera_smtp import warn_plaintext
+        from trailcam_smtp_bridge.camera_smtp import warn_plaintext
         path = Path(self.fixture.tmp.name) / 'profiles.toml'
         config = '''[[cameras]]
 name = "fixture"
@@ -308,6 +308,6 @@ to = "r@revierwelt.de"
         from unittest.mock import patch
         import os
         send = Mock()
-        with patch.dict(os.environ, {'UCON_SECRETS_FILE': str(path)}, clear=True):
+        with patch.dict(os.environ, {'TRAILCAM_SECRETS_FILE': str(path)}, clear=True):
             self.assertEqual(self.route([self.a], send, send_enabled=True), 0)
         self.assertEqual(send.call_args.args[-1], 'local-secret')

@@ -13,7 +13,7 @@ def quote(path):
 
 def main():
     work, root = (Path(p).resolve(strict=True) for p in sys.argv[1:])
-    assert work.name.startswith('ucon-install-check.')
+    assert work.name.startswith('trailcam-install-check.')
     assert root == work/'install with spaces'
     assert work.stat().st_uid == os.geteuid() != 0
     original = (work/'system.service').read_text().splitlines()
@@ -22,7 +22,7 @@ def main():
     replacement = 'ExecStart='+' '.join((quote(root/'.venv/bin/python'),
         '-I','-B','-u',quote(work/'source/deploy/systemd_probe.py'),quote(work),quote(root)))
     text = '\n'.join(replacement if line.startswith('ExecStart=') else line for line in original)+'\n'
-    assert 'ucon_trailcam_smtp.trailcam_service' not in text
+    assert 'trailcam_smtp_bridge.trailcam_service' not in text
     with (work/'system-probe.service').open('x') as stream:
         stream.write(text)
     print('System probe derived; original systemd settings retained.')

@@ -12,8 +12,8 @@ from unittest.mock import patch
 import httpx
 
 from tools import dl04_session as probe
-from ucon_trailcam_smtp.camera import dl04_relay as relay
-from ucon_trailcam_smtp.camera.ucon import UconAccount
+from trailcam_smtp_bridge.camera import dl04_relay as relay
+from trailcam_smtp_bridge.camera.ucon import UconAccount
 
 from .test_dl04_relay import ADDRESS, CONV, PASSWORD, UID, Clock, MemoryRelay
 

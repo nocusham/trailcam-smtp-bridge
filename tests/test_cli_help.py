@@ -57,10 +57,10 @@ class ToolHelpTests(unittest.TestCase):
             [sys.executable, 'trailcam_service.py', 'devices', '--help'], cwd=ROOT,
             env=env, capture_output=True, text=True, check=True, timeout=15)
         module = subprocess.run(
-            [sys.executable, '-m', 'ucon_trailcam_smtp.trailcam_service', 'devices', '--help'], cwd=ROOT,
+            [sys.executable, '-m', 'trailcam_smtp_bridge.trailcam_service', 'devices', '--help'], cwd=ROOT,
             env=env, capture_output=True, text=True, check=True, timeout=15)
         direct = subprocess.run(
-            [sys.executable, '-m', 'ucon_trailcam_smtp.devices', '--help'], cwd=ROOT,
+            [sys.executable, '-m', 'trailcam_smtp_bridge.devices', '--help'], cwd=ROOT,
             env=env, capture_output=True, text=True, check=True, timeout=15)
         for result in (legacy, module, direct):
             self.assertEqual(result.stderr, '')
@@ -76,10 +76,10 @@ class ToolHelpTests(unittest.TestCase):
             [sys.executable, 'trailcam_service.py', 'video-jpeg', '--help'], cwd=ROOT,
             env=env, capture_output=True, text=True, check=True, timeout=15)
         v_module = subprocess.run(
-            [sys.executable, '-m', 'ucon_trailcam_smtp.trailcam_service', 'video-jpeg', '--help'], cwd=ROOT,
+            [sys.executable, '-m', 'trailcam_smtp_bridge.trailcam_service', 'video-jpeg', '--help'], cwd=ROOT,
             env=env, capture_output=True, text=True, check=True, timeout=15)
         v_direct = subprocess.run(
-            [sys.executable, '-m', 'ucon_trailcam_smtp.video_delivery', '--help'], cwd=ROOT,
+            [sys.executable, '-m', 'trailcam_smtp_bridge.video_delivery', '--help'], cwd=ROOT,
             env=env, capture_output=True, text=True, check=True, timeout=15)
         for result in (v_legacy, v_module, v_direct):
             self.assertEqual(result.stderr, '')

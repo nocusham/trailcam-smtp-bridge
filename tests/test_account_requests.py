@@ -5,9 +5,9 @@ from unittest.mock import patch
 
 import httpx
 
-from ucon_trailcam_smtp.camera import discover, select_device
-from ucon_trailcam_smtp.camera.ucon import UconAccount
-from ucon_trailcam_smtp.cloud_api import authenticate
+from trailcam_smtp_bridge.camera import discover, select_device
+from trailcam_smtp_bridge.camera.ucon import UconAccount
+from trailcam_smtp_bridge.cloud_api import authenticate
 
 
 class AccountReferenceTests(unittest.IsolatedAsyncioTestCase):
@@ -27,11 +27,11 @@ class AccountReferenceTests(unittest.IsolatedAsyncioTestCase):
             calls.clear()
             account = 'fixture@example.invalid'
             async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-                with patch('ucon_trailcam_smtp.cloud_api.uuid4', return_value='synthetic-local'):
+                with patch('trailcam_smtp_bridge.cloud_api.uuid4', return_value='synthetic-local'):
                     _, uid = await authenticate(client, account, password, 0, camera_uid='selected')
             provider = UconAccount({'UCON_ACCOUNT': account, 'UCON_PASSWORD': password},
                                    transport_factory=lambda: httpx.MockTransport(respond))
-            with patch('ucon_trailcam_smtp.camera.ucon.uuid4', return_value='synthetic-local'):
+            with patch('trailcam_smtp_bridge.camera.ucon.uuid4', return_value='synthetic-local'):
                 device = select_device(await discover(provider), uid='selected')
             self.assertEqual(device.uid, uid)
             self.assertEqual(len(calls), 4)

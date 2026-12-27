@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from tests.route_fixtures import initialize, seed
 from pathlib import Path
-from ucon_trailcam_smtp.media_retention import Retention, parse_retention, cleanup, reconcile_originals
+from trailcam_smtp_bridge.media_retention import Retention, parse_retention, cleanup, reconcile_originals
 
 
 class RetentionTests(unittest.TestCase):
@@ -71,7 +71,7 @@ class RetentionTests(unittest.TestCase):
                          [('accepted', 100)])
 
     def test_automatic_age_configuration(self):
-        from ucon_trailcam_smtp.media_retention import capture_cutoff
+        from trailcam_smtp_bridge.media_retention import capture_cutoff
         self.assertEqual(parse_retention(None).automatic_days, 90)
         self.assertEqual(parse_retention({'automatic_days': 7}).automatic_days, 7)
         self.assertEqual(capture_cutoff(100 * 86400, 90), 10 * 86400)
@@ -105,7 +105,7 @@ class RetentionTests(unittest.TestCase):
         path = self.add('old')
         def mount(fd):
             return 2 if Path(os.readlink(f'/proc/self/fd/{fd}')) == path.parent else 1
-        with patch('ucon_trailcam_smtp.media_mounts.mount_id', side_effect=mount):
+        with patch('trailcam_smtp_bridge.media_mounts.mount_id', side_effect=mount):
             self.assertEqual(self.run_cleanup(True), (0,0,1))
         self.assertEqual(path.read_bytes(), b'original test bytes')
 
@@ -121,7 +121,7 @@ class RetentionTests(unittest.TestCase):
         from unittest.mock import patch
         path = self.add('old')
         size = path.stat().st_size
-        with patch('ucon_trailcam_smtp.media_retention.finish_cleanup',
+        with patch('trailcam_smtp_bridge.media_retention.finish_cleanup',
                    side_effect=sqlite3.OperationalError('simulated interruption')):
             with self.assertRaises(sqlite3.OperationalError):
                 self.run_cleanup(True)
@@ -134,7 +134,7 @@ class RetentionTests(unittest.TestCase):
         from unittest.mock import patch
         path = self.add('old')
         size = path.stat().st_size
-        with patch('ucon_trailcam_smtp.media_retention.os.unlink', side_effect=PermissionError):
+        with patch('trailcam_smtp_bridge.media_retention.os.unlink', side_effect=PermissionError):
             self.assertEqual(self.run_cleanup(True), (0,0,1))
         self.assertTrue(path.exists())
         self.assertEqual(self.db.execute('SELECT removed_utc FROM media_cleanup').fetchone(), (0,))
@@ -173,7 +173,7 @@ class RetentionTests(unittest.TestCase):
         with self.db:
             self.db.execute('DELETE FROM deliveries')
         size = path.stat().st_size
-        with patch('ucon_trailcam_smtp.media_retention.finish_cleanup',
+        with patch('trailcam_smtp_bridge.media_retention.finish_cleanup',
                    side_effect=sqlite3.OperationalError('interruption')):
             with self.assertRaises(sqlite3.OperationalError):
                 self.run_cleanup(True)
@@ -185,8 +185,8 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT removed_utc FROM media_cleanup').fetchone(), (self.now,))
 
     def test_expired_pending_retires_download_alarm_without_recovery(self):
-        from ucon_trailcam_smtp.download_retry import init_retry, reserve, record_failure, RetryPolicy
-        from ucon_trailcam_smtp.health_alerts import observe
+        from trailcam_smtp_bridge.download_retry import init_retry, reserve, record_failure, RetryPolicy
+        from trailcam_smtp_bridge.health_alerts import observe
         self.now = 100 * 86400
         # Retry helper requires actual event metadata.
         init_retry(self.db)

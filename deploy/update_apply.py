@@ -121,7 +121,7 @@ def apply(root, group, *, builder=build_runtime, runner=run_command):
     check_artifact(candidate/'artifacts/current.zip',new)
     old_umask = os.umask(0o077)
     try:
-        with tempfile.TemporaryDirectory(prefix='ucon-apply-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='trailcam-apply-') as tmp:
             work = Path(tmp)
             snapshot = work/'candidate.zip'
             manifest = copy_verified(candidate/'artifacts/current.zip',snapshot,

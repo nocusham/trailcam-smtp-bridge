@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-from ucon_trailcam_smtp.camera import CameraError, Reason, Stage
+from trailcam_smtp_bridge.camera import CameraError, Reason, Stage
 
 from . import dl04_coverage as coverage
 from . import dl04_pcap as pcap

@@ -12,14 +12,14 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from ucon_trailcam_smtp.image_footer import FooterLine, encode_scene_jpeg
-from ucon_trailcam_smtp.safe_diagnostics import (
+from trailcam_smtp_bridge.image_footer import FooterLine, encode_scene_jpeg
+from trailcam_smtp_bridge.safe_diagnostics import (
     FooterRenderError,
     VideoDecodeError,
     VideoValidationError,
     error_kind,
 )
-from ucon_trailcam_smtp.video_jpeg import (
+from trailcam_smtp_bridge.video_jpeg import (
     VideoJpegConfig,
     compose_panels,
     laplacian_variance,
@@ -350,7 +350,7 @@ class VideoJpegTests(unittest.TestCase):
         clip = self.root / 'analysis_err.mp4'
         _encode_mp4(clip, [base] * 8, fps=4, codec=self.codec)
 
-        with patch('ucon_trailcam_smtp.video_jpeg._score_and_select', side_effect=RuntimeError('boom')):
+        with patch('trailcam_smtp_bridge.video_jpeg._score_and_select', side_effect=RuntimeError('boom')):
             res = render_clip_to_jpeg(clip)
         self.assertEqual(res.diagnostics.panel_count, 1)
         self.assertEqual(res.diagnostics.fallback_reason, 'analysis_error')
@@ -384,7 +384,7 @@ class VideoJpegTests(unittest.TestCase):
         self.assertEqual(sanitize_source_name('/private/dir/safe_sample.mp4', ('SECRETUID99',)), 'safe_sample.mp4')
 
     def test_video_attachment_filename_includes_capture_date_time_and_alias(self):
-        from ucon_trailcam_smtp.video_jpeg import video_attachment_filename
+        from trailcam_smtp_bridge.video_jpeg import video_attachment_filename
         # 2023-11-14T22:15:00Z -> 2023-11-14 23:15:00 CET in Europe/Berlin
         self.assertEqual(
             video_attachment_filename(1700000100, timezone='Europe/Berlin', camera_name='Cam_1'),
@@ -420,7 +420,7 @@ class VideoJpegTests(unittest.TestCase):
             encode_scene_jpeg(Image.new('RGB', (100, 80)), line, quality=85)
 
     def test_short_delta_global_ramp_cannot_outscore_localized_motion(self):
-        from ucon_trailcam_smtp.video_jpeg import _score_and_select
+        from trailcam_smtp_bridge.video_jpeg import _score_and_select
         size = (320, 180)
         base = Image.new('L', size, 100)
         frames = [base.copy() for _ in range(55)]

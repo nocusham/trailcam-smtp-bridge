@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, time
 
-from ucon_trailcam_smtp.camera.dl04 import TOLERANCE
+from trailcam_smtp_bridge.camera.dl04 import TOLERANCE
 
 OBSERVATION_SECONDS = 15 * 60
 

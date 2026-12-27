@@ -12,10 +12,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from PIL import Image
 from io import BytesIO
-from ucon_trailcam_smtp.mail_message import build_message
-from ucon_trailcam_smtp.queue_smtp import DeliveryError, message_batches, ready_rows, process, validate_destination
-from ucon_trailcam_smtp.smtp_size import effective_limit, message_bytes
-from ucon_trailcam_smtp.smtp_transport import transmit
+from trailcam_smtp_bridge.mail_message import build_message
+from trailcam_smtp_bridge.queue_smtp import DeliveryError, message_batches, ready_rows, process, validate_destination
+from trailcam_smtp_bridge.smtp_size import effective_limit, message_bytes
+from trailcam_smtp_bridge.smtp_transport import transmit
 
 
 class QueueSMTPTests(unittest.TestCase):
@@ -151,7 +151,7 @@ class QueueSMTPTests(unittest.TestCase):
         self.assertEqual(len(ready_rows(self.db, 1, 400, 3)), 1)
 
     def test_receipt_commit_failure_preserves_entire_message_group(self):
-        from ucon_trailcam_smtp.automatic_receipts import list_uncertain, resolve_uncertain
+        from trailcam_smtp_bridge.automatic_receipts import list_uncertain, resolve_uncertain
         def accepted(_):
             self.db.execute("""CREATE TRIGGER fixture_fail BEFORE UPDATE OF accepted_utc ON deliveries
                 WHEN OLD.itemid='b' BEGIN SELECT RAISE(ABORT, 'fixture commit failure'); END""")
@@ -188,7 +188,7 @@ class QueueSMTPTests(unittest.TestCase):
         rows = ready_rows(self.db, 1, 400, 3)
         route = dict(route_name='primary', host='smtp.example.invalid', port=25, security='none',
                      sender='s@example.invalid', recipient='r@example.invalid')
-        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
+        with patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as factory:
             client = factory.return_value.__enter__.return_value
             client.esmtp_features = {'size': '1600'}
             client.send_message.return_value = {}
@@ -208,26 +208,26 @@ class QueueSMTPTests(unittest.TestCase):
                                          'WHERE accepted_utc IS NOT NULL').fetchone(), (2,))
 
     def test_safe_smtp_failure_retry_and_success(self):
-        from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
+        from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure
         send = Mock(side_effect=SafeSMTPFailure('setup failed'))
-        with patch('ucon_trailcam_smtp.queue_smtp.time.time', return_value=1000):
+        with patch('trailcam_smtp_bridge.queue_smtp.time.time', return_value=1000):
             self.assertEqual(self.run_batch(send), 1)
         self.assertEqual(self.states(), ['downloaded', 'downloaded', 'pending'])
         self.assertEqual(self.db.execute('SELECT count(*) FROM deliveries').fetchone()[0], 0)
         send.reset_mock()
         send.side_effect = None
-        with patch('ucon_trailcam_smtp.queue_smtp.time.time', return_value=1299):
+        with patch('trailcam_smtp_bridge.queue_smtp.time.time', return_value=1299):
             self.assertEqual(self.run_batch(send), 1)
         send.assert_not_called()
-        with patch('ucon_trailcam_smtp.queue_smtp.time.time', return_value=1300):
+        with patch('trailcam_smtp_bridge.queue_smtp.time.time', return_value=1300):
             self.assertEqual(self.run_batch(send), 0)
         self.assertEqual(send.call_count, 2)
         self.assertEqual(self.states(), ['sent', 'sent', 'pending'])
         self.assertEqual(self.db.execute('SELECT count(*) FROM smtp_retries').fetchone()[0], 0)
 
     def test_failed_attempt_consumes_slot_and_throttling_is_not_uncertain(self):
-        from ucon_trailcam_smtp.smtp_pacing import Pacer, NANOSECONDS
-        from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
+        from trailcam_smtp_bridge.smtp_pacing import Pacer, NANOSECONDS
+        from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure
         now = 100 * NANOSECONDS
         pacer = Pacer(self.db, clock=lambda: now)
         send = Mock(side_effect=SafeSMTPFailure('setup failed'))
@@ -241,7 +241,7 @@ class QueueSMTPTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT count(*) FROM deliveries').fetchone(), (0,))
 
     def test_paced_grouped_one_attempt_for_multiple_images(self):
-        from ucon_trailcam_smtp.smtp_pacing import Pacer, NANOSECONDS
+        from trailcam_smtp_bridge.smtp_pacing import Pacer, NANOSECONDS
         pacer = Pacer(self.db, clock=lambda: 100 * NANOSECONDS)
         send = Mock()
         self.assertEqual(process(self.db, ready_rows(self.db, 1, 400, 3),
@@ -253,7 +253,7 @@ class QueueSMTPTests(unittest.TestCase):
         self.assertFalse(pacer.due())
 
     def test_grouped_safe_smtp_failure_restores_all(self):
-        from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
+        from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure
         send = Mock(side_effect=SafeSMTPFailure('setup failed'))
         self.assertEqual(self.run_batch(send, mode='grouped'), 1)
         send.assert_called_once()
@@ -291,6 +291,7 @@ class QueueSMTPTests(unittest.TestCase):
         self.assertEqual(len(messages), 2)
         self.assertNotEqual(messages[0]['Subject'], messages[1]['Subject'])
         for message in messages:
+            self.assertTrue(message['Subject'].startswith('Wildkamera - native.jpg - '))
             self.assertEqual(len(list(message.iter_attachments())), 1)
 
     def test_grouped_mode_metadata_bytes_and_receipts(self):
@@ -300,6 +301,7 @@ class QueueSMTPTests(unittest.TestCase):
         from email import policy
         from email.parser import BytesParser
         msg = BytesParser(policy=policy.default).parsebytes(send.call_args.args[0].as_bytes())
+        self.assertEqual(msg['Subject'], 'Wildkamera - 2 Originalbilder')
         attachments = list(msg.iter_attachments())
         self.assertEqual(len(attachments), 2)
         for part in attachments:

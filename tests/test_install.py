@@ -71,7 +71,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn('venv',self.commands[0])
         self.assertIn('--no-deps',self.commands[2])
         self.assertIn('check',self.commands[3])
-        self.assertEqual(self.commands[-1],[str(self.target/'.venv/bin/ucon-trailcam-smtp'),'--help'])
+        self.assertEqual(self.commands[-1],[str(self.target/'.venv/bin/trailcam-smtp-bridge'),'--help'])
         self.assertEqual(list((self.target/'data').iterdir()),[])
 
     def test_existing_directory_preserved(self):
