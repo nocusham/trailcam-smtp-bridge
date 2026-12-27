@@ -358,7 +358,7 @@ def warn_paused(db, profiles, days, now, *, emit=print):
 
 def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=False,
                 load_image, build_message, send_message, environ=None, emit=print, pacer=None,
-                observations=None, route_name=None, wait=False, priority_due=None):
+                observations=None, route_name=None, wait=False, priority_due=None, manual_preview=False):
     for profile in profiles:
         parse_mail_language(getattr(profile, 'mail_language', DEFAULT_MAIL_LANGUAGE))
     if preview_sent and send_enabled:
@@ -428,7 +428,8 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
                            max_message_bytes=p.max_message_bytes, timezone=p.timezone,
                            footer_timezone=p.footer_timezone,
                            mail_language=getattr(p, 'mail_language', DEFAULT_MAIL_LANGUAGE),
-                           observation=observations.get(p.queue_key) if observations else None)
+                           observation=observations.get(p.queue_key) if observations else None,
+                           manual_preview=manual_preview or preview_sent)
         except sqlite3.Error:
             raise
         except Exception as exc:
@@ -481,7 +482,7 @@ def main():
             if not args.send:
                 print('Validation only; no SMTP or state changes.')
             return route_batch(db, profiles, begin, end, route_name=args.route, wait=True, preview_sent=args.preview_sent,
-                               send_enabled=args.send, load_image=load_original,
+                               send_enabled=args.send, manual_preview=not args.send, load_image=load_original,
                                build_message=build_message, send_message=send_message,
                                pacer=Pacer(db, interval) if args.send else None)
     except (Exception, KeyboardInterrupt) as exc:

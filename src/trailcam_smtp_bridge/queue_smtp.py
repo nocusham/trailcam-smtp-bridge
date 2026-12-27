@@ -387,7 +387,7 @@ def finish_delivery(db, rows, name, message_id):
 def process(db, rows, *, load_image, build_message, sender, recipient, send=None, emit=print,
             mode='single', route=None, pacer=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES,
             observation=None, timezone=DEFAULT_TIMEZONE, footer_timezone=None,
-            mail_language=DEFAULT_MAIL_LANGUAGE):
+            mail_language=DEFAULT_MAIL_LANGUAGE, manual_preview=False):
     parse_mail_language(mail_language)
     if len({row[0] for row in rows}) > 1:
         raise DeliveryError('Mixed-camera SMTP batch refused; select a camera profile')
@@ -451,11 +451,10 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
         group, msg = batches.pop(0)
         emit(f'SMTP message: attachments={len(group)}')
         if camera_name is not None:
-            stamps = sorted(row[2] for row in group)
-            first = dt.datetime.fromtimestamp(stamps[0], dt.timezone.utc).isoformat()
-            last = dt.datetime.fromtimestamp(stamps[-1], dt.timezone.utc).isoformat()
-            capture = first if first == last else f'{first}..{last}'
-            emit(f'Subject: <localized>; camera={camera_name}; capture_utc={capture}')
+            subject = (str(msg['Subject']) if manual_preview else camera_subject(
+                camera_name, [row[2] for row in group],
+                grouped=mode == 'grouped' and not is_video_derived_row(group[0]), timezone=timezone))
+            emit(f'Subject: {subject}')
         if send is None:
             continue
         message_id, uid = str(msg['Message-ID']), group[0][0]
@@ -613,7 +612,7 @@ def main():
             return process(db, rows, load_image=load_original, build_message=build_message,
                            sender=sender, recipient=recipient, send=send, mode=args.mode, route=route,
                            pacer=Pacer(db, args.smtp_interval) if args.send else None,
-                           max_message_bytes=args.max_message_bytes)
+                           max_message_bytes=args.max_message_bytes, manual_preview=not args.send)
     except (Exception, KeyboardInterrupt) as exc:
         print(f'Queue SMTP stopped; {error_fields(exc)}. Check queue state.')
         return 1

@@ -284,6 +284,7 @@ def _run_queue_mode(args, *, emit) -> int:
             route_name=args.route,
             wait=True,
             send_enabled=args.send,
+            manual_preview=not args.send,
             load_image=load_original,
             build_message=build_message,
             send_message=send_message,

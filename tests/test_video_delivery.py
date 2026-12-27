@@ -196,7 +196,7 @@ class VideoDeliveryTests(unittest.TestCase):
         fixture = VideoDeliveryTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        route = replace(fixture.route, mail_language=language)
+        route = replace(fixture.route, mode='grouped', mail_language=language)
         profile = replace(fixture.profile, routes=(route,), mail_language=language)
         fixture._seed_video('logging_video', 100, panel_count=1, panel_size=(160, 90), route=route)
         send = Mock()
@@ -232,12 +232,16 @@ class VideoDeliveryTests(unittest.TestCase):
                 self.assertEqual(german[3], expected['de'])
                 self.assertEqual(english[3], expected['en'])
                 self.assertIn('Video-derived verified:', german[1])
-                self.assertIn('camera=Cam_Video_1; capture_utc=1970-01-01T00:01:40+00:00', german[1])
+                subject_line = f"Subject: {expected['de']}"
+                for output in (german[1], english[1]):
+                    self.assertEqual([line for line in output.splitlines()
+                                      if line.startswith('Subject: ')], [subject_line])
                 for output in (german[1], german[2], english[1], english[2]):
                     if output is not None:
-                        self.assertIn('Subject: <localized>', output)
-                        self.assertNotIn(expected['de'], output)
-                        self.assertNotIn(expected['en'], output)
+                        self.assertIn(subject_line, output)
+                        self.assertNotIn('<localized>', output)
+                        self.assertNotIn('capture_utc=', output)
+                self.assertNotIn(f"Subject: {expected['en']}", english[1])
 
     def _receipt(self, ident: str) -> dict:
         raw, = self.db.execute(

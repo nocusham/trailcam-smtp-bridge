@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
+from trailcam_smtp_bridge import camera_smtp
 from trailcam_smtp_bridge.mail_message import build_message
 from trailcam_smtp_bridge.queue_smtp import DeliveryError, message_batches, ready_rows, process, main
 from trailcam_smtp_bridge.smtp_size import effective_limit, message_bytes
@@ -62,7 +63,7 @@ class QueueSMTPTests(unittest.TestCase):
                        build_message=self.build, sender='s@example.invalid', recipient='r@example.invalid', route=ROUTE,
                        send=send, emit=lambda _: None, mode=mode, **kwargs)
 
-    def localized_worker(self, language, mode, log_file):
+    def localized_worker(self, language, mode, log_file, limit=3):
         fixture = QueueSMTPTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
@@ -71,7 +72,7 @@ class QueueSMTPTests(unittest.TestCase):
 
         def run():
             return process(
-                fixture.db, ready_rows(fixture.db, 1, 400, 3), load_image=fixture.load,
+                fixture.db, ready_rows(fixture.db, 1, 400, limit), load_image=fixture.load,
                 build_message=build_message, sender=route['sender'], recipient=route['recipient'],
                 route=route, send=send, emit=print, mode=mode, timezone='UTC', mail_language=language,
             )
@@ -83,40 +84,114 @@ class QueueSMTPTests(unittest.TestCase):
 
     def test_worker_logs_are_language_independent_for_single_and_grouped_photos(self):
         expected = {
-            'single': {
+            ('single', 3): {
                 'de': ['Wildkamera Cam_1 - 01.01.1970 00:01:40 UTC',
                        'Wildkamera Cam_1 - 01.01.1970 00:03:20 UTC'],
                 'en': ['Trail camera Cam_1 - 1970-01-01 00:01:40 UTC',
                        'Trail camera Cam_1 - 1970-01-01 00:03:20 UTC'],
             },
-            'grouped': {
+            ('grouped', 1): {
+                'de': ['Wildkamera Cam_1 - 1 Originalbild - 01.01.1970 00:01:40 UTC'],
+                'en': ['Trail camera Cam_1 - 1 original photo - 1970-01-01 00:01:40 UTC'],
+            },
+            ('grouped', 3): {
                 'de': ['Wildkamera Cam_1 - 2 Originalbilder - 01.01.1970 00:01:40 UTC bis '
                        '01.01.1970 00:03:20 UTC'],
                 'en': ['Trail camera Cam_1 - 2 original photos - 1970-01-01 00:01:40 UTC to '
                        '1970-01-01 00:03:20 UTC'],
             },
         }
-        for mode in ('single', 'grouped'):
+        for (mode, limit), subjects in expected.items():
             for log_file in (False, True):
-                with self.subTest(mode=mode, log_file=log_file):
-                    german = self.localized_worker('de', mode, log_file)
-                    english = self.localized_worker('en', mode, log_file)
+                with self.subTest(mode=mode, limit=limit, log_file=log_file):
+                    german = self.localized_worker('de', mode, log_file, limit)
+                    english = self.localized_worker('en', mode, log_file, limit)
                     self.assertEqual(german[0], 0)
                     self.assertEqual(german[:3], english[:3])
-                    self.assertEqual([str(msg['Subject']) for msg in german[3]], expected[mode]['de'])
-                    self.assertEqual([str(msg['Subject']) for msg in english[3]], expected[mode]['en'])
+                    self.assertEqual([str(msg['Subject']) for msg in german[3]], subjects['de'])
+                    self.assertEqual([str(msg['Subject']) for msg in english[3]], subjects['en'])
                     self.assertIn('Original verified:', german[1])
-                    first = '1970-01-01T00:01:40+00:00'
-                    last = '1970-01-01T00:03:20+00:00'
-                    capture = f'{first}..{last}' if mode == 'grouped' else first
-                    self.assertIn(f'camera=Cam_1; capture_utc={capture}', german[1])
-                    if mode == 'single':
-                        self.assertIn(f'camera=Cam_1; capture_utc={last}', german[1])
+                    subject_lines = [f'Subject: {subject}' for subject in subjects['de']]
+                    for output in (german[1], english[1]):
+                        self.assertEqual([line for line in output.splitlines()
+                                          if line.startswith('Subject: ')], subject_lines)
                     for output in (german[1], german[2], english[1], english[2]):
                         if output is not None:
-                            self.assertIn('Subject: <localized>', output)
-                            self.assertNotIn('Wildkamera', output)
-                            self.assertNotIn('Trail camera', output)
+                            self.assertNotIn('<localized>', output)
+                            self.assertNotIn('capture_utc=', output)
+                            for line in subject_lines:
+                                self.assertIn(line, output)
+                    for subject in subjects['en']:
+                        self.assertNotIn(f'Subject: {subject}', english[1])
+
+    def manual_preview(self, language, preview_sent):
+        fixture = QueueSMTPTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        if preview_sent:
+            fixture.run_batch(Mock(), mode='grouped')
+        root = Path(fixture.tmp.name)
+        config = root / 'config.toml'
+        config.write_text(f'''timezone = "UTC"
+mail_language = "{language}"
+[[cameras]]
+name = "Cam_1"
+provider = "ucon"
+uid = "own"
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
+[[cameras.smtp_routes]]
+name = "primary"
+host = "smtp.example.invalid"
+port = 465
+security = "tls"
+from = "s@example.invalid"
+to = "r@example.invalid"
+mode = "grouped"
+limit = 3
+''', encoding='utf-8')
+
+        def evidence():
+            return (
+                fixture.db.execute('SELECT * FROM deliveries ORDER BY camera_uid,route_name,itemid').fetchall(),
+                fixture.db.execute('SELECT * FROM delivery_routes ORDER BY camera_uid,route_name,itemid').fetchall(),
+                fixture.states(),
+            )
+
+        before = evidence()
+        args = ['camera_smtp', '--config', str(config), '--queue-db', str(root / 'test.sqlite3'),
+                '--day', '1970-01-01', '--tz', 'UTC']
+        if preview_sent:
+            args.append('--preview-sent')
+        output = StringIO()
+        with (patch.object(sys, 'argv', args), redirect_stdout(output),
+              patch('trailcam_smtp_bridge.mail_message.send_message') as send,
+              patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP') as smtp,
+              patch('trailcam_smtp_bridge.smtp_transport.smtplib.SMTP_SSL') as smtp_ssl):
+            rc = camera_smtp.main()
+        return rc, output.getvalue(), before, evidence(), send, smtp, smtp_ssl
+
+    def test_manual_preview_shows_localized_subject_without_smtp_or_receipt_changes(self):
+        expected = {
+            'de': 'Wildkamera Cam_1 - 2 Originalbilder - 01.01.1970 00:01:40 UTC bis '
+                  '01.01.1970 00:03:20 UTC',
+            'en': 'Trail camera Cam_1 - 2 original photos - 1970-01-01 00:01:40 UTC to '
+                  '1970-01-01 00:03:20 UTC',
+        }
+        for preview_sent in (False, True):
+            for language in ('de', 'en'):
+                with self.subTest(preview_sent=preview_sent, language=language):
+                    rc, output, before, after, send, smtp, smtp_ssl = self.manual_preview(language, preview_sent)
+                    self.assertEqual(rc, 0, output)
+                    self.assertEqual(after, before)
+                    send.assert_not_called()
+                    smtp.assert_not_called()
+                    smtp_ssl.assert_not_called()
+                    self.assertIn(f'Subject: {expected[language]}\n', output)
+                    other = 'en' if language == 'de' else 'de'
+                    self.assertNotIn(f'Subject: {expected[other]}', output)
+                    self.assertNotIn('<localized>', output)
 
     def test_conflict_after_planning_rolls_back_whole_group_before_submission(self):
         planned = ready_rows(self.db, 1, 400, 3, for_delivery=True)
