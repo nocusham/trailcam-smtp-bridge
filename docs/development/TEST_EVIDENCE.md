@@ -1,6 +1,6 @@
 # Verification evidence
 
-This index records verification checkpoints and their source commits. Capture dates, counts and limitations belong to the recorded runs. The readiness matrix and roadmap track current decisions. [Readiness matrix](../PRODUCTION_READINESS.md) · [Release roadmap](../RELEASE_ROADMAP.md)
+This index records verification checkpoints and their source commits. Capture dates, counts and limitations belong to the recorded runs. The readiness matrix and roadmap track current decisions. [Readiness matrix](PRODUCTION_READINESS.md) · [Release roadmap](RELEASE_ROADMAP.md)
 
 ## Step 9 acceptance
 
@@ -73,7 +73,7 @@ Both network captures passed offline review after accounting for early network s
 
 ## Phase G DL04 LXC acceptance (2026-12-19 to 2026-12-22)
 
-**[Phase G decision](../RELEASE_ROADMAP.md#phase-g-publication-and-production-decision) · [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36).** The operator ran a fresh private source build of [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) (merge of [#55](https://github.com/nocusham/ucon-trailcam-smtp/pull/55), Git tree `f24e0820dc18823138ab22dedd49d9c81d9bd75e`) under a dedicated unprivileged account inside an unprivileged Debian 13 (`trixie`) x86-64 Proxmox LXC (glibc 2.41, CPython 3.13.5, `systemd` as PID 1, NTP synchronized, `Europe/Berlin` time zone data). This single-route schema-1 candidate precedes the later image-footer ([#57](https://github.com/nocusham/ucon-trailcam-smtp/pull/57)) and schema-2 named-route ([#62](https://github.com/nocusham/ucon-trailcam-smtp/pull/62)) changes on `main`.
+**[Phase G decision](RELEASE_ROADMAP.md#phase-g-publication-and-production-decision) · [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36).** The operator ran a fresh private source build of [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) (merge of [#55](https://github.com/nocusham/ucon-trailcam-smtp/pull/55), Git tree `f24e0820dc18823138ab22dedd49d9c81d9bd75e`) under a dedicated unprivileged account inside an unprivileged Debian 13 (`trixie`) x86-64 Proxmox LXC (glibc 2.41, CPython 3.13.5, `systemd` as PID 1, NTP synchronized, `Europe/Berlin` time zone data). This single-route schema-1 candidate precedes the later image-footer ([#57](https://github.com/nocusham/ucon-trailcam-smtp/pull/57)) and schema-2 named-route ([#62](https://github.com/nocusham/ucon-trailcam-smtp/pull/62)) changes on `main`.
 
 - **Target build and installation (`2026-12-19`):** `deploy/check-package.sh` passed 914/914 application tests, wheel and bundle verification, `SDK_ABSENT=OK`, and OSV checks (`13` package inputs including the `kcp` 0.1.6 manylinux wheel, `0` isolated native build inputs, `1` capture input, `0` OSV findings). `deploy/build-local.sh` built `ucon_trailcam_smtp-0.0.0.dev0-py3-none-any.whl` (SHA-256 `7aa8c02a4d664c43306cd874e3f1d2918265347c61b0485d9759cfc836a31be7`) and the 12-file development ZIP (SHA-256 `5527b6d17c76bf0ed0653beba4210dd2f7286edcd7d347316f37b69e15fd7591`). `install.sh`, `inspect-fresh`, `deploy/config_compatibility.py`, offline alert validation and `systemd-analyze --user verify` passed with `0700`/`0600` private permissions and the SDK absent.
 - **Operating profile:** One outdoor DEATTI DL04 confirmed in photo mode, `reader = "native"`, `camera_timezone = "Europe/Berlin"`, top-level `timezone = "Europe/Berlin"`, `mode = "single"`, `limit = 1`, default retention (`enabled = true`, `sent_image_hours = 24`, remaining windows 90 days, `incomplete_days = 7`), User systemd (`--loop --interval 60 --download --send --send-alerts`) with lingering enabled, and an independent certificate-verified STARTTLS alert mailbox.
@@ -114,9 +114,9 @@ This smoke test verifies live Ucon account discovery and schema-2 template gener
 - **Three-way sanitized offline diff (`A == C != B`):** Exactly **one** byte across all observed UDP replies (`0x00421206` 452-byte body, `0x00421406` 20-byte body), RDT control frames (`961` 368-byte body) and 31 non-sensitive cloud `device_list` scalar fields correlated deterministically with capture mode: decoded `0x00421206` body offset `397` (decoded packet offset `413` = 16-byte P4P envelope header + 64-byte login prefix + zero-based byte `333` of the 388-byte `DeviceInfo` buffer, reconciling [the Ucon 2.0.13 APK analysis](UBOX_UCON_APP_ANALYSIS.md#dl04-capture-mode-readback)).
 - **Other observed sources:** `0x00421206` also had 14 per-session unstable bytes (`A != C`); `0x00421406` had 8 unstable bytes and 0 mode-correlated bytes; `961` had 1 unstable byte and 0 mode-correlated bytes; no RDT reply to `8474` (`COMPANION`) appeared during `settings` or a 1-second read-only settle window; all 31 inspected cloud scalar fields showed 0 mode-correlated fields (with `dynamic_info.latest_active_utc` varying between runs).
 - **Packet ordering and restoration:** In all three live runs, the 468-byte `0x00421206` access reply arrived during `media` (after the 36-byte compact alive reply `0x00421406` completed `_bind()`). Picture mode was restored and verified (`val_C = 1`, matching `val_A = 1`) before closing the diagnostic window, and the temporary Stage-1 comparison probe was removed before opening the PR.
-- **Native implementation and offline verification (Linux x86-64, CPython 3.12.16):** [`dl04_relay.py`](../../src/ucon_trailcam_smtp/camera/dl04_relay.py) observes `0x00421206` during `binding`, `media` and `settings`, parses `CaptureMode` (`photo | video | unknown`) fail-closed via `parse_capture_mode()` (latching `unknown` on malformed, unknown or conflicting replies without exposing raw bytes), records it on `SessionEvidence` / `DL04Reader.capture_mode`, exposes it in `tools.dl04_session`, and logs a redacted worker warning in [`native_download.py`](../../src/ucon_trailcam_smtp/native_download.py) when `capture_mode=video` is detected without altering the download flow. `deploy/check-package.sh` passed with 981/981 application tests, wheel/bundle verification and `SDK_ABSENT=OK`, alongside 25/25 separate XG-23 offline tests.
+- **Native implementation and offline verification (Linux x86-64, CPython 3.12.16):** [`dl04_relay.py`](../../src/trailcam_smtp_bridge/camera/dl04_relay.py) observes `0x00421206` during `binding`, `media` and `settings`, parses `CaptureMode` (`photo | video | unknown`) fail-closed via `parse_capture_mode()` (latching `unknown` on malformed, unknown or conflicting replies without exposing raw bytes), records it on `SessionEvidence` / `DL04Reader.capture_mode`, exposes it in `tools.dl04_session`, and logs a redacted worker warning in [`native_download.py`](../../src/trailcam_smtp_bridge/native_download.py) when `capture_mode=video` is detected without altering the download flow. `deploy/check-package.sh` passed with 981/981 application tests, wheel/bundle verification and `SDK_ABSENT=OK`, alongside 25/25 separate XG-23 offline tests.
 
-This verification establishes read-only DL04 capture-mode readback on firmware `2167.0.13.46`. Applicability to other firmwares or camera models remains separate, remote relay release remains unconfirmed, and the approved Phase G production baseline (`2a3ecbbbf744`) stays unchanged. [Internal camera library](../INTERNAL_CAMERA_LIBRARY.md#dl04-read-only-session)
+This verification establishes read-only DL04 capture-mode readback on firmware `2167.0.13.46`. Applicability to other firmwares or camera models remains separate, remote relay release remains unconfirmed, and the approved Phase G production baseline (`2a3ecbbbf744`) stays unchanged. [Internal camera library](INTERNAL_CAMERA_LIBRARY.md#dl04-read-only-session)
 
 ## UBox account discovery live smoke test (2026-12-23)
 
@@ -173,7 +173,7 @@ The operator accepted two named SMTP routes ([#56](https://github.com/nocusham/u
 | New during 48 hours | 10 | 10 | 10 | 10 |
 | Total after reboot | 11 | 11 | 11 | 11 |
 
-**Build and installation.** A clean checkout on an unprivileged Debian 13 x86-64 LXC with CPython 3.13.5 passed 958/958 application tests and the SDK absence check. **The package check failed with exit code 1.** OSV reported one finding for `Pillow==13.0.0` ([GHSA-rr9w-vmjp-9cg9](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9)). The hashes for 13 package inputs and one capture input matched the reference list. A focused rerun of 43 tests covering cloud images, footers and routing passed with no attempts to use the network, start subprocesses or import `ImageMath`. Those checks leave the finding open. The operator allowed a test exception before the local build and later made a [separate private production decision](../RELEASE_ROADMAP.md#dl04-schema-2-production-decision). The fresh installation, permissions, offline configuration and User systemd unit passed verification.
+**Build and installation.** A clean checkout on an unprivileged Debian 13 x86-64 LXC with CPython 3.13.5 passed 958/958 application tests and the SDK absence check. **The package check failed with exit code 1.** OSV reported one finding for `Pillow==13.0.0` ([GHSA-rr9w-vmjp-9cg9](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9)). The hashes for 13 package inputs and one capture input matched the reference list. A focused rerun of 43 tests covering cloud images, footers and routing passed with no attempts to use the network, start subprocesses or import `ImageMath`. Those checks leave the finding open. The operator allowed a test exception before the local build and later made a [separate private production decision](RELEASE_ROADMAP.md#dl04-schema-2-production-decision). The fresh installation, permissions, offline configuration and User systemd unit passed verification.
 
 **Profile.** One DL04 in photo mode used the native reader, `Europe/Berlin` for both camera and mail time zones, a 60-second polling interval and 30-second global SMTP pacing. Both routes used `mode = "single"` and `limit = 1`. The camera profile disabled the footer by default and enabled it only for Revierwelt. The operator received one test alert through an independent STARTTLS account.
 
@@ -185,7 +185,7 @@ The operator accepted two named SMTP routes ([#56](https://github.com/nocusham/u
 | Controlled service restart | Three idle polls over 195 seconds left both pilot receipts and the last SMTP attempt unchanged. |
 | 48-hour run | `NRestarts=0`. Polling advanced in 2,861 of 2,877 cycles. Two cloud interruptions accounted for 4 failed event-list requests (one HTTP 5xx and three read timeouts) and 12 retry waits. Polling recovered after each interruption. |
 | Read-only queue and retention checks | SQLite `quick_check` returned `ok`. For each of seven removed originals, `media_cleanup` recorded removal at least 24 hours after the later of its two SMTP acceptances. The four remaining files matched their recorded hashes. All 22 receipts remained intact. |
-| [LXC reboot](../LXC.md#dl04-schema-2-reboot-verification) | User systemd started the worker via lingering. Five polls advanced with no new downloads, submissions or changes to the 22 receipts or SMTP pacing state. |
+| [LXC reboot](LXC.md#dl04-schema-2-reboot-verification) | User systemd started the worker via lingering. Five polls advanced with no new downloads, submissions or changes to the 22 receipts or SMTP pacing state. |
 
 **Destination reconciliation.** The operator counted 11/11 in the archive and 11/11 in the portal, unchanged after reboot, with no duplicates or unexpected alerts. The queue had no open, uncertain or blocked deliveries. There were no download errors, footer holds or SMTP failures. These counts cover events observed by the worker. They cannot establish cloud event completeness.
 
@@ -193,7 +193,7 @@ The operator accepted two named SMTP routes ([#56](https://github.com/nocusham/u
 
 ## Shared P4P multi-relay wake and directory ports (2026-12-25)
 
-**[Issue #70](https://github.com/nocusham/ucon-trailcam-smtp/issues/70).** Extracted the shared SDK-free P4P directory and multi-relay wake module ([`src/ucon_trailcam_smtp/camera/p4p_relay.py`](../../src/ucon_trailcam_smtp/camera/p4p_relay.py)) and integrated it into DL04 discovery, sessions and PCAP classification ([`dl04_discovery.py`](../../src/ucon_trailcam_smtp/camera/dl04_discovery.py), [`dl04_relay.py`](../../src/ucon_trailcam_smtp/camera/dl04_relay.py), [`native_download.py`](../../src/ucon_trailcam_smtp/native_download.py), [`tools/dl04_session.py`](../../tools/dl04_session.py), [`tools/dl04_pcap.py`](../../tools/dl04_pcap.py)), verified offline and with strictly read-only live checks against the DL04 at [`66335cc24916`](https://github.com/nocusham/ucon-trailcam-smtp/commit/66335cc249162e331cea1bb4ab50f2ab0da9b278).
+**[Issue #70](https://github.com/nocusham/ucon-trailcam-smtp/issues/70).** Extracted the shared SDK-free P4P directory and multi-relay wake module ([`src/ucon_trailcam_smtp/camera/p4p_relay.py`](../../src/trailcam_smtp_bridge/camera/p4p_relay.py)) and integrated it into DL04 discovery, sessions and PCAP classification ([`dl04_discovery.py`](../../src/trailcam_smtp_bridge/camera/dl04_discovery.py), [`dl04_relay.py`](../../src/trailcam_smtp_bridge/camera/dl04_relay.py), [`native_download.py`](../../src/trailcam_smtp_bridge/native_download.py), [`tools/dl04_session.py`](../../tools/dl04_session.py), [`tools/dl04_pcap.py`](../../tools/dl04_pcap.py)), verified offline and with strictly read-only live checks against the DL04 at [`66335cc24916`](https://github.com/nocusham/ucon-trailcam-smtp/commit/66335cc249162e331cea1bb4ab50f2ab0da9b278).
 
 | Stage | Scope and environment | Verified outcome |
 | --- | --- | --- |
@@ -293,7 +293,7 @@ SQLite held 50 sent events, including 10 from before L3, and one pending event. 
 
 The photo captured November 29 at 06:14:51 UTC remained pending. Its latest retry reason was `missing`, and the camera incident remained open. The first and last confirmed failures span 76.7 hours. The last failure at 10:59:04 UTC on December 2 scheduled the next attempt for 16:59:04 UTC, a six-hour interval. The latest alarm timestamp was 10:57:57 UTC, consistent with the mail visible at 11:58 CET. The cause of the missing original remains open.
 
-The cloud log contained 11 recovery entries. At the snapshot the persistent failure counter was zero and the cursor lag was 55 seconds. The 12:27:01 UTC telemetry snapshot reported battery 100, signal 3, online state 2, charging 0 and low power 0, with timestamp 10:59:17 UTC for the last reported activity. Cumulative data and media occupied approximately 2.6 MiB and 20 MiB, respectively, according to `du -sh`. [L3 closure criteria](../RELEASE_ROADMAP.md#l3-and-s56-evidence)
+The cloud log contained 11 recovery entries. At the snapshot the persistent failure counter was zero and the cursor lag was 55 seconds. The 12:27:01 UTC telemetry snapshot reported battery 100, signal 3, online state 2, charging 0 and low power 0, with timestamp 10:59:17 UTC for the last reported activity. Cumulative data and media occupied approximately 2.6 MiB and 20 MiB, respectively, according to `du -sh`. [L3 closure criteria](RELEASE_ROADMAP.md#l3-and-s56-evidence)
 
 ### L3 closure evidence status (2026-12-04)
 
@@ -308,7 +308,7 @@ This section records the status before the December 4 host capture. The seven-da
 | Missing original | The photo captured at 2026-11-29 06:14:51 UTC (07:14:51 CET) was pending after 19 confirmed failures. The last confirmed failure was at 2026-12-02 10:59:04 UTC (11:59:04 CET), with the next attempt due at 16:59:04 UTC (17:59:04 CET). The camera incident remained open. The current retry and incident state is pending review. |
 | Inbox and telemetry | The December 2 excerpts showed 12 image mails for captures after the November 29 checkpoint and three original-download alarms dated November 30 through December 2. A full inbox reconciliation is pending. Earlier CSV evidence covered 531 samples and 178 distinct observations through November 29. The December 2 SQLite reading was one current telemetry snapshot. |
 
-The closure review needs the process and matching log, a read-only SQLite snapshot, the available telemetry observations, and actual inbox evidence for the L3 interval. Review each source's capture time if the worker is still running. In the log, a cycle header shows a start and the final alarm dispatch line shows that the cycle reached its last stage with cleanup disabled. Compare uptime and the cycle sequence for gaps, duplicates, restarts and stops. Review cloud, relay and SMTP counters alongside SQLite. Count accepted messages by distinct Message-ID and images by event receipt, bounded by the receipt acceptance time. Match inbox headers locally and report image and alarm coverage. Use persisted retry failures and incident timestamps to review the missing original, and count telemetry observations per camera by `observed_utc`. [Phase E criteria](../RELEASE_ROADMAP.md#l3-and-s56-evidence)
+The closure review needs the process and matching log, a read-only SQLite snapshot, the available telemetry observations, and actual inbox evidence for the L3 interval. Review each source's capture time if the worker is still running. In the log, a cycle header shows a start and the final alarm dispatch line shows that the cycle reached its last stage with cleanup disabled. Compare uptime and the cycle sequence for gaps, duplicates, restarts and stops. Review cloud, relay and SMTP counters alongside SQLite. Count accepted messages by distinct Message-ID and images by event receipt, bounded by the receipt acceptance time. Match inbox headers locally and report image and alarm coverage. Use persisted retry failures and incident timestamps to review the missing original, and count telemetry observations per camera by `observed_utc`. [Phase E criteria](RELEASE_ROADMAP.md#l3-and-s56-evidence)
 
 ### L3 post-minimum evidence (2026-12-04)
 
@@ -344,7 +344,7 @@ The nine supplied inbox views show 50 distinct image mail entries by capture tim
 
 SQLite's latest per-camera observation was **17:36:41 UTC (18:36:41 CET)** on December 4, with battery 100, signal code 3, online code 2, charging 0 and low power 0. The last reported activity was 17:02:00 UTC (18:02:00 CET). This reference version replaces the observation for each camera in `camera_telemetry`. The separate read-only query at 17:57:01 UTC (18:57:01 CET) found one telemetry row for one camera on the same checkout and confirmed the per-camera primary key. Its newer observation was 17:51:42 UTC (18:51:42 CET), 901 seconds after the observation at the cutoff, with the same reported values and last activity time. The previously reviewed series covered 531 local reads and 178 observations through November 29. These two December 4 snapshots establish one interval. The intervening series and its gaps remain unverified. Battery values are cloud reports. The earlier ambient-temperature data came from a separate sensor. [Runtime telemetry storage](https://github.com/nocusham/ucon-trailcam-smtp/blob/163f46ba2e355654a477a62073441dd61bbecb5a/camera_telemetry.py) · [Earlier telemetry evidence](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/SERVICE.md#l3-interim-checkpoint-2026-11-29)
 
-**Phase E closed on 2026-12-04 by owner approval.** The decision accepts the outstanding original at the capture cutoff, the process-start discrepancy, the limited telemetry coverage and the visual inbox reconciliation. [Phase E decision](../RELEASE_ROADMAP.md#l3-and-s56-evidence)
+**Phase E closed on 2026-12-04 by owner approval.** The decision accepts the outstanding original at the capture cutoff, the process-start discrepancy, the limited telemetry coverage and the visual inbox reconciliation. [Phase E decision](RELEASE_ROADMAP.md#l3-and-s56-evidence)
 
 The owner's shutdown check found no matching L3 worker at **2026-12-04 18:15:43 UTC (19:15:43 CET)**. The owner reported a verified private backup of the L3 log, SQLite database and media with a backup timestamp of **18:29:59 UTC (19:29:59 CET)**. The SQLite copy passed `PRAGMA quick_check` and the file SHA-256 checks passed. The post-shutdown copy held 60 `sent` events, one `pending` event and zero open delivery receipts. The last logged cycle start was 10,192. The detailed cycle and delivery review above covers the earlier cutoff at cycle 10,158.
 
@@ -385,7 +385,7 @@ On 2026-12-02, the tested source tree `01a59fbd622596d96487ae2931ab967839466961`
 | Maintenance on CPython 3.13.5 | Update, rollback, backup rotation and uninstall passed. A `SIGKILL` during program replacement left the startup interlock active. Recovery verified the previous program and preserved current SQLite receipts and media. |
 | Compatibility refusal on CPython 3.13.5 | The old program rejected the new `delivery_resolutions` table during rollback preparation. Program, SQLite state and originals retained their hashes. |
 
-The recorded bundle digests belong to the local test commit. Build a new bundle from the exact selected GitHub SHA for any later S5.6 review. The live provider checks, service-manager behavior on the current target and physical power-loss behavior are separate from these results. [Current release conditions](../RELEASE_ROADMAP.md)
+The recorded bundle digests belong to the local test commit. Build a new bundle from the exact selected GitHub SHA for any later S5.6 review. The live provider checks, service-manager behavior on the current target and physical power-loss behavior are separate from these results. [Current release conditions](RELEASE_ROADMAP.md)
 
 ## Phase C operator verification
 
@@ -403,7 +403,7 @@ SHA-256 of the bundle built by the package check was `58691a07a6693f5787d30ca795
 
 ### Debian LXC User systemd
 
-The owner reported a passing target run on 2026-12-02 in a disposable Debian 13 x86-64 Proxmox LXC with CPython 3.13.5 and systemd `257.13-1~deb13u1`. The fresh installation and static unit verification passed for candidate `3a7bcc5cdd19de148ec387a216113bf559564b9c`. Both the install and the interrupted update used the target-built candidate bundle with SHA-256 `14fc0f34e1669e17ccd3d22de86c2c774c3aab48865e82bf8a18e0d362e32b8d`. [Target procedure](../LXC.md#phase-c-operator-verification)
+The owner reported a passing target run on 2026-12-02 in a disposable Debian 13 x86-64 Proxmox LXC with CPython 3.13.5 and systemd `257.13-1~deb13u1`. The fresh installation and static unit verification passed for candidate `3a7bcc5cdd19de148ec387a216113bf559564b9c`. Both the install and the interrupted update used the target-built candidate bundle with SHA-256 `14fc0f34e1669e17ccd3d22de86c2c774c3aab48865e82bf8a18e0d362e32b8d`. [Target procedure](LXC.md#phase-c-operator-verification)
 
 The temporary User systemd unit used the three generated startup conditions and a local probe with a readiness file. Each synthetic marker was checked on its own with the completed-installation marker present. The controlled interruption then exercised the actual update path in the same disposable installation.
 
@@ -415,7 +415,7 @@ The temporary User systemd unit used the three generated startup conditions and 
 | After the controlled interruption | `no` | `inactive` | `0` | `no` |
 | After verified `--recover` | `yes` | `active` | `1575` | `yes` |
 
-Recovery reinstated previous program `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. Configuration, SQLite and media hashes matched the pre-interruption values, including the latest synthetic SMTP receipts in SQLite. The operator report confirmed removal of the temporary unit. Phase C passed for the intended User systemd mode. [Release roadmap](../RELEASE_ROADMAP.md)
+Recovery reinstated previous program `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. Configuration, SQLite and media hashes matched the pre-interruption values, including the latest synthetic SMTP receipts in SQLite. The operator report confirmed removal of the temporary unit. Phase C passed for the intended User systemd mode. [Release roadmap](RELEASE_ROADMAP.md)
 
 ## Revierwelt SMTP import (2026-12-02)
 
@@ -436,7 +436,7 @@ Both ports returned `EHLO 250` and advertised `SIZE 10485760` (10 MiB). The 5025
 | STARTTLS | The client timed out waiting for the SMTP greeting. |
 | Implicit TLS with the presented certificate added to local trust | Hostname verification failed with code 62 because the certificate identity differed from `smtp.revierwelt.de`. |
 
-The report observed the same certificate before and during the diagnostic send. The forum-reported port 5465 carried the diagnostic JPEG over TLS with certificate and hostname verification disabled. The later probe on that port failed with verification enabled. The project tracks camera-to-portal acceptance on the documented port 5025. The bridge's TLS transport uses Python's default verification context. [Bridge transport](../../src/ucon_trailcam_smtp/smtp_transport.py) · [Python TLS context](https://docs.python.org/3.13/library/ssl.html#ssl.create_default_context) · [Forum report on port 5465](https://forum.wildundhund.de/posts/5562371/)
+The report observed the same certificate before and during the diagnostic send. The forum-reported port 5465 carried the diagnostic JPEG over TLS with certificate and hostname verification disabled. The later probe on that port failed with verification enabled. The project tracks camera-to-portal acceptance on the documented port 5025. The bridge's TLS transport uses Python's default verification context. [Bridge transport](../../src/trailcam_smtp_bridge/smtp_transport.py) · [Python TLS context](https://docs.python.org/3.13/library/ssl.html#ssl.create_default_context) · [Forum report on port 5465](https://forum.wildundhund.de/posts/5562371/)
 
 ## Revierwelt SMTP certificate verification (2026-12-07)
 
@@ -452,7 +452,7 @@ The operator ran the installed candidate `869f3a33fd2f3ccf6a6a38b815cb6e096cc4e1
 | SMTP acceptance | The worker submitted one message with one JPEG. The acceptance receipt recorded 08:51:15 UTC (09:51:15 CET) and state `sent`. The cycle finished with zero failures. |
 | Portal import | The operator confirmed the image appeared in the test portal. The supplied screenshot showed a 09:51 CET entry with the matching event timestamp and JPEG metadata. |
 
-The result verifies one DL04 original from capture through the bridge to Revierwelt on port 5025. [Verification scope](../PRODUCTION_READINESS.md)
+The result verifies one DL04 original from capture through the bridge to Revierwelt on port 5025. [Verification scope](PRODUCTION_READINESS.md)
 
 ## XEGA XG-23 and UBox interim results (2026-12-04)
 
@@ -468,7 +468,7 @@ The operator confirmed SD video and motion detection enabled and found no automa
 
 ## DEATTI DL04 recording mode and preview (2026-12-05)
 
-The owner's December 4–5 test report covers a DEATTI DL04 (H4) with firmware `2167.0.13.46` and Ucon Android `2.0.13` in a separate post-L3 test window. SD video storage was enabled and cloud video storage was disabled. Both app-selected modes remained visible after restarting Ucon and reconnecting. The initial picture mode was confirmed again after the final trial. All test times below are CET. [Capture mode comparison](../UBOX_RESEARCH.md#post-l3-capture-mode-comparison)
+The owner's December 4–5 test report covers a DEATTI DL04 (H4) with firmware `2167.0.13.46` and Ucon Android `2.0.13` in a separate post-L3 test window. SD video storage was enabled and cloud video storage was disabled. Both app-selected modes remained visible after restarting Ucon and reconnecting. The initial picture mode was confirmed again after the final trial. All test times below are CET. [Capture mode comparison](UBOX_RESEARCH.md#post-l3-capture-mode-comparison)
 
 The control capture recorded the advanced-settings exchange `960` / `961`. On December 4, both mode changes produced **IOCTRL 74 on channel 0** through the authenticated P4P/KCP relay. The 12-byte body used **zero-based offset 6** with value `0` for video and `1` for picture, with zeroes in the other positions. In both captures, `74` was sent after selecting the mode and before leaving the settings page. The response `75` contained 12 zero bytes. Its formal field semantics remain open. [SDK IOCTRL interface](https://github.com/ArtemKiyashko/p4p_camera_sdk/blob/v0.1.16/src/p4p_camera_sdk/relay.py#L320-L332) · [SDK settings identifiers](https://github.com/ArtemKiyashko/p4p_camera_sdk/blob/v0.1.16/src/p4p_camera_sdk/sdcard.py#L24-L31)
 
@@ -494,7 +494,7 @@ The operator verified single-original delivery and restart on a private installa
 | TLS delivery | The worker reported one verified image, one sent message and a successful cycle on the implicit TLS route. The operator downloaded the JPEG from the test inbox and its SHA-256 matched the stored download receipt. |
 | Restart | A separate worker invocation on the same queue recognized one known cloud event and found zero photos ready for SMTP. The cycle reported zero failures. The query returned the same single Message-ID and the same last SMTP attempt timestamp. The operator confirmed that the inbox still contained one message for the test photo. |
 
-Phase F passed for this DL04, candidate and single-image TLS route. [Revierwelt delivery](#revierwelt-dl04-live-delivery-2026-12-12) has a separate live record. Live grouped delivery and broader UBIA event completeness remain open. Phase G records the publication and production decision. [Verification scope](../PRODUCTION_READINESS.md) · [Release roadmap](../RELEASE_ROADMAP.md)
+Phase F passed for this DL04, candidate and single-image TLS route. [Revierwelt delivery](#revierwelt-dl04-live-delivery-2026-12-12) has a separate live record. Live grouped delivery and broader UBIA event completeness remain open. Phase G records the publication and production decision. [Verification scope](PRODUCTION_READINESS.md) · [Release roadmap](RELEASE_ROADMAP.md)
 
 ## Photo email regression (2026-12-12)
 
@@ -512,7 +512,7 @@ The wheel check verified 49 runtime Python files and the development bundle chec
 
 ## Internal camera interface (2026-12-12)
 
-Step 2 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) was checked at [`8abb62e377bf`](https://github.com/nocusham/ucon-trailcam-smtp/commit/8abb62e377bff50cc9ff124e0c1a4a6e6b290ac3) on Debian 13.7 x86-64 with GCC 14.2.0. Each run used synthetic fixtures and isolated environments. [Interface and responsibilities](../INTERNAL_CAMERA_LIBRARY.md#read-only-interface) · [Test commands](../../tests/README.md)
+Step 2 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) was checked at [`8abb62e377bf`](https://github.com/nocusham/ucon-trailcam-smtp/commit/8abb62e377bff50cc9ff124e0c1a4a6e6b290ac3) on Debian 13.7 x86-64 with GCC 14.2.0. Each run used synthetic fixtures and isolated environments. [Interface and responsibilities](INTERNAL_CAMERA_LIBRARY.md#read-only-interface) · [Test commands](../../tests/README.md)
 
 | Suite | CPython 3.12.16 | CPython 3.13.5 | Scope |
 | --- | ---: | ---: | --- |
@@ -526,7 +526,7 @@ The simulations covered UID selection, session cleanup, complete inventories, ex
 
 ## Ucon account discovery (2026-12-12)
 
-Step 3 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) was verified at [`abca0c8a2502`](https://github.com/nocusham/ucon-trailcam-smtp/commit/abca0c8a2502de7d24ce7a6fb493907b424a386c) on Debian 13.7 x86-64 with GCC 14.2.0. The [Ucon account provider](../INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) uses HTTPX and the standard library. The tests used synthetic data and temporary directories. [Test instructions](../../tests/README.md#camera-interface-without-the-sdk)
+Step 3 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) was verified at [`abca0c8a2502`](https://github.com/nocusham/ucon-trailcam-smtp/commit/abca0c8a2502de7d24ce7a6fb493907b424a386c) on Debian 13.7 x86-64 with GCC 14.2.0. The [Ucon account provider](INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) uses HTTPX and the standard library. The tests used synthetic data and temporary directories. [Test instructions](../../tests/README.md#camera-interface-without-the-sdk)
 
 | Suite | CPython 3.12.16 | CPython 3.13.5 | Scope |
 | --- | ---: | ---: | --- |
@@ -542,7 +542,7 @@ No live Ucon login, camera connection or SMTP submission took place. Live token 
 
 ## DL04 session probe (2026-12-12)
 
-The offline portion of step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) was checked at [`c81ecbca3597`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c81ecbca35971d7b328a28b4e82494698a139987) on Debian 13.7 x86-64. The [reader](../INTERNAL_CAMERA_LIBRARY.md#dl04-read-only-session) and [checkout probe](DL04_READ_SESSION.md) used synthetic inputs. [Test instructions](../../tests/README.md#camera-interface-without-the-sdk)
+The offline portion of step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) was checked at [`c81ecbca3597`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c81ecbca35971d7b328a28b4e82494698a139987) on Debian 13.7 x86-64. The [reader](INTERNAL_CAMERA_LIBRARY.md#dl04-read-only-session) and [checkout probe](DL04_READ_SESSION.md) used synthetic inputs. [Test instructions](../../tests/README.md#camera-interface-without-the-sdk)
 
 | Suite | CPython 3.12.16 | CPython 3.13.5 | Scope |
 | --- | ---: | ---: | --- |
@@ -782,7 +782,7 @@ All eight previously differing entries outside the still set had one index key a
 
 ## DL04 measurements and private capture 2026-12-14
 
-[Step 6.1](../INTERNAL_CAMERA_LIBRARY.md#dl04-measurement-plan) follows the [paired motion original](#dl04-paired-motion-original-2026-12-13). The [measurement code](https://github.com/nocusham/ucon-trailcam-smtp/commit/7442cf0fca1254b9213eb0bcdbd2ae9fdd5b90fd) covers account selection, directory collection, both relay readers and local cleanup. The [review follow-up](https://github.com/nocusham/ucon-trailcam-smtp/commit/ddf1e5571fbd282795202a6f0e2f2f97c54e4281) checks individual attempts and preserves incomplete capture results on later review.
+[Step 6.1](INTERNAL_CAMERA_LIBRARY.md#dl04-measurement-plan) follows the [paired motion original](#dl04-paired-motion-original-2026-12-13). The [measurement code](https://github.com/nocusham/ucon-trailcam-smtp/commit/7442cf0fca1254b9213eb0bcdbd2ae9fdd5b90fd) covers account selection, directory collection, both relay readers and local cleanup. The [review follow-up](https://github.com/nocusham/ucon-trailcam-smtp/commit/ddf1e5571fbd282795202a6f0e2f2f97c54e4281) checks individual attempts and preserves incomplete capture results on later review.
 
 | Check on `ddf1e5571fbd` | CPython 3.12.16 | CPython 3.13.5 |
 | --- | ---: | ---: |
@@ -990,7 +990,7 @@ The native reader had a shorter median interval to first feedback and more repea
 
 ## DL04 service integration
 
-[Step 8](../INTERNAL_CAMERA_LIBRARY.md#service-integration) added [per-camera reader selection](https://github.com/nocusham/ucon-trailcam-smtp/commit/f5fdcbd807642033615ccbca076973e5716edca5) to both download paths. The [automated test revision](https://github.com/nocusham/ucon-trailcam-smtp/commit/73905c697fe9948daac43a98f6c5a99e2020ce79) adds a repeatable service capture review and type annotations after the operator run. The installed application still requires SDK 0.1.16.
+[Step 8](INTERNAL_CAMERA_LIBRARY.md#service-integration) added [per-camera reader selection](https://github.com/nocusham/ucon-trailcam-smtp/commit/f5fdcbd807642033615ccbca076973e5716edca5) to both download paths. The [automated test revision](https://github.com/nocusham/ucon-trailcam-smtp/commit/73905c697fe9948daac43a98f6c5a99e2020ce79) adds a repeatable service capture review and type annotations after the operator run. The installed application still requires SDK 0.1.16.
 
 | Offline checks | CPython 3.12.16 | CPython 3.13.5 | CPython 3.14.4 |
 | --- | ---: | ---: | ---: |
@@ -1108,7 +1108,7 @@ The zero-route pattern seen during app connection attempts was absent from the s
 
 ### DL04 event list errors
 
-On 2026-12-16, an offline check of [the service at step 8](https://github.com/nocusham/ucon-trailcam-smtp/commit/f5e338e5affec4829d635006115d683689d0adaf) used the [one-camera intake fixture](../../tests/test_cloud_intake.py), a temporary SQLite queue and simulated responses. It exercised [event list parsing](../../src/ucon_trailcam_smtp/cloud_api.py) and [session handling](../../src/ucon_trailcam_smtp/cloud_intake.py) on Python 3.12.16. Device discovery and credentials were simulated. No live request was made.
+On 2026-12-16, an offline check of [the service at step 8](https://github.com/nocusham/ucon-trailcam-smtp/commit/f5e338e5affec4829d635006115d683689d0adaf) used the [one-camera intake fixture](../../tests/test_cloud_intake.py), a temporary SQLite queue and simulated responses. It exercised [event list parsing](../../src/trailcam_smtp_bridge/cloud_api.py) and [session handling](../../src/trailcam_smtp_bridge/cloud_intake.py) on Python 3.12.16. Device discovery and credentials were simulated. No live request was made.
 
 | Simulated event list response | Failed cycle at second 1120 | Successful response after backoff at second 1240 |
 | --- | --- | --- |
@@ -1117,7 +1117,7 @@ On 2026-12-16, an offline check of [the service at step 8](https://github.com/no
 
 Both cases used a 60-second polling interval. The baseline at 1000 and a successful poll at 1060 preceded the error. Both failures cleared the ready camera set, held the cursor at 1060 and deferred the poll at 1239. The next simulated success advanced the cursor to 1240. A separate device-list refresh failure with code `10004` cleared the session. A login rejection with code `20005` has its own persistent block.
 
-The simulated success does not establish that a real expired session can recover. Stop a bounded trial on the first failed poll, including `10004`. The [ordinary service cycle](../../src/ucon_trailcam_smtp/service_cycle.py) can still dispatch alarms and previously verified images after a cloud error. The trial must prevent further submissions before those callbacks run. A check at the end of the cycle alone would be too late.
+The simulated success does not establish that a real expired session can recover. Stop a bounded trial on the first failed poll, including `10004`. The [ordinary service cycle](../../src/trailcam_smtp_bridge/service_cycle.py) can still dispatch alarms and previously verified images after a cloud error. The trial must prevent further submissions before those callbacks run. A check at the end of the cycle alone would be too late.
 
 ### Step 8 follow-up verification
 
@@ -1155,7 +1155,7 @@ The successful run verifies automatic RAW capture and cloud polling around the w
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.
 
-The review brief [Phase A](PHASE_A_AUDIT_PROMPT.md) is retained for context. A later report at the same audited SHA supplies independent offline evidence summarized in the [readiness matrix](../PRODUCTION_READINESS.md). It is independent of the owner checkpoints listed above.
+The review brief [Phase A](PHASE_A_AUDIT_PROMPT.md) is retained for context. A later report at the same audited SHA supplies independent offline evidence summarized in the [readiness matrix](PRODUCTION_READINESS.md). It is independent of the owner checkpoints listed above.
 
 From any checkout with the documented refactor history, original files remain accessible under the exact baseline. The command below reads the original service record.
 

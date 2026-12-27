@@ -84,7 +84,7 @@ class FooterDeliveryTests(unittest.TestCase):
         record_history(self.db, ['ucon:first'], [{'device_uid': 'first', 'dynamic_info': {'signal': 3}}], 900)
         record_history(self.db, ['ucon:second'], [{'device_uid': 'second', 'dynamic_info': {'signal': 4}}], 950)
         before = (a.read_bytes(), b.read_bytes())
-        args = ['camera_smtp.py', '--config', str(self.config), '--queue-db', str(self.queue),
+        args = ['trailcam_smtp_bridge.camera_smtp', '--config', str(self.config), '--queue-db', str(self.queue),
                 '--day', '1970-01-01', '--tz', 'UTC', '--send', '--camera', 'Wald_1']
         with (patch('sys.argv', args), redirect_stdout(StringIO()),
               patch.object(camera_smtp, 'read_secret_values', return_value={}),

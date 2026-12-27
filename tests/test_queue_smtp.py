@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -16,6 +17,9 @@ from trailcam_smtp_bridge.mail_message import build_message
 from trailcam_smtp_bridge.queue_smtp import DeliveryError, message_batches, ready_rows, process, validate_destination
 from trailcam_smtp_bridge.smtp_size import effective_limit, message_bytes
 from trailcam_smtp_bridge.smtp_transport import transmit
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class QueueSMTPTests(unittest.TestCase):
@@ -111,14 +115,15 @@ class QueueSMTPTests(unittest.TestCase):
 
     def test_checkout_cli_default_and_explicit_limit(self):
         self.pad_original('a', 8 * 1024 * 1024)
-        script = Path(__file__).resolve().parents[1] / 'queue_smtp.py'
-        command = [sys.executable, str(script), '--queue-db', str(Path(self.tmp.name) / 'test.sqlite3'),
+        env = dict(os.environ, PYTHONPATH=str(ROOT / 'src'))
+        command = [sys.executable, '-m', 'trailcam_smtp_bridge.queue_smtp',
+                   '--queue-db', str(Path(self.tmp.name) / 'test.sqlite3'),
                    '--day', '1970-01-01', '--tz', 'UTC', '--mode', 'single']
-        default = subprocess.run(command, capture_output=True, text=True, check=True, timeout=15)
+        default = subprocess.run(command, env=env, capture_output=True, text=True, check=True, timeout=15)
         self.assertIn('SMTP plan: mode=single, messages=1, images=2', default.stdout)
         self.assertIn('limit_bytes=10485760', default.stdout)
         override = subprocess.run(command + ['--max-message-bytes', '12582912'],
-                                  capture_output=True, text=True, check=True, timeout=15)
+                                  env=env, capture_output=True, text=True, check=True, timeout=15)
         self.assertIn('SMTP plan: mode=single, messages=2, images=2', override.stdout)
         self.assertNotIn('SMTP size hold', override.stdout)
         self.assertEqual(self.states(), ['downloaded', 'downloaded', 'pending'])

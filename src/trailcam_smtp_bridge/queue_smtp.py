@@ -561,7 +561,8 @@ def main():
             queue_schema.validate(db)
             cameras = db.execute('SELECT DISTINCT camera_uid FROM events LIMIT 2').fetchall()
             if len(cameras) > 1:
-                raise DeliveryError('Multiple cameras require camera_smtp.py with explicit profiles')
+                raise DeliveryError('Multiple cameras require python -m trailcam_smtp_bridge.camera_smtp '
+                                    'with explicit profiles')
             uncertain = bool(cameras and camera_uncertain(db, cameras[0][0]))
             rows = ready_rows(db, begin, end, args.limit, 'sent' if args.preview_sent else 'downloaded',
                               for_delivery=args.send)
@@ -582,7 +583,8 @@ def main():
                 targets = db.execute('SELECT route_name,recipient_key FROM smtp_route_bindings '
                                      'WHERE camera_uid=?', cameras[0]).fetchall()
                 if len(targets) != 1 or targets[0][1] != recipient.lower():
-                    raise DeliveryError('Use camera_smtp.py to select a configured route')
+                    raise DeliveryError('Use python -m trailcam_smtp_bridge.camera_smtp '
+                                        'to select a configured route')
                 send = lambda msg: send_message(msg, host, port, security, username, password)
                 route = dict(route_name=targets[0][0], host=host, port=port, security=security, sender=sender,
                              recipient=recipient, mode=args.mode)

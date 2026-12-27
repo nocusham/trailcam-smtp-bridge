@@ -39,7 +39,7 @@ For a [single original check](../../tools/README.md), use the same completed fie
 
 The recorder covers this test process in a fresh IPv4 network namespace. The PCAP contains both directions at its virtual Ethernet interface, including DNS, encrypted HTTPS, directory traffic, wake attempts, live media, transfer and logout. Host SSH and other applications stay outside the namespace. The test resolver sends A queries to the namespace DNS forwarder. The controller removes `SSLKEYLOGFILE` for the child. No TLS keys are needed. Traffic on the physical uplink may differ because pasta forwards the connections.
 
-A separate [phone observation](DL04_READ_SESSION.md#optional-phone-observation) still uses app-filtered PCAPdroid with sign-in outside the recording. The installed service and SMTP commands have no automatic recorder. For any other network test arrange [private capture](../INTERNAL_CAMERA_LIBRARY.md#required-private-captures) of just that test first.
+A separate [phone observation](DL04_READ_SESSION.md#optional-phone-observation) still uses app-filtered PCAPdroid with sign-in outside the recording. The installed service and SMTP commands have no automatic recorder. For any other network test arrange [private capture](INTERNAL_CAMERA_LIBRARY.md#required-private-captures) of just that test first.
 
 ## Review offline
 
@@ -111,7 +111,7 @@ Each attempt has its own `measurements.reader`, `number` and monotonic `at_ms` o
 | Original | `metadata_request` through `metadata_reply`, `data_request` through `last_block`, then `verified`. Compare blocks, repeats and verified JPEG bytes. In historical SDK reports, `temporary_io_us` measures directory creation, file writing, readback and cleanup inside the original read. |
 | Cleanup | Check logout timing and reply shape separately from local closure and the first error. |
 
-Decoded data overlaps network traffic. Never add media or JPEG sizes to UDP totals. DNS, HTTPS and directory traffic stay separate. A single fixed-order pair cannot rank the readers. Compare [carrier, SIM prompts and battery observations](../INTERNAL_CAMERA_LIBRARY.md#sim-and-battery-observations) separately.
+Decoded data overlaps network traffic. Never add media or JPEG sizes to UDP totals. DNS, HTTPS and directory traffic stay separate. A single fixed-order pair cannot rank the readers. Compare [carrier, SIM prompts and battery observations](INTERNAL_CAMERA_LIBRARY.md#sim-and-battery-observations) separately.
 
 ## Protect the evidence
 

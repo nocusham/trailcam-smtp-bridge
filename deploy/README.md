@@ -1,10 +1,10 @@
 # Deployment and maintenance
 
-Private DL04 source builds of [`c0873ec95479`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c0873ec954792557364d9f52273708dfc5b2e86b) are approved for private two-route schema-2 operation (subject to an [explicit Pillow 13.0.0 exception](../docs/RELEASE_ROADMAP.md#dl04-schema-2-production-decision)), superseding the earlier single-route [Phase G baseline](../docs/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision) (`2a3ecbbbf744`); use a fresh disposable development installation for unapproved `main` changes. Never point development tooling at the protected L3 checkout or its data.
+Private DL04 source builds of [`c0873ec95479`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c0873ec954792557364d9f52273708dfc5b2e86b) are approved for private two-route schema-2 operation (subject to an [explicit Pillow 13.0.0 exception](../docs/development/RELEASE_ROADMAP.md#dl04-schema-2-production-decision)), superseding the earlier single-route [Phase G baseline](../docs/development/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision) (`2a3ecbbbf744`); use a fresh disposable development installation for unapproved `main` changes. Never point development tooling at the protected L3 checkout or its data.
 
 ## Installation contract
 
-Linux and Python 3.12 or later with `venv`/`pip` are required. Run installation, backup and maintenance as the unprivileged owner. Use a dedicated, private directory chosen by that owner. The default installation target is `~/ucon-trailcam-smtp`. Use an explicit new target for testing. A separately provisioned service account is optional. System packages, account provisioning and a system unit may require an administrator. [Validated targets](../docs/PRODUCTION_READINESS.md) · [Debian LXC](../docs/LXC.md)
+Linux and Python 3.12 or later with `venv`/`pip` are required. Run installation, backup and maintenance as the unprivileged owner. Use a dedicated, private directory chosen by that owner. The default installation target is `~/ucon-trailcam-smtp`. Use an explicit new target for testing. A separately provisioned service account is optional. System packages, account provisioning and a system unit may require an administrator. [Validated targets](../docs/development/PRODUCTION_READINESS.md) · [Debian LXC](../docs/development/LXC.md)
 
 | Path inside the installation | Role |
 | --- | --- |
@@ -89,7 +89,7 @@ python3 -m deploy.systemd_unit --directory "$INSTALL" --mode system \
 
 The user variant uses the current account and `default.target`. The system variant requires an existing named non-root owner and uses `multi-user.target`. `--interval` defaults to 60 seconds and accepts 10–900. Relay, image SMTP and alarm SMTP are individually enabled in the rendered unit only through `--download`, `--send` and `--send-alerts`. A running worker still polls enabled providers without those flags. Both units use explicit absolute paths, `UMask=0077`, `NoNewPrivileges=true` and journal output. The renderer declares a 60-second failure restart, SIGINT stop and a 90-second stop timeout.
 
-Installing or enabling a unit and setting lingering are separate administrative operations. Lingering allows the user manager to run without an interactive login. Starting an enabled camera worker requires the applicable approval. Before maintenance, stop all writers and ensure the worker stays stopped, including possible automatic activation after reboot. [LXC and lingering evidence](../docs/LXC.md)
+Installing or enabling a unit and setting lingering are separate administrative operations. Lingering allows the user manager to run without an interactive login. Starting an enabled camera worker requires the applicable approval. Before maintenance, stop all writers and ensure the worker stays stopped, including possible automatic activation after reboot. [LXC and lingering evidence](../docs/development/LXC.md)
 
 ## Backups and restore
 
@@ -145,7 +145,7 @@ After successful apply or rollback, rotation keeps the current verified complete
 
 Apply and rollback publish a startup interlock under the installation root before moving any program path. Rendered User systemd and system units check it independently of the venv. The foreground worker checks it before opening the queue, then rechecks under the queue lock. Replace previously rendered units with ones that include the maintenance conditions before the first guarded update. Use a foreground entry point that includes the guard for this workflow.
 
-For handled exceptions, apply attempts to restore original program paths. If the interlock remains, identify the `update-NAME` group from `.maintenance-in-progress` and run the recovery command with all workers stopped and an interpreter outside the installation. Recovery verifies the saved previous bundle, current SQLite and media, and the reinstated venv. It clears the interlock after checks succeed and retains the current configuration, database and SMTP receipts. It can be repeated after a recoverable interruption. A power loss can still damage or lose files in the venv or the underlying filesystem. Keep an installation with a failed recovery inactive and retain its update group for inspection. [Open release conditions](../docs/RELEASE_ROADMAP.md#phase-a-findings)
+For handled exceptions, apply attempts to restore original program paths. If the interlock remains, identify the `update-NAME` group from `.maintenance-in-progress` and run the recovery command with all workers stopped and an interpreter outside the installation. Recovery verifies the saved previous bundle, current SQLite and media, and the reinstated venv. It clears the interlock after checks succeed and retains the current configuration, database and SMTP receipts. It can be repeated after a recoverable interruption. A power loss can still damage or lose files in the venv or the underlying filesystem. Keep an installation with a failed recovery inactive and retain its update group for inspection. [Open release conditions](../docs/development/RELEASE_ROADMAP.md#phase-a-findings)
 
 ## Uninstall
 

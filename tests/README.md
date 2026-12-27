@@ -2,7 +2,7 @@
 
 Run from a separate repository checkout with a dedicated environment. The tests use synthetic credentials, temporary locations and mocks. Review any verification script for side effects before use, especially when invoking an optional systemd local-probe mode.
 
-Follow the [private capture procedure](../docs/INTERNAL_CAMERA_LIBRARY.md#required-private-captures) for live tests that exchange network packets. The [UDP loopback test](test_h4_traffic.py) writes synthetic send/receive socket payloads inside a private, self-cleaning `dl04-loopback-*` temporary directory outside the checkout and removes it on teardown. Purely in-memory tests generate no network packets.
+Follow the [private capture procedure](../docs/development/INTERNAL_CAMERA_LIBRARY.md#required-private-captures) for live tests that exchange network packets. The [UDP loopback test](test_h4_traffic.py) writes synthetic send/receive socket payloads inside a private, self-cleaning `dl04-loopback-*` temporary directory outside the checkout and removes it on teardown. Purely in-memory tests generate no network packets.
 
 ## Verification workflow
 
@@ -36,13 +36,13 @@ bash deploy/check-package.sh "$REF_PY"
 | Source layout, archive isolation and dependency boundaries | [Package layout](test_package_layout.py), [runtime and archive boundaries](test_runtime_boundaries.py), [dependency and packaging boundaries](test_dependency_boundaries.py), [release bundle](test_release_bundle.py) and [CLI help](test_cli_help.py). |
 | Packaging and disposable maintenance | The development scripts in [deployment](../deploy/README.md) (including [installed smoke check](s56_installed_check.py) run by `deploy/check-install.sh`). |
 | Archived milestone probes and XG-23 prototype | Completed DL04 step 4–9 probes, S5.6 UBIA evaluator, Phase A runtime audit and the standalone [XG-23 offline suite](../archive/research/xg23/README.md) live under [archive/](../archive/README.md) outside mandatory test runs. |
-| Disposable Proxmox LXC and systemd probes | [Debian LXC](../docs/LXC.md). |
+| Disposable Proxmox LXC and systemd probes | [Debian LXC](../docs/development/LXC.md). |
 
-The tests cover rendered units and mocked SMTP. The test count alone does not establish live delivery, inbox acceptance, shared-queue behavior under arbitrary writers or crash recovery. See the [readiness matrix](../docs/PRODUCTION_READINESS.md) and the [historical test evidence](../docs/development/TEST_EVIDENCE.md) for version-specific results and archived milestone suites.
+The tests cover rendered units and mocked SMTP. The test count alone does not establish live delivery, inbox acceptance, shared-queue behavior under arbitrary writers or crash recovery. See the [readiness matrix](../docs/development/PRODUCTION_READINESS.md) and the [historical test evidence](../docs/development/TEST_EVIDENCE.md) for version-specific results and archived milestone suites.
 
 ## Camera interface without the SDK
 
-Use a fresh virtual environment from the repository root. The [interface](../docs/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) imports with the standard library alone. The [Ucon provider](../docs/INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) uses HTTPX. The transfer tests generate JPEGs with Pillow and reuse the application's image validator.
+Use a fresh virtual environment from the repository root. The [interface](../docs/development/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) imports with the standard library alone. The [Ucon provider](../docs/development/INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) uses HTTPX. The transfer tests generate JPEGs with Pillow and reuse the application's image validator.
 
 ```sh
 python -m pip install -c deploy/requirements-reference.txt Pillow httpx kcp

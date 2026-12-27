@@ -41,7 +41,7 @@ reader = "native"
 camera_timezone = "Europe/Berlin"
 ```
 
-Confirm the clock zone independently. Use a named zone such as `Europe/Berlin` or `UTC`. Host-specific keys (`localtime`, `posixrules`) and the alternate `posix/` and `right/` trees are rejected. The top-level `timezone` formats mail and the history command's `--tz` selects dates. Neither supplies the SD filename zone. The SD list has UTC seconds only. A repeated local time during a clock change, a competing match or a filename with a different local second stops the read. [Identity checks](INTERNAL_CAMERA_LIBRARY.md#service-integration)
+Confirm the clock zone independently. Use a named zone such as `Europe/Berlin` or `UTC`. Host-specific keys (`localtime`, `posixrules`) and the alternate `posix/` and `right/` trees are rejected. The top-level `timezone` formats mail and the history command's `--tz` selects dates. Neither supplies the SD filename zone. The SD list has UTC seconds only. A repeated local time during a clock change, a competing match or a filename with a different local second stops the read. [Identity checks](development/INTERNAL_CAMERA_LIBRARY.md#service-integration)
 
 | Existing setting | Migration behavior |
 | --- | --- |
@@ -220,4 +220,4 @@ Historical sending and the configured manual camera sender accept a per-invocati
 
 A writing cleanup expires individual open routes strictly after `automatic_days` from capture, including paused routes and images without downloads. Unresolved attempts and size holds remain protected. Cleanup waits for all planned routes to finish or expire and for the image interval after the **latest** acceptance, including historical resends. A mixed result stays `partial`.
 
-The standalone media cleanup tool previews by default and uses `--apply` for changes. The automatic age cutoff still affects processing even if managed image cleanup is disabled. Uncertain deliveries protect their evidence. Definitely unsent events can expire, including local originals eligible for age-based deletion. Manual exports are separate from managed retention. The [architecture](ARCHITECTURE.md#queue-state-and-tables) describes the state transitions.
+The standalone media cleanup tool previews by default and uses `--apply` for changes. The automatic age cutoff still affects processing even if managed image cleanup is disabled. Uncertain deliveries protect their evidence. Definitely unsent events can expire, including local originals eligible for age-based deletion. Manual exports are separate from managed retention. The [architecture](development/ARCHITECTURE.md#queue-state-and-tables) describes the state transitions.
