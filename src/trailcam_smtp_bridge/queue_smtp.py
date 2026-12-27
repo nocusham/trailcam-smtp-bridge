@@ -17,6 +17,9 @@ from PIL.ExifTags import Base
 from trailcam_smtp_bridge.automatic_receipts import mark_accepted
 from trailcam_smtp_bridge.camera_telemetry import latest_camera_observation
 from trailcam_smtp_bridge.image_footer import FooterBatch
+from trailcam_smtp_bridge.mail_i18n import (
+    DEFAULT_MAIL_LANGUAGE, mail_catalog, parse_mail_language,
+)
 from trailcam_smtp_bridge.mail_message import mail_heading
 from trailcam_smtp_bridge.mail_subject import DEFAULT_TIMEZONE, camera_subject
 from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
@@ -149,7 +152,9 @@ def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None, *, ro
 
 def prepare(row, load_image, build_message, sender, recipient, *, camera_name=None,
             observation=None, timezone=DEFAULT_TIMEZONE, footer=None,
-            video_receipts=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES):
+            video_receipts=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES,
+            mail_language=DEFAULT_MAIL_LANGUAGE):
+    parse_mail_language(mail_language)
     uid, ident, stamp, raw, sd, path, digest, size, width, height = row
     event = json.loads(raw)
     if is_video_derived_event(event):
@@ -186,7 +191,7 @@ def prepare(row, load_image, build_message, sender, recipient, *, camera_name=No
                 event=event, camera_name=camera_name, observation=observation,
                 timezone=timezone, footer_timezone=footer.timezone if with_footer else None,
                 config=vd_cfg, smtp_limit_bytes=max_message_bytes,
-                message_builder=build_message,
+                message_builder=build_message, mail_language=mail_language,
             )
         finally:
             scene.close()
@@ -234,6 +239,8 @@ def prepare(row, load_image, build_message, sender, recipient, *, camera_name=No
         source = {'footer_text': text}
     else:
         source = {'sd_original': True}
+    if mail_language != DEFAULT_MAIL_LANGUAGE:
+        source['mail_language'] = mail_language
     msg = build_message(sender, recipient, image, event, camera_name=camera_name,
                         observation=observation, timezone=timezone, **source)
     attachments = list(msg.iter_attachments())
@@ -244,15 +251,19 @@ def prepare(row, load_image, build_message, sender, recipient, *, camera_name=No
             raise FooterValidationError
         raise DeliveryError('MIME attachment differs from verified original')
     when = dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat()
-    subject = (camera_subject(camera_name, [stamp], timezone=timezone) if camera_name is not None
-               else f'Wildkamera - {filename} - {when}')
+    catalog = mail_catalog(mail_language)
+    subject = (camera_subject(camera_name, [stamp], timezone=timezone, mail_language=mail_language)
+               if camera_name is not None else
+               catalog.text('subject.fallback_dated', filename=filename, when=when))
     msg.replace_header('Subject', subject)
     return msg
 
 
-def grouped_message(prepared, camera_name, *, timezone=DEFAULT_TIMEZONE):
+def grouped_message(prepared, camera_name, *, timezone=DEFAULT_TIMEZONE,
+                    mail_language=DEFAULT_MAIL_LANGUAGE):
+    catalog = mail_catalog(mail_language)
     msg = deepcopy(prepared[0][1])
-    heading = mail_heading()
+    heading = mail_heading(mail_language)
     sections = [heading]
     for i, (_, individual) in enumerate(prepared, 1):
         attachment, = individual.iter_attachments()
@@ -260,13 +271,15 @@ def grouped_message(prepared, camera_name, *, timezone=DEFAULT_TIMEZONE):
         if body is None:
             raise DeliveryError('Missing plain-text event metadata')
         details = body.get_content().removeprefix(heading + '\n\n').rstrip('\n')
-        sections.append(f'Bild {i}\n{details}')
+        sections.append(f'{catalog.text("group.section", index=i)}\n{details}')
         if i > 1:
             msg.attach(attachment)
     msg.get_body(preferencelist=('plain',)).set_content('\n\n'.join(sections), cte='quoted-printable')
     rows = [row for row, _ in prepared]
-    subject = (camera_subject(camera_name, [row[2] for row in rows], grouped=True, timezone=timezone)
-               if camera_name is not None else f'Wildkamera - {len(rows)} Originalbilder')
+    subject = (camera_subject(camera_name, [row[2] for row in rows], grouped=True, timezone=timezone,
+                              mail_language=mail_language) if camera_name is not None else
+               catalog.text('subject.grouped_fallback', count=len(rows),
+                            kind=catalog.plural('group.original_photo', len(rows))))
     msg.replace_header('Subject', subject)
     if len(list(msg.iter_attachments())) != len(rows):
         raise DeliveryError('Unexpected grouped attachment count')
@@ -274,7 +287,7 @@ def grouped_message(prepared, camera_name, *, timezone=DEFAULT_TIMEZONE):
 
 
 def message_batches(prepared, mode, *, camera_name=None, limit=DEFAULT_MAX_MESSAGE_BYTES,
-                    timezone=DEFAULT_TIMEZONE):
+                    timezone=DEFAULT_TIMEZONE, mail_language=DEFAULT_MAIL_LANGUAGE):
     """Split chronologically by serialized MIME size and report individual holds."""
     if mode not in ('single', 'grouped'):
         raise DeliveryError('Invalid SMTP mode')
@@ -292,7 +305,8 @@ def message_batches(prepared, mode, *, camera_name=None, limit=DEFAULT_MAX_MESSA
             else:
                 batches.append(([row], individual))
             continue
-        candidate = grouped_message(group + [item], camera_name, timezone=timezone)
+        candidate = grouped_message(group + [item], camera_name, timezone=timezone,
+                                    mail_language=mail_language)
         size = message_bytes(candidate)
         if size <= limit:
             group.append(item)
@@ -301,7 +315,8 @@ def message_batches(prepared, mode, *, camera_name=None, limit=DEFAULT_MAX_MESSA
         if group:
             batches.append(([r for r, _ in group], message))
             group, message = [], None
-            candidate = grouped_message([item], camera_name, timezone=timezone)
+            candidate = grouped_message([item], camera_name, timezone=timezone,
+                                        mail_language=mail_language)
             size = message_bytes(candidate)
         if size > limit:
             oversize.append((row, size))
@@ -371,7 +386,9 @@ def finish_delivery(db, rows, name, message_id):
 
 def process(db, rows, *, load_image, build_message, sender, recipient, send=None, emit=print,
             mode='single', route=None, pacer=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES,
-            observation=None, timezone=DEFAULT_TIMEZONE, footer_timezone=None):
+            observation=None, timezone=DEFAULT_TIMEZONE, footer_timezone=None,
+            mail_language=DEFAULT_MAIL_LANGUAGE, manual_preview=False):
+    parse_mail_language(mail_language)
     if len({row[0] for row in rows}) > 1:
         raise DeliveryError('Mixed-camera SMTP batch refused; select a camera profile')
     name = route['route_name'] if route else None
@@ -392,7 +409,7 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
     if rows:
         observation = latest_camera_observation(db, rows[0][0], observation)
     limit = effective_limit(db, rows[0][0], route, max_message_bytes) if rows else max_message_bytes
-    footer = FooterBatch(footer_timezone)
+    footer = FooterBatch(footer_timezone, mail_language=mail_language)
     video_receipts = {}
     prepared = []
     oversize_pre = []
@@ -401,7 +418,8 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
         try:
             msg = prepare(row, load_image, build_message, sender, recipient, camera_name=camera_name,
                           observation=observation, timezone=timezone, footer=footer,
-                          video_receipts=video_receipts, max_message_bytes=limit)
+                          video_receipts=video_receipts, max_message_bytes=limit,
+                          mail_language=mail_language)
         except VideoOversizeError as exc:
             reported = exc.last_wire_bytes if type(exc.last_wire_bytes) is int else limit + 1
             oversize_pre.append((row, reported))
@@ -425,7 +443,7 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
         else:
             emit(f'Original verified: {stamp} | {row[8]}x{row[9]} | {row[7]} bytes')
     batches, oversize = message_batches(prepared, mode, camera_name=camera_name, limit=limit,
-                                        timezone=timezone)
+                                        timezone=timezone, mail_language=mail_language)
     hold_oversize(db, oversize_pre + oversize, limit, name=name, apply=send is not None, emit=emit)
     completed = messages = 0
     emit(f'SMTP plan: mode={mode}, messages={len(batches)}, images={len(prepared)}')
@@ -433,7 +451,10 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
         group, msg = batches.pop(0)
         emit(f'SMTP message: attachments={len(group)}')
         if camera_name is not None:
-            emit(f"Subject: {msg['Subject']}")
+            subject = (str(msg['Subject']) if manual_preview else camera_subject(
+                camera_name, [row[2] for row in group],
+                grouped=mode == 'grouped' and not is_video_derived_row(group[0]), timezone=timezone))
+            emit(f'Subject: {subject}')
         if send is None:
             continue
         message_id, uid = str(msg['Message-ID']), group[0][0]
@@ -464,6 +485,7 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
                             item_row, load_image, build_message, sender, recipient,
                             camera_name=camera_name, observation=observation, timezone=timezone,
                             footer=footer, video_receipts=video_receipts, max_message_bytes=limit,
+                            mail_language=mail_language,
                         )
                     except VideoOversizeError as over:
                         video_receipts.pop(item_row[1], None)
@@ -486,7 +508,8 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
                     new_prepared.append((item_row, item_msg))
             prepared = new_prepared
             batches, batch_oversize = message_batches(prepared, mode, camera_name=camera_name,
-                                                      limit=limit, timezone=timezone)
+                                                      limit=limit, timezone=timezone,
+                                                      mail_language=mail_language)
             hold_oversize(db, new_oversize + batch_oversize, limit, name=name, apply=True, emit=emit)
         except SafeSMTPFailure as exc:
             delay = rollback_unsent(db, group, message_id, name, int(time.time()))
@@ -589,7 +612,7 @@ def main():
             return process(db, rows, load_image=load_original, build_message=build_message,
                            sender=sender, recipient=recipient, send=send, mode=args.mode, route=route,
                            pacer=Pacer(db, args.smtp_interval) if args.send else None,
-                           max_message_bytes=args.max_message_bytes)
+                           max_message_bytes=args.max_message_bytes, manual_preview=not args.send)
     except (Exception, KeyboardInterrupt) as exc:
         print(f'Queue SMTP stopped; {error_fields(exc)}. Check queue state.')
         return 1

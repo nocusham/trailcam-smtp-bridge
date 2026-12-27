@@ -14,6 +14,15 @@ from trailcam_smtp_bridge.local_logging import LocalLog, local_logging, parse_lo
 from trailcam_smtp_bridge.trailcam_service import main
 
 
+def capture_worker_output(path, callback):
+    output = io.StringIO()
+    with patch('trailcam_smtp_bridge.local_logging.time.time', return_value=1_800_000_000):
+        with contextlib.redirect_stdout(output), local_logging(path):
+            result = callback()
+    log = path.read_text(encoding='utf-8') if path is not None else None
+    return result, output.getvalue(), log
+
+
 class LocalLogTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

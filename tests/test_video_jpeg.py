@@ -404,6 +404,33 @@ class VideoJpegTests(unittest.TestCase):
             '20231114_221500_video.jpg',
         )
 
+    def test_default_german_preserves_legacy_video_builder_signature(self):
+        from trailcam_smtp_bridge.mail_message import build_message
+        from trailcam_smtp_bridge.video_jpeg import prepare_video_message
+
+        def legacy_builder(sender, recipient, image, event=None, *, camera_name=None,
+                           observation=None, sd_original=False, timezone='Europe/Berlin',
+                           footer_text=None, video_derived=None):
+            return build_message(sender, recipient, image, event, camera_name=camera_name,
+                                 observation=observation, sd_original=sd_original, timezone=timezone,
+                                 footer_text=footer_text, video_derived=video_derived)
+
+        scene = _base_frame((64, 36))
+        try:
+            message, _, _, _, _ = prepare_video_message(
+                scene,
+                {'classification': 'motion', 'fallback_reason': None, 'panel_count': 1,
+                 'selected_indices': [0], 'decoded_frames': 1},
+                sender='sender@example.invalid', recipient='recipient@example.invalid',
+                filename='capture.jpg', event={'itemid': 'clip', 'et_utc': 1, 'type': 4},
+                camera_name='Cam_1', config=VideoJpegConfig(min_quality=85),
+                message_builder=legacy_builder,
+            )
+        finally:
+            scene.close()
+        self.assertEqual(message['Subject'], 'Wildkamera Cam_1 - 01.01.1970 01:00:01 MEZ')
+        self.assertEqual(message['X-Trailcam-Source-Kind'], 'video-derived')
+
     def test_encode_scene_jpeg_quality_levels_and_errors(self):
         scene = compose_panels([_base_frame((640, 360)), _base_frame((640, 360))], separator_px=4)
         line = FooterLine('Cam_Test', 87, 3, '24.12.2026 18:05:12 MEZ')

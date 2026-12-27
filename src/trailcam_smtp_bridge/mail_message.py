@@ -12,7 +12,7 @@ from trailcam_smtp_bridge.cloud_image import (
     ImageError, MAX_IMAGE_BYTES, MAX_ORIGINAL_BYTES, validate_image, validate_original,
 )
 from trailcam_smtp_bridge.event_metadata import event_battery, valid_event_timestamp
-from trailcam_smtp_bridge.mail_subject import DEFAULT_TIMEZONE, capture_time
+from trailcam_smtp_bridge.mail_i18n import DEFAULT_MAIL_LANGUAGE, DEFAULT_TIMEZONE, mail_catalog
 from trailcam_smtp_bridge.smtp_transport import transmit
 
 PROJECT = 'trailcam-smtp-bridge'
@@ -21,7 +21,8 @@ MIME_SUBTYPE = {'jpg': 'jpeg', 'png': 'png', 'webp': 'webp', 'gif': 'gif',
 
 
 @cache
-def mail_heading():
+def mail_heading(mail_language=DEFAULT_MAIL_LANGUAGE):
+    catalog = mail_catalog(mail_language)
     source_root = Path(__file__).resolve().parents[1]
     if source_root.name == 'src':
         try:
@@ -34,7 +35,7 @@ def mail_heading():
     try:
         return f'{PROJECT} - {version(PROJECT)}'
     except PackageNotFoundError:
-        return f'{PROJECT} - unbekannt'
+        return f'{PROJECT} - {catalog.unknown}'
 
 
 def load_image(path, *, validate=validate_image, max_bytes=MAX_IMAGE_BYTES):
@@ -54,111 +55,136 @@ def one_line(value):
     return ' '.join(value.split()) if isinstance(value, str) else ''
 
 
-def readable_time(stamp, timezone):
+def readable_time(stamp, timezone, *, mail_language=DEFAULT_MAIL_LANGUAGE):
+    catalog = mail_catalog(mail_language)
     if not valid_event_timestamp(stamp):
-        return 'unbekannt'
-    return capture_time(stamp, timezone=timezone).replace(' ', ', ', 1)
+        return catalog.unknown
+    return catalog.capture_time(stamp, timezone=timezone, readable=True)
 
 
-def tag_text(value):
-    if isinstance(value, dict):
-        fields = []
-        for key, entry in value.items():
-            label, text = one_line(key), tag_text(entry)
-            if label and text:
-                fields.append(f'{label}: {text}')
-        return ', '.join(fields)
-    if isinstance(value, list):
-        return ', '.join(filter(None, map(tag_text, value)))
-    if type(value) is bool:
-        return 'ja' if value else 'nein'
-    if type(value) in (int, float):
-        return str(value)
-    return one_line(value)
+def tag_text(value, *, mail_language=DEFAULT_MAIL_LANGUAGE):
+    catalog = mail_catalog(mail_language)
+
+    def render(entry):
+        if isinstance(entry, dict):
+            fields = []
+            for key, item in entry.items():
+                label, text = one_line(key), render(item)
+                if label and text:
+                    fields.append(f'{label}: {text}')
+            return ', '.join(fields)
+        if isinstance(entry, list):
+            return ', '.join(filter(None, map(render, entry)))
+        if type(entry) is bool:
+            return catalog.boolean(entry)
+        if type(entry) in (int, float):
+            return str(entry)
+        return one_line(entry)
+
+    return render(value)
 
 
 def photo_details(image, event, camera_name, observation, sd_original, timezone, footer_text=None, *,
-                  video_derived=None):
+                  video_derived=None, mail_language=DEFAULT_MAIL_LANGUAGE):
+    catalog = mail_catalog(mail_language)
     data, _, width, height, filename = image
     is_video = isinstance(video_derived, dict)
-    size = f'{len(data):,}'.replace(',', '.') + ' Bytes'
-    if len(data) >= 1024:
-        kib = f'{(len(data) + 512) // 1024:,}'.replace(',', '.')
-        size += f' ({kib} KiB)'
+    size = catalog.file_size(len(data))
     lines = []
     if event is not None:
         ubia_name = one_line(observation.device_name) if observation else ''
         if camera_name and not ubia_name:
-            lines.append(f'Kameraprofil: {one_line(camera_name)}')
+            lines.append(catalog.text('line.camera_profile', name=one_line(camera_name)))
         else:
-            lines.append(f'Kamera (UBIA): {ubia_name or "unbekannt"}')
-        lines.append(f'Aufnahme (UBIA): {readable_time(event.get("et_utc"), timezone)}')
+            lines.append(catalog.text('line.camera_ubia', name=ubia_name or catalog.unknown))
+        lines.append(catalog.text('line.capture_ubia', when=readable_time(
+            event.get('et_utc'), timezone, mail_language=mail_language)))
         kind = event.get('type')
         if type(kind) is int:
             if is_video:
-                lines.append('Ereignis: Videoaufnahme (video-derived JPEG)')
+                value = catalog.text('value.event_video')
+            elif kind == 1:
+                value = catalog.text('value.event_photo')
             else:
-                lines.append('Ereignis: Foto' if kind == 1 else f'Ereignis: Typ {kind}')
-    lines.extend((f'Bild: {width} × {height} Pixel', f'Dateigröße: {size}',
-                  f'Dateiname: {one_line(filename)}'))
+                value = catalog.text('value.event_type', kind=kind)
+            lines.append(catalog.text('line.event', value=value))
+    lines.extend((catalog.text('line.image', width=width, height=height),
+                  catalog.text('line.file_size', size=size),
+                  catalog.text('line.filename', filename=one_line(filename))))
     if is_video:
+        source = catalog.text('value.source_video_footer' if footer_text is not None
+                              else 'value.source_video')
+        lines.append(catalog.text('line.source', source=source))
         if footer_text is not None:
-            lines.extend(('Bildquelle: Video-Ableitung mit Fußzeile (video-derived, kein SD-Originalfoto)',
-                          f'Fußzeile: {footer_text}'))
-        else:
-            lines.append('Bildquelle: Video-Ableitung (video-derived, kein SD-Originalfoto)')
-        classification = one_line(str(video_derived.get('classification', 'unbekannt'))) or 'unbekannt'
-        panels = video_derived.get('panel_count')
+            lines.append(catalog.text('line.footer', text=footer_text))
+        raw_classification = video_derived.get('classification')
+        classification = one_line(str(raw_classification)) if raw_classification is not None else ''
+        classification_key = f'value.classification.{classification}'
+        classification = catalog.strings.get(classification_key, classification or catalog.unknown)
+
+        def metric(value):
+            return '-' if value is None else one_line(str(value))
+
+        panels = metric(video_derived.get('panel_count'))
         frames = video_derived.get('selected_indices')
         frames_text = (', '.join(str(x) for x in frames)
-                       if isinstance(frames, (list, tuple)) else str(frames if frames is not None else '-'))
-        decoded = video_derived.get('decoded_frames', '-')
-        quality = video_derived.get('quality', '-')
-        lines.append(f'Video-Auswahl: {classification} · Panels: {panels} · Frames: {frames_text} von {decoded} · JPEG-Qualität: {quality}')
+                       if isinstance(frames, (list, tuple)) else metric(frames))
+        lines.append(catalog.text(
+            'line.video_selection', classification=classification, panels=panels,
+            frames=frames_text, decoded=metric(video_derived.get('decoded_frames')),
+            quality=metric(video_derived.get('quality')),
+        ))
         fallback = video_derived.get('fallback_reason')
-        if isinstance(fallback, str) and fallback:
-            lines.append(f'Fallback-Grund: {one_line(fallback)}')
+        if isinstance(fallback, str) and one_line(fallback):
+            reason = one_line(fallback)
+            reason = catalog.strings.get(f'value.fallback.{reason}', reason)
+            lines.append(catalog.text('line.fallback_reason', reason=reason))
     elif footer_text is not None:
-        lines.extend(('Bildquelle: Kopie des SD-Originals mit Fußzeile', f'Fußzeile: {footer_text}'))
+        lines.append(catalog.text('line.source', source=catalog.text('value.source_sd_footer')))
+        lines.append(catalog.text('line.footer', text=footer_text))
     elif sd_original:
-        lines.append('Bildquelle: SD-Original')
+        lines.append(catalog.text('line.source', source=catalog.text('value.source_sd')))
     if event is not None:
         battery = event_battery(event)
-        missing = '-' if footer_text is not None else 'unbekannt'
-        charge = f'{battery} %' if battery is not None else missing
-        reception = 'unbekannt'
+        missing = '-' if footer_text is not None else catalog.unknown
+        charge = (catalog.text('format.percent', value=battery)
+                  if battery is not None else missing)
+        reception = catalog.unknown
         signal = observed_signal(observation)
         if signal is not None:
-            observed = readable_time(observation.observed_utc, timezone)
-            reception = f'UBIA-Signalwert {signal} · Stand {observed}'
-        ident = one_line(event.get('itemid')) or 'unbekannt'
-        id_label = 'Clip-ID' if is_video else 'UBIA-Bild-ID'
-        lines.extend(('', f'Akku bei Aufnahme: {charge}', f'Empfang: {reception}',
-                      '', f'{id_label}: {ident}'))
-    lines.append(f'MD5 des Anhangs: {hashlib.md5(data, usedforsecurity=False).hexdigest()}')
+            observed = readable_time(observation.observed_utc, timezone, mail_language=mail_language)
+            reception = catalog.text('value.signal', signal=signal, observed=observed)
+        ident = one_line(event.get('itemid')) or catalog.unknown
+        id_label = catalog.text('value.clip_id' if is_video else 'value.ubia_image_id')
+        lines.extend(('', catalog.text('line.battery', charge=charge),
+                      catalog.text('line.reception', value=reception),
+                      '', catalog.text('line.identifier', label=id_label, ident=ident)))
+    digest = hashlib.md5(data, usedforsecurity=False).hexdigest()
+    lines.append(catalog.text('line.md5', digest=digest))
     if event is not None:
-        for key, label in (('ai_result', 'KI-Ergebnis'), ('user_tag', 'Markierungen')):
-            value = tag_text(event.get(key))
+        for key, label in (('ai_result', 'line.ai_result'), ('user_tag', 'line.user_tag')):
+            value = tag_text(event.get(key), mail_language=mail_language)
             if value:
-                lines.append(f'{label}: {value}')
+                lines.append(catalog.text(label, value=value))
     return '\n'.join(lines)
 
 
 def build_message(sender, recipient, image, event=None, *, camera_name=None,
                   observation=None, sd_original=False, timezone=DEFAULT_TIMEZONE, footer_text=None,
-                  video_derived=None):
+                  video_derived=None, mail_language=DEFAULT_MAIL_LANGUAGE):
+    catalog = mail_catalog(mail_language)
     data, ext, _, _, filename = image
     msg = EmailMessage()
     msg['From'] = sender
     msg['To'] = recipient
-    msg['Subject'] = 'Wildkamera - SMTP-Test'
+    msg['Subject'] = catalog.text('subject.smtp_test')
     msg['Date'] = formatdate(usegmt=True)
     msg['Message-ID'] = make_msgid()
     if isinstance(video_derived, dict):
         msg['X-Trailcam-Source-Kind'] = 'video-derived'
     details = photo_details(image, event, camera_name, observation, sd_original, timezone,
-                            footer_text, video_derived=video_derived)
-    msg.set_content(f'{mail_heading()}\n\n{details}', cte='quoted-printable')
+                            footer_text, video_derived=video_derived, mail_language=mail_language)
+    msg.set_content(f'{mail_heading(mail_language)}\n\n{details}', cte='quoted-printable')
     msg.add_attachment(data, maintype='image', subtype=MIME_SUBTYPE[ext],
                        filename=filename)
     return msg

@@ -13,7 +13,7 @@ from functools import partial
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -31,6 +31,7 @@ from trailcam_smtp_bridge.queue_smtp import grouped_message, message_batches, pr
 from trailcam_smtp_bridge.smtp_pacing import NANOSECONDS, Pacer
 from trailcam_smtp_bridge.smtp_retry import table_exists
 from trailcam_smtp_bridge.smtp_size import effective_limit, message_bytes
+from trailcam_smtp_bridge.smtp_transport import SMTPSizeLimit
 
 
 START = 1_796_889_600
@@ -91,8 +92,9 @@ class GroupedDispatchTests(unittest.TestCase):
         self.assertGreater(self.triple_size - self.cap, 4096)
         self.assertEqual(self.plan(self.cap), GROUPS)
 
-    def write_config(self, limit=None):
-        self.config.write_text(f'timezone = "{TIMEZONE}"\n' + '''[retention]
+    def write_config(self, limit=None, language=None):
+        language_line = f'mail_language = "{language}"\n' if language is not None else ''
+        self.config.write_text(f'timezone = "{TIMEZONE}"\n{language_line}' + '''[retention]
 enabled = false
 [smtp_pacing]
 interval_seconds = 30
@@ -222,6 +224,70 @@ limit = 3
             mid = self.assert_attachments(wire, items)
             self.assertEqual(tuple(receipts.pop(mid)), items)
         self.assertFalse(receipts)
+
+    def test_english_grouping_survives_smaller_advertised_size(self):
+        self.write_config(language='en')
+        profile = load_profiles(self.config)[0]
+        with closing(self.read_queue()) as db:
+            rows = ready_rows(db, START - 120, START + 1, 4, camera_uid=KEY)
+        prepared = [(row, prepare(row, load_original, self.build, profile.routes[0].sender,
+                                  profile.routes[0].recipient, camera_name=profile.name,
+                                  timezone=profile.timezone, mail_language=profile.mail_language,
+                                  observation=camera_observation(DEVICE, START))) for row in rows]
+
+        def size(items):
+            return message_bytes(grouped_message(items, profile.name, timezone=profile.timezone,
+                                                 mail_language='en'))
+
+        pair_size = size(prepared[:2])
+        cap = max(pair_size, *(size([item]) for item in prepared))
+        self.assertLess(cap, size(prepared))
+        batches, oversize = message_batches(prepared, 'grouped', camera_name=profile.name,
+                                            limit=cap, timezone=profile.timezone, mail_language='en')
+        self.assertEqual(oversize, [])
+        self.assertEqual(tuple(tuple(row[1] for row in rows) for rows, _ in batches), GROUPS)
+
+        send = Mock()
+        send.side_effect = [SMTPSizeLimit(cap), None, None]
+        with closing(sqlite3.connect(self.queue)) as db:
+            with db:
+                db.execute('UPDATE cloud_cursors SET last_end=? WHERE camera_uid=?', (START + 1, KEY))
+            self.assertEqual(route_batch(
+                db, [profile], START - 120, START + 1, send_enabled=True,
+                load_image=load_original, build_message=self.build, send_message=send,
+                environ={}, observations={KEY: camera_observation(DEVICE, START)},
+                emit=lambda _: None), 0)
+        self.assertEqual(send.call_count, 3)
+        messages = [call.args[0] for call in send.call_args_list]
+        self.assertGreater(message_bytes(messages[0]), cap)
+        for message, items in zip(messages[1:], GROUPS, strict=True):
+            wire = message.as_bytes(policy=policy.SMTP)
+            self.assertEqual(message_bytes(message), len(wire))
+            self.assertLessEqual(len(wire), cap)
+            decoded = BytesParser(policy=policy.default).parsebytes(wire)
+            kind = 'original photo' if len(items) == 1 else 'original photos'
+            self.assertTrue(str(decoded['Subject']).startswith(
+                f'Trail camera dl04 - {len(items)} {kind} - 2026-12-10 '))
+            body = decoded.get_body(preferencelist=('plain',)).get_content()
+            self.assertEqual(body.count(mail_heading('en')), 1)
+            sections = [line for line in body.splitlines()
+                        if line.startswith('Image ') and line[6:].isdigit()]
+            self.assertEqual(sections, [f'Image {index}' for index in range(1, len(items) + 1)])
+            self.assertNotIn('Bild ', body)
+            self.assertIn('Capture (UBIA): 2026-12-10 ', body)
+            self.assertIn('Wiese Süd', body)
+            self.assertEqual([part.get_filename() for part in decoded.iter_attachments()],
+                             [f'{item}.jpg' for item in items])
+        self.assertEqual(self.states(), ('sent',) * 3)
+
+    def test_invalid_language_stops_worker_before_network_or_queue_write(self):
+        before = self.queue.read_bytes()
+        self.write_config(language='not-a-registered-language')
+        code, output = self.worker()
+        self.assertEqual(code, 1)
+        self.assertNotIn('not-a-registered-language', output)
+        self.assertEqual(self.queue.read_bytes(), before)
+        self.assertEqual((self.attempts, self.wire, self.cycles), ([], [], 0))
 
     def test_preview_uses_full_mime_and_leaves_queue_unchanged(self):
         default, = load_profiles(self.config)[0].selected()

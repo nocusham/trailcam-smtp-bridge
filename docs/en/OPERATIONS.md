@@ -149,7 +149,7 @@ python3 -m deploy.program_backup verify --backup "$SAVE/program"
 
 Use a different reviewed schema-4 commit. Stop all writers, verify a backup and run [configuration preflight](CONFIGURATION.md#offline-preflight) from the candidate checkout. Rebuilds can need package downloads. Run each step separately and stop on failure.
 
-**Before updating older routes**, replace every `password` entry in TOML with a `password_env` reference and move the value to `config/.env`. Check disabled examples too. Keep existing route names and recipients for pending deliveries. Older versions reject the new `allow_insecure_auth` key, so check compatibility before rollback.
+**Before updating older routes**, replace every `password` entry in TOML with a `password_env` reference and move the value to `config/.env`. Check disabled examples too. Keep existing route names and recipients for pending deliveries. Older versions reject the new `allow_insecure_auth` key, so check compatibility before rollback. Versions without configurable mail language also reject the top-level `mail_language` key as unknown: remove that key from the retained configuration **before rolling back to such a version**. Current versions default to German when it is absent; restore the desired key after upgrading again. Existing delivery evidence remains retained.
 
 1. **Prepare** a fresh `backups/update-NAME` group. This stages the candidate and backs up the old program and state. Never start the staged copy.
 

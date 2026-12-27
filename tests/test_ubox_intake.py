@@ -276,6 +276,23 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.rows("SELECT observed_utc FROM camera_telemetry_history WHERE camera_uid LIKE 'ubox:%'"),
                          [(T,)])
 
+    def test_english_automatic_video_delivery_preserves_technical_metadata(self):
+        self.config.write_text(CONFIG.replace(
+            'timezone = "UTC"\n', 'timezone = "UTC"\nmail_language = "en"\n', 1), encoding='utf-8')
+        self.worker((T, T - 60), (T + 60, T + 10))
+        self.sent.assert_called_once()
+        message = self.sent.call_args.args[0]
+        self.assertTrue(message['Subject'].startswith('Trail camera ubox_shared - '))
+        self.assertEqual(message['X-Trailcam-Source-Kind'], 'video-derived')
+        body = message.get_body().get_content()
+        self.assertIn('Image source: Video-derived JPEG with footer (not an SD original photo)', body)
+        self.assertIn('Footer: ubox_shared | BAT 82% | SIG 5 | ', body)
+        self.assertNotIn('Bildquelle:', body)
+        (raw,), = self.rows('SELECT metadata_json FROM events')
+        metadata = json.loads(raw)
+        self.assertEqual(metadata['source_kind'], 'video_derived')
+        self.assertIn(metadata['video_derived']['classification'], ('motion', 'no motion', 'global disturbance'))
+
     def test_burst_drains_by_epoch_and_only_refreshes_after_last_clip(self):
         self.clips = [T+11, T+10]
         self.worker((T, T-60), (T+30, T+20), (T+59, T+20))

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Configurable mail language (#83)
+
+- Added the optional top-level `mail_language = "de"` / `"en"` setting with strict offline validation and German as the default. Photo, grouped, video-derived, footer and health-alert text now follows one global language without changing technical headers, queue records or delivery receipts.
+- Documented restart behavior and the requirement to remove `mail_language` before rolling back to older versions that reject the key.
+
 ### SMTP destinations ([#84](https://github.com/nocusham/trailcam-smtp-bridge/issues/84))
 
 - Replaced portal presets and domain checks with [generic SMTP routes](docs/en/CONFIGURATION.md#third-party-image-portals). Move all route passwords to `config/.env` and use `password_env`, including in disabled examples. Unencrypted authentication requires explicit `allow_insecure_auth = true` (`SMTP_ALLOW_INSECURE_AUTH=true` for manual SMTP tools). Alerts still require verified TLS or STARTTLS. Added English and German non-affiliation notices.

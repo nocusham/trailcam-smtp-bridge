@@ -161,6 +161,37 @@ class HistorySendTests(unittest.TestCase):
                          [2, 1, 1])
         self.assertEqual(self.db.execute('SELECT count(accepted_utc) FROM historical_deliveries').fetchone(), (4,))
 
+    def test_english_history_group_and_rebuilt_size_split(self):
+        from dataclasses import replace
+        self.profile = replace(self.profile, mode='grouped', timezone='UTC', mail_language='en')
+        self.add('a', 100)
+        self.add('b', 200)
+        self.assertEqual(self.run_send(), 0)
+        first = self.send.call_args.args[0]
+        self.assertEqual(first['Subject'],
+                         'Trail camera fixture - 2 original photos - 1970-01-01 00:01:40 UTC '
+                         'to 1970-01-01 00:03:20 UTC')
+        body = first.get_body().get_content()
+        self.assertIn('Image 1\n', body)
+        self.assertIn('Image 2\n', body)
+        self.assertIn('Capture (UBIA): 1970-01-01 00:01:40 UTC', body)
+        self.assertNotIn('Aufnahme (UBIA):', body)
+
+        cap = message_bytes(first) - 200
+        self.send.reset_mock()
+        self.send.side_effect = [SMTPSizeLimit(cap), None, None]
+        self.assertEqual(self.run_send(resend=True), 0)
+        self.assertEqual(self.send.call_count, 3)
+        messages = [call.args[0] for call in self.send.call_args_list]
+        self.assertEqual([len(list(message.iter_attachments())) for message in messages], [2, 1, 1])
+        for message in messages:
+            self.assertTrue(message['Subject'].startswith('Trail camera fixture - '))
+            self.assertIn('Capture (UBIA): 1970-01-01 ', message.get_body().get_content())
+            self.assertNotIn('Bild ', message.get_body().get_content())
+        self.assertGreater(message_bytes(messages[0]), cap)
+        self.assertLessEqual(max(message_bytes(message) for message in messages[1:]), cap)
+        self.assertEqual(self.db.execute('SELECT count(accepted_utc) FROM historical_deliveries').fetchone(), (4,))
+
     def test_historical_size_hold_continues_and_retains_export(self):
         from dataclasses import replace
         self.profile=replace(self.profile,mode='grouped',max_message_bytes=2300)
@@ -223,3 +254,22 @@ class HistorySendTests(unittest.TestCase):
         self.add('a',100,'uncertain')
         with self.assertRaises(ValueError):
             preflight(self.db,self.profile,{'PASS':'test'},now=self.now)
+
+    def test_preflight_routes_materializes_iterators_before_all_checks(self):
+        from dataclasses import replace
+        routes = [
+            replace(self.profile, route_name='primary', recipient='first@example.invalid'),
+            replace(self.profile, route_name='secondary', recipient='second@example.invalid',
+                    password_env='PASS_TWO'),
+        ]
+        values = {'PASS': 'test', 'PASS_TWO': 'test-two'}
+        expected = history_send.preflight_routes(self.db, routes, values, emit=lambda _: None)
+        actual = history_send.preflight_routes(self.db, iter(routes), values, emit=lambda _: None)
+        self.assertEqual(actual, expected)
+        self.assertEqual([route.route_name for route, _ in actual[0]], ['primary', 'secondary'])
+        self.assertEqual([password for _, password in actual[0]], ['test', 'test-two'])
+        self.assertFalse(actual[1])
+        with patch.object(history_send, '_available') as available:
+            with self.assertRaisesRegex(ValueError, 'Missing configured SMTP password'):
+                history_send.preflight_routes(self.db, iter(routes), {'PASS': 'test'})
+            available.assert_not_called()

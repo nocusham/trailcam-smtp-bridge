@@ -27,9 +27,19 @@ An explicit file must exist. Even empty file values override environment values.
 
 Put `timezone = "Europe/Berlin"` (the default) **before the first table**. This top-level IANA zone controls capture times in photo subjects and bodies and signal observation times in the body. The parser rejects `mail.timezone` and unknown tables such as `[retry]`. Use the settings below.
 
+### Mail language
+
+Put `mail_language = "de"` or `mail_language = "en"` **before the first table**. Omitting the key and setting it explicitly to `"de"` both select German. One global choice applies to every camera, SMTP route and alert: subjects, plain-text bodies, grouped sections, video-derived labels, footers and health alerts. There is no per-camera, per-route or per-alert override, environment variable or CLI option. Tools without a TOML configuration retain the German default.
+
+Only the exact lowercase strings `"de"` and `"en"` are valid. Empty or padded values, other capitalization, other languages and non-string TOML values are rejected without normalization. The [offline check](#offline-preflight) reports the configuration error without echoing the value and configured delivery stops before network access, SMTP submission or queue writes.
+
+Examples for the same capture instant are `Wildkamera Cam_1 - 15.01.2026 14:52:05 MEZ` in German and `Trail camera Cam_1 - 2026-01-15 14:52:05 CET` in English. Groups use `1 Originalbild`, `2 Originalbilder` and `bis` in German, but `1 original photo`, `2 original photos` and `to` in English; section headings are `Bild 1` and `Image 1`. File sizes use `264.116 Bytes (258 KiB)` or `264,116 bytes (258 KiB)`. Missing values and nested boolean values are localized as `unbekannt`, `ja`, `nein` or `unknown`, `yes`, `no`.
+
+The selected language does not change the IANA zone, daylight-saving transitions, the separate signal-observation time or footer-zone precedence. Alert timestamps remain explicitly UTC with `+00:00`. Delivered names, free-text tags, IDs, filenames, codes and checksums are not translated. After a restart, the choice applies to newly prepared messages only: accepted deliveries, uncertain attempts, existing evidence and holds remain unchanged and a language change does not trigger resending.
+
 ### Health alerts
 
-Set `enabled = true` in `[alerts]` and start the worker with `--send-alerts`. Configure an independent `[alerts.smtp]` account with `host`, `port`, `from`, `to` and, for authentication, `username` and `password_env`. Only certificate-verified `security = "starttls"` (587) or `"tls"` (implicit SSL/TLS, 465) is allowed. The parser rejects `allow_insecure_auth` in `[alerts.smtp]`, even when set to `false`. Subjects begin with `Wildkamera: ...`.
+Set `enabled = true` in `[alerts]` and start the worker with `--send-alerts`. Configure an independent `[alerts.smtp]` account with `host`, `port`, `from`, `to` and, for authentication, `username` and `password_env`. Only certificate-verified `security = "starttls"` (587) or `"tls"` (implicit SSL/TLS, 465) is allowed. The parser rejects `allow_insecure_auth` in `[alerts.smtp]`, even when set to `false`. Alert subjects begin with `Wildkamera: ...` in German and `Trail camera: ...` in English. The manual test uses `Wildkamera: Test der Fehlerbenachrichtigung` or `Trail camera: Health alert test`; failure, repeat and recovery subjects and body labels follow the same global language.
 
 - Provider login and API failures default to `login_minutes = 15` and `api_minutes = 30`. A confirmed login rejection persists even without more attempts.
 - Repeated camera download or decode failures must span `camera_hours = 24`. A successful UBox scan, even an empty one, clears the failure. Idle polling alone cannot confirm recovery.
@@ -115,9 +125,11 @@ Automatic UBox processing and manual [`video-jpeg`](OPERATIONS.md#manual-video-c
 
 Each clip yields one JPEG per message, even on a grouped route. See the [video delivery tests](../development/TEST_EVIDENCE.md#automatic-ubox-clip-intake-and-sqlite-schema-4-2026-12-26). Without clear motion the bridge selects one usable frame. A decode failure sends nothing. Automatic attachments use `YYYYMMDD_HHMMSS_<alias>_video.jpg` and the header `X-Trailcam-Source-Kind: video-derived`.
 
+Subject and body wording follows `mail_language`, but the header remains exactly `X-Trailcam-Source-Kind: video-derived` in both languages. Mail filters for video-derived JPEGs should match this technical header rather than localized subject or body text. Internal values such as `video_derived`, `classification` and `fallback_reason` also remain unchanged.
+
 ## Named SMTP routes
 
-Add one `[[cameras.smtp_routes]]` per destination, even for a single mailbox. Every camera needs a route and every enabled camera needs an enabled route. Photo subjects start with `Wildkamera <name> - ...` and use the capture time.
+Add one `[[cameras.smtp_routes]]` per destination, even for a single mailbox. Every camera needs a route and every enabled camera needs an enabled route. Photo subjects use the capture time and start with `Wildkamera <name> - ...` in German or `Trail camera <name> - ...` in English. Grouped routes localize the original-photo count, range conjunction and per-attachment section headings as described under [Mail language](#mail-language).
 
 | Keys | Rules |
 | --- | --- |
@@ -147,7 +159,7 @@ The first intake freezes the active route names and recipients for each event. A
 
 Set `enabled = true` in `[cameras.image_footer]` or only in `[cameras.smtp_routes.image_footer]` beneath a selected route. The default is off. Each route inherits missing fields individually. The optional footer `timezone` falls back from route to camera footer, then `camera_timezone`, then the global zone.
 
-The strip below the full image shows the alias, capture time, event battery (UBox uses the device snapshot) and latest observed raw signal code. Missing values appear as `-`. The mail body dates the signal separately. Both providers update the current snapshot and store at most one `camera_telemetry_history` sample per camera every 900 seconds, even across restarts.
+The strip below the full image shows the alias, capture time, event battery (UBox uses the device snapshot) and latest observed raw signal code. Missing values appear as `-`. Its date and zone abbreviation follow `mail_language`, while the alias, battery and `BAT`/`SIG` markers stay compact and unchanged. The mail body dates the signal separately and uses the same language; the private footer receipt stores the text of the actual sent copy. Both providers update the current snapshot and store at most one `camera_telemetry_history` sample per camera every 900 seconds, even across restarts.
 
 Local originals and base JPEGs remain byte-identical. The delivery copy must fit within 40 million pixels including the strip. A photo with a rotated or mirrored EXIF orientation cannot receive a footer. An orientation, rendering or validation error leaves the affected message unsent. Automatic delivery retries preparation after five minutes without downloading again or silently omitting the footer.
 
@@ -160,4 +172,4 @@ PYTHONPATH="$PWD/src" "$INSTALL/.venv/bin/python" -B deploy/config_compatibility
     --config "$INSTALL/config/config.toml" --secrets "$INSTALL/config/.env"
 ```
 
-This checks syntax, profiles and required file values without queue writes or network traffic. It cannot confirm passwords or delivery. Continue with a [foreground test](OPERATIONS.md#foreground-and-continuous-runs).
+This checks syntax, profiles, the exact `mail_language` value and required file values without queue writes or network traffic. Invalid or misplaced language keys are rejected even in disabled profiles; the standalone alert parser uses the same top-level validator without requiring a camera entry. The check cannot confirm passwords or delivery. Continue with a [foreground test](OPERATIONS.md#foreground-and-continuous-runs).

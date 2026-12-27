@@ -26,6 +26,7 @@ from PIL import Image, ImageChops, ImageFilter, ImageStat
 from trailcam_smtp_bridge.cloud_image import MAX_PIXELS
 from trailcam_smtp_bridge.event_metadata import valid_event_timestamp
 from trailcam_smtp_bridge.image_footer import encode_scene_jpeg, footer_line
+from trailcam_smtp_bridge.mail_i18n import DEFAULT_MAIL_LANGUAGE, mail_catalog
 from trailcam_smtp_bridge.mail_message import build_message
 from trailcam_smtp_bridge.mail_subject import DEFAULT_TIMEZONE, camera_subject
 from trailcam_smtp_bridge.safe_diagnostics import (
@@ -1098,12 +1099,15 @@ def prepare_video_message(
     config: VideoJpegConfig = VideoJpegConfig(),
     smtp_limit_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
     message_builder=None,
+    mail_language: str = DEFAULT_MAIL_LANGUAGE,
 ):
     """Encode scene (+ optional footer) and step down JPEG quality to fit MIME budget."""
+    catalog = mail_catalog(mail_language)
     builder = build_message if message_builder is None else message_builder
     line = None
     if footer_timezone is not None:
-        line = footer_line(camera_name, event or {}, footer_timezone, observation)
+        line = footer_line(camera_name, event or {}, footer_timezone, observation,
+                           mail_language=mail_language)
     budget = max_allowed_mime_bytes(config.target_mime_bytes, smtp_limit_bytes)
     if budget <= 0:
         raise VideoOversizeError(last_wire_bytes=0, limit_bytes=budget)
@@ -1118,22 +1122,25 @@ def prepare_video_message(
             'output_width': image[2],
             'output_height': image[3],
         }
-        msg = builder(
-            sender, recipient, image, event,
-            camera_name=camera_name,
-            observation=observation,
-            timezone=timezone,
-            footer_text=line.text if line is not None else None,
-            video_derived=vd_info,
-        )
+        options = {
+            'camera_name': camera_name,
+            'observation': observation,
+            'timezone': timezone,
+            'footer_text': line.text if line is not None else None,
+            'video_derived': vd_info,
+        }
+        if mail_language != DEFAULT_MAIL_LANGUAGE:
+            options['mail_language'] = mail_language
+        msg = builder(sender, recipient, image, event, **options)
         stamp = event.get('et_utc') if isinstance(event, dict) else None
         if camera_name is not None and valid_event_timestamp(stamp):
-            subject = camera_subject(camera_name, [stamp], timezone=timezone)
+            subject = camera_subject(camera_name, [stamp], timezone=timezone,
+                                     mail_language=mail_language)
         elif valid_event_timestamp(stamp):
             when = dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat()
-            subject = f'Wildkamera - {filename} - {when}'
+            subject = catalog.text('subject.fallback_dated', filename=filename, when=when)
         else:
-            subject = f'Wildkamera - {filename}'
+            subject = catalog.text('subject.fallback', filename=filename)
         msg.replace_header('Subject', subject)
 
         attachments = list(msg.iter_attachments())

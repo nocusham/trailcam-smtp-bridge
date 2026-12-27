@@ -239,3 +239,28 @@ class FooterDeliveryTests(unittest.TestCase):
         self.assertEqual(self.states(), {'a': 'downloaded', 'b': 'downloaded'})
         self.assertIsNone(self.db.execute('SELECT 1 FROM deliveries').fetchone())
         self.assertIsNone(plan_download(self.db, 'ucon:first', 500, 3))
+
+    def test_english_footer_text_and_receipt_match_the_sent_copy(self):
+        self.add('a', 100, 87)
+        record_history(self.db, ['ucon:first'], [{'device_uid': 'first', 'dynamic_info': {'signal': 3}}], 900)
+        profile = replace(self.first, mail_language='en')
+        self.assertEqual(self.route(profile), 0)
+        self.sent.assert_called_once()
+        message = BytesParser(policy=policy.default).parsebytes(
+            self.sent.call_args.args[0].as_bytes(policy=policy.SMTP))
+        self.assertEqual(str(message['Subject']), 'Trail camera Wald_1 - 1970-01-01 00:01:40 UTC')
+        body = message.get_body().get_content()
+        attachment, = message.iter_attachments()
+        data = attachment.get_payload(decode=True)
+        footer = 'Wald_1 | BAT 87% | SIG 3 | 1970-01-01 01:01:40 CET'
+        self.assertIn('Capture (UBIA): 1970-01-01 00:01:40 UTC', body)
+        self.assertIn('Image source: Labelled copy of the SD original', body)
+        self.assertIn('Footer: ' + footer, body)
+        self.assertIn('Reception: UBIA signal value 3 · observed 1970-01-01 00:15:00 UTC', body)
+        self.assertIn(f'File size: {len(data):,} bytes', body)
+        receipt = self.receipt('a')
+        self.assertNotIn('mail_language', receipt)
+        entry, = receipt['image_footer']['attachments']
+        self.assertEqual(entry['text'], footer)
+        self.assertEqual(entry['size'], len(data))
+        self.assertEqual(entry['sha256'], hashlib.sha256(data).hexdigest())

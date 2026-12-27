@@ -1,4 +1,5 @@
 timezone = "Europe/Berlin"
+mail_language = "de"
 
 [logging]
 max_mib = 5
@@ -182,6 +183,8 @@ image_footer = { enabled = true }
 # Top-level keys:
 # - timezone: valid IANA time zone name (default "Europe/Berlin") for capture
 #   and signal observation timestamps in photo emails.
+# - mail_language: exactly "de" or "en" (default "de") for all program-generated
+#   photo, video, grouped and alert mail text. No per-camera or per-route override.
 #
 # [logging] (opt-in --log-file only; systemd journal retention is separate):
 # - max_mib: integer 1-100 (default 5), max size per active log file.

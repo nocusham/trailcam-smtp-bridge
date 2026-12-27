@@ -1,6 +1,5 @@
 """Persistent, optional health notifications (service integration is separate)."""
 import argparse
-import datetime as dt
 import re
 import tomllib
 from dataclasses import dataclass
@@ -8,6 +7,9 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
 from trailcam_smtp_bridge.cloud_providers import PROVIDERS, get_provider, split_camera_key
+from trailcam_smtp_bridge.mail_i18n import (
+    DEFAULT_MAIL_LANGUAGE, config_mail_language, mail_catalog, parse_mail_language,
+)
 from trailcam_smtp_bridge.queue_schema import DDL
 from trailcam_smtp_bridge.smtp_retry import table_exists
 from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure, definitely_rejected, smtp_failure_fields
@@ -29,20 +31,22 @@ class AlertSettings:
     recipient: str = ''
     username: str = ''
     password_env: str = ''
+    mail_language: str = DEFAULT_MAIL_LANGUAGE
 
     def threshold(self, category):
         return {'login': self.login_minutes * 60, 'api': self.api_minutes * 60,
                 'camera': self.camera_hours * 3600, 'inactivity': 0}[category]
 
 
-def parse_alerts(raw):
+def parse_alerts(raw, *, mail_language=DEFAULT_MAIL_LANGUAGE):
+    mail_language = parse_mail_language(mail_language)
     if raw is None:
-        return AlertSettings()
+        return AlertSettings(mail_language=mail_language)
     if not isinstance(raw, dict) or set(raw) - {
             'enabled', 'login_minutes', 'api_minutes', 'camera_hours',
             'repeat_hours', 'retry_minutes', 'recovery', 'smtp'}:
         raise ValueError('Invalid alerts configuration')
-    defaults = AlertSettings()
+    defaults = AlertSettings(mail_language=mail_language)
     opts = {}
     for key in ('enabled', 'recovery'):
         value = raw.get(key, getattr(defaults, key))
@@ -56,7 +60,7 @@ def parse_alerts(raw):
         opts[key] = value
     smtp = raw.get('smtp')
     if smtp is None and not opts['enabled']:
-        return AlertSettings(**opts)
+        return AlertSettings(**opts, mail_language=mail_language)
     if not isinstance(smtp, dict) or set(smtp) - {
             'host', 'port', 'security', 'from', 'to', 'username', 'password_env'}:
         raise ValueError('Invalid alert SMTP configuration')
@@ -83,12 +87,14 @@ def parse_alerts(raw):
     if bool(username) != bool(password_env) or (password_env and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', password_env)):
         raise ValueError('Alert SMTP authentication requires a password reference')
     return AlertSettings(**opts, host=host, port=port, security=security, sender=sender,
-                         recipient=recipient, username=username, password_env=password_env)
+                         recipient=recipient, username=username, password_env=password_env,
+                         mail_language=mail_language)
 
 
 def load_alerts(path):
     with Path(path).open('rb') as source:
-        return parse_alerts(tomllib.load(source).get('alerts'))
+        data = tomllib.load(source)
+    return parse_alerts(data.get('alerts'), mail_language=config_mail_language(data))
 
 
 def init_health(db):
@@ -185,38 +191,50 @@ def due_notices(db, settings, now, cameras, *, inactivity_scopes=()):
     return result
 
 
-def utc(stamp):
-    return dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat()
+def utc(stamp, *, mail_language=DEFAULT_MAIL_LANGUAGE):
+    return mail_catalog(mail_language).utc_time(stamp)
 
 
 def build_alert(settings, notice=None):
+    language = getattr(settings, 'mail_language', DEFAULT_MAIL_LANGUAGE)
+    catalog = mail_catalog(language)
     msg = EmailMessage()
     msg['From'] = settings.sender
     msg['To'] = settings.recipient
     msg['Date'] = formatdate(usegmt=True)
     msg['Message-ID'] = make_msgid()
     if notice is None:
-        msg['Subject'] = 'Wildkamera: Test der Fehlerbenachrichtigung'
-        msg.set_content('Dies ist ein manueller SMTP-Alarmtest. Keine Kamerastörung festgestellt.')
+        msg['Subject'] = catalog.text('alert.test_subject')
+        msg.set_content(catalog.text('alert.test_body'))
     else:
-        state = 'Entwarnung' if notice.recovered_at is not None else 'Störung'
-        label = {'login': 'Anmeldung', 'api': 'Cloud-API', 'camera': 'Originaldownload', 'inactivity': 'Ausbleibende Aktivität'}[notice.category]
-        msg['Subject'] = f'Wildkamera: {state} – {notice.label} / {label}'
-        body = (f'{state}: {notice.label} / {label}\nErster Fehler: {utc(notice.first_failure)}\n'
-                f'Letzter Fehler: {utc(notice.last_failure)}\nFehlgeschlagene Prüfungen: {notice.failures}\n')
+        state = catalog.text('alert.state.recovery' if notice.recovered_at is not None
+                             else 'alert.state.failure')
+        category = catalog.text(f'alert.category.{notice.category}')
+        subject_values = {'state': state, 'label': notice.label, 'category': category}
+        msg['Subject'] = catalog.text('alert.subject', **subject_values)
+        lines = [
+            catalog.text('alert.body_heading', **subject_values),
+            catalog.text('alert.first_failure', when=utc(notice.first_failure,
+                                                         mail_language=language)),
+            catalog.text('alert.last_failure', when=utc(notice.last_failure,
+                                                        mail_language=language)),
+            catalog.text('alert.failed_checks', count=notice.failures),
+        ]
         if notice.category == 'inactivity':
-            body += ('Neue Aktivität gemeldet.\n' if notice.recovered_at is not None else
-                     'Keine aktuelle Aktivität gemeldet; dies ist kein Nachweis, dass die Kamera offline ist.\n')
+            lines.append(catalog.text('alert.activity_reported' if notice.recovered_at is not None
+                                      else 'alert.activity_missing'))
         if notice.code is not None:
-            body += f'API-Code: {notice.code}\n'
+            lines.append(catalog.text('alert.api_code', code=notice.code))
         if notice.recovered_at is not None:
-            body += f'Erfolgreiche Prüfung: {utc(notice.recovered_at)}\n'
-        msg.set_content(body)
+            lines.append(catalog.text('alert.successful_check', when=utc(
+                notice.recovered_at, mail_language=language)))
+        msg.set_content('\n'.join(lines) + '\n')
     return msg
 
 
 def dispatch_due(db, settings, now, cameras, send, *, emit=print, inactivity_scopes=(), pacer=None):
     """Single service worker under its DB lock; commit attempt before network I/O."""
+    parse_mail_language(getattr(settings, 'mail_language', DEFAULT_MAIL_LANGUAGE))
     accepted = failed = 0
     for n in due_notices(db, settings, now, cameras, inactivity_scopes=inactivity_scopes):
         if pacer is not None and not pacer.reserve():

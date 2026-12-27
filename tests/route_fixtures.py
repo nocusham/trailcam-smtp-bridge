@@ -17,7 +17,8 @@ ROUTE = dict(route_name=NAME, recipient=ADDRESS, host='smtp.example.invalid',
 def camera(*routes):
     first = routes[0]
     return Camera(first.name, first.uid, True, routes, False, 7, 3, first.timezone,
-                  'native', first.camera_timezone, first.image_footer, provider=first.provider)
+                  'native', first.camera_timezone, first.image_footer, provider=first.provider,
+                  mail_language=first.mail_language)
 
 
 def ingest(path, uid, items):

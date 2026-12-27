@@ -27,9 +27,19 @@ Eine ausdrücklich gewählte Datei muss existieren. Auch leere Werte in der Date
 
 Setze `timezone = "Europe/Berlin"` (Vorgabe) **vor die erste Tabelle**. Diese IANA-Zeitzone gilt für die Aufnahmezeit in Betreff und Nachricht sowie für den Messzeitpunkt des Empfangssignals im Text. Der Parser lehnt `mail.timezone` und unbekannte Tabellen wie `[retry]` ab. Verwende die folgenden Einstellungen.
 
+### Sprache der E-Mails
+
+Setze `mail_language = "de"` oder `mail_language = "en"` **vor die erste Tabelle**. Weglassen und ausdrückliches `"de"` wählen beide Deutsch. Eine globale Auswahl gilt für alle Kameras, SMTP-Routen und Alarme: Betreffzeilen, Klartext, gruppierte Abschnitte, Videotexte, Fußzeilen und Warnmeldungen. Es gibt keine Auswahl je Kamera, Route oder Alarm und keine Umgebungsvariable oder Befehlsoption. Werkzeuge ohne TOML-Konfiguration behalten den deutschen Standard.
+
+Zulässig sind ausschließlich die exakten kleingeschriebenen Werte `"de"` und `"en"`. Leere Werte, Leerzeichen, andere Groß-/Kleinschreibung, andere Sprachen und Nicht-Textwerte werden ohne Normalisierung abgelehnt. Die [Offline-Prüfung](#konfiguration-offline-prüfen) meldet den Konfigurationsfehler ohne den Eingabewert auszugeben. Der konfigurierte Versand bricht vor Netzwerkzugriff, SMTP-Versand und Schreibzugriffen auf die Warteschlange ab.
+
+Für denselben Aufnahmezeitpunkt lauten die Betreffzeilen beispielsweise `Wildkamera Cam_1 - 15.01.2026 14:52:05 MEZ` auf Deutsch und `Trail camera Cam_1 - 2026-01-15 14:52:05 CET` auf Englisch. Gruppen verwenden deutsch `1 Originalbild`, `2 Originalbilder` und `bis`, englisch dagegen `1 original photo`, `2 original photos` und `to`; die Abschnitte heißen `Bild 1` beziehungsweise `Image 1`. Dateigrößen erscheinen als `264.116 Bytes (258 KiB)` oder `264,116 bytes (258 KiB)`. Fehlende Werte und verschachtelte Wahrheitswerte werden als `unbekannt`, `ja`, `nein` beziehungsweise `unknown`, `yes`, `no` ausgegeben.
+
+Die Sprache lässt IANA-Zone, Zeitumstellungen, den gesonderten Signalzeitpunkt und die Vorrangregel der Footer-Zeitzonen unverändert. Alarmzeiten bleiben mit `+00:00` ausdrücklich in UTC. Gelieferte Namen, Freitext-Markierungen, IDs, Dateinamen, Codes und Prüfsummen werden nicht übersetzt. Nach einem Neustart gilt die Auswahl nur für künftig aufbereitete Nachrichten: Akzeptierte Zustellungen, unklare Versuche, vorhandene Belege und Sperren bleiben unverändert; ein Sprachwechsel löst keinen erneuten Versand aus.
+
 ### Warnmeldungen
 
-Setze in `[alerts]` die Option `enabled = true` und starte den Dienst mit `--send-alerts`. Richte unter `[alerts.smtp]` ein eigenes Konto mit `host`, `port`, `from` und `to` ein. Für die Anmeldung kommen `username` und `password_env` hinzu. Erlaubt sind nur `security = "starttls"` (587) oder `"tls"` (implizites SSL/TLS, 465) mit Zertifikatsprüfung. In `[alerts.smtp]` lehnt der Parser `allow_insecure_auth` auch mit dem Wert `false` ab. Der Betreff beginnt mit `Wildkamera: ...`.
+Setze in `[alerts]` die Option `enabled = true` und starte den Dienst mit `--send-alerts`. Richte unter `[alerts.smtp]` ein eigenes Konto mit `host`, `port`, `from` und `to` ein. Für die Anmeldung kommen `username` und `password_env` hinzu. Erlaubt sind nur `security = "starttls"` (587) oder `"tls"` (implizites SSL/TLS, 465) mit Zertifikatsprüfung. In `[alerts.smtp]` lehnt der Parser `allow_insecure_auth` auch mit dem Wert `false` ab. Alarmbetreffs beginnen deutsch mit `Wildkamera: ...` und englisch mit `Trail camera: ...`. Der manuelle Test heißt `Wildkamera: Test der Fehlerbenachrichtigung` oder `Trail camera: Health alert test`; Störung, Wiederholung, Entwarnung und die Textbeschriftungen folgen derselben globalen Sprache.
 
 - Für Anmelde- und API-Fehler je Anbieter gelten standardmäßig `login_minutes = 15` und `api_minutes = 30`. Eine bestätigte Anmeldesperre bleibt auch ohne weitere Versuche bestehen.
 - Wiederholte Fehler beim Herunterladen oder Dekodieren müssen sich über `camera_hours = 24` erstrecken. Eine erfolgreiche UBox-Suche auf der SD-Karte beendet die Störung auch ohne Treffer. Eine reine Cloud-Abfrage ohne neue Aktivität reicht dafür nicht.
@@ -115,9 +125,11 @@ Die automatische UBox-Verarbeitung und der manuelle Befehl [`video-jpeg`](OPERAT
 
 Jeder Clip ergibt ein JPEG in einer eigenen E-Mail, auch bei gebündeltem Versand. Siehe [Praxistests zum Videoversand](../development/TEST_EVIDENCE.md#automatic-ubox-clip-intake-and-sqlite-schema-4-2026-12-26). Ohne eindeutige Bewegung wählt der Dienst ein brauchbares Einzelbild. Bei einem Dekodierfehler entfällt der Versand. Automatische Anhänge heißen `YYYYMMDD_HHMMSS_<alias>_video.jpg`. Die Nachricht trägt die Kopfzeile `X-Trailcam-Source-Kind: video-derived`.
 
+Betreff und Text folgen `mail_language`, die Kopfzeile bleibt in beiden Sprachen exakt `X-Trailcam-Source-Kind: video-derived`. Filter für aus Videos erzeugte JPEGs sollen dieses technische Merkmal statt lokalisierter Betreff- oder Textinhalte verwenden. Auch interne Werte wie `video_derived`, `classification` und `fallback_reason` bleiben unverändert.
+
 ## Benannte SMTP-Routen
 
-Lege für jedes Ziel einen Block `[[cameras.smtp_routes]]` an, auch bei nur einem Postfach. Jede Kamera braucht eine Route, jede aktive Kamera mindestens eine aktive Route. Der Betreff von Fotomails beginnt mit `Wildkamera <name> - ...` und enthält die Aufnahmezeit.
+Lege für jedes Ziel einen Block `[[cameras.smtp_routes]]` an, auch bei nur einem Postfach. Jede Kamera braucht eine Route, jede aktive Kamera mindestens eine aktive Route. Der Betreff von Fotomails enthält die Aufnahmezeit und beginnt deutsch mit `Wildkamera <name> - ...` oder englisch mit `Trail camera <name> - ...`. Gebündelte Routen lokalisieren Anzahl der Originalbilder, Bereichswort und Abschnittsüberschriften wie unter [Sprache der E-Mails](#sprache-der-e-mails) beschrieben.
 
 | Schlüssel | Regeln |
 | --- | --- |
@@ -147,7 +159,7 @@ Bei der ersten Erfassung speichert der Dienst die aktiven Routennamen und Empfä
 
 Setze `enabled = true` unter `[cameras.image_footer]` oder gezielt unter `[cameras.smtp_routes.image_footer]` bei einer Route. Standardmäßig ist die Fußzeile aus. Jede Route erbt fehlende Felder einzeln. Für die optionale `timezone` gilt die Reihenfolge Route, Kamerafußzeile, `camera_timezone` und globale Zeitzone.
 
-Der Streifen unter dem vollständigen Bild zeigt Alias, Aufnahmezeit, Akkustand zum Ereignis (bei UBox aus den Gerätedaten) und den letzten Signalwert im Originalformat. Fehlende Werte erscheinen als `-`. Der Mailtext nennt den Messzeitpunkt des Signals separat. Der Dienst aktualisiert die Messwerte für beide Anbieter. In `camera_telemetry_history` wird je Kamera höchstens eine Probe alle 900 Sekunden gespeichert, auch über Neustarts hinweg.
+Der Streifen unter dem vollständigen Bild zeigt Alias, Aufnahmezeit, Akkustand zum Ereignis (bei UBox aus den Gerätedaten) und den letzten Signalwert im Originalformat. Fehlende Werte erscheinen als `-`. Datumsformat und Zonenkürzel folgen `mail_language`; Alias sowie die kompakten Kennzeichnungen `BAT` und `SIG` bleiben unverändert. Der Mailtext nennt den Messzeitpunkt des Signals separat in derselben Sprache. Der private Footer-Beleg speichert den Text der tatsächlich versendeten Kopie. Der Dienst aktualisiert die Messwerte für beide Anbieter. In `camera_telemetry_history` wird je Kamera höchstens eine Probe alle 900 Sekunden gespeichert, auch über Neustarts hinweg.
 
 Lokale Originale und Basis-JPEGs bleiben bytegenau erhalten. Die Versandkopie darf einschließlich Fußzeile höchstens 40 Millionen Pixel haben. Bei gedrehter oder gespiegelter EXIF-Ausrichtung lässt sich keine Fußzeile anfügen. Bei Fehlern mit der Bildausrichtung, Darstellung oder Prüfung bleibt die betroffene Nachricht unversendet. Nach fünf Minuten versucht der Dienst die Aufbereitung erneut, ohne das Bild neu herunterzuladen oder die Fußzeile stillschweigend wegzulassen.
 
@@ -160,4 +172,4 @@ PYTHONPATH="$PWD/src" "$INSTALL/.venv/bin/python" -B deploy/config_compatibility
     --config "$INSTALL/config/config.toml" --secrets "$INSTALL/config/.env"
 ```
 
-Die Prüfung kontrolliert Syntax, Profile und erforderliche Dateieinträge ohne Schreibzugriff auf die Warteschlange oder Netzwerkverkehr. Ob die Kennwörter stimmen und die Zustellung funktioniert, zeigt erst der Betrieb. Beginne mit einem [Testlauf im Vordergrund](OPERATIONS.md#testlauf-und-dauerbetrieb).
+Die Prüfung kontrolliert Syntax, Profile, den exakten Wert von `mail_language` und erforderliche Dateieinträge ohne Schreibzugriff auf die Warteschlange oder Netzwerkverkehr. Ungültige oder falsch platzierte Sprachschlüssel werden auch in deaktivierten Profilen abgelehnt; der eigenständige Alarmparser verwendet denselben Validator für den oberen Block, ohne ein Kameraprofil zu verlangen. Ob die Kennwörter stimmen und die Zustellung funktioniert, zeigt erst der Betrieb. Beginne mit einem [Testlauf im Vordergrund](OPERATIONS.md#testlauf-und-dauerbetrieb).
