@@ -352,7 +352,7 @@ class ServiceTests(unittest.TestCase):
         self.invoke('--send')
         receipt, = self.sql('SELECT path,sha256,size,width,height FROM downloads')
         for target, category in (('ImageFont.load_default', 'footer_render'),
-                                 ('validate_original', 'footer_validation')):
+                                 ('validate_footer_copy', 'footer_validation')):
             self.now += 300
             with patch(PKG + 'image_footer.' + target, side_effect=ValueError('private-error')):
                 self.assertIn('category=' + category, self.invoke('--send', expect=1))

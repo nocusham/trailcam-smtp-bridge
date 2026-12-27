@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### 60 MP SD photos and EXIF-correct footers ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
+
+- Native SD photo originals now support up to 60 million pixels (JPEG only, 16 MiB byte limit unchanged), while generic cloud images and every video-derived JPEG keep the previous 40 million pixel limit. Only the internally rendered footer copy may reach 66 million pixels including the strip; 66 million is never an input limit, and the JPEG byte and serialized MIME size limits are unchanged.
+- Footer copies now normalize EXIF orientation tag 274 (whole values 1–8): the scene is aligned in memory with discrete transpose operations and the upright strip is placed below the full scene, so rotated or mirrored photos keep their full resolution and the copy carries no orientation, GPS or XMP metadata. Invalid or unreadable orientation values, and oriented canvases that would exceed 66 million pixels, still stop the affected route before encoding.
+
 ### Native JPEG metadata ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 
 - Added bounded variable-length `261` names with optional three-digit milliseconds and case-insensitive `.jpg` / `.jpeg` extensions. Exact card and SD-second identity checks still stop mismatches before request `262`; synthetic offline tests do not establish support for another live camera model.

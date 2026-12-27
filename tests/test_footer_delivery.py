@@ -226,7 +226,7 @@ class FooterDeliveryTests(unittest.TestCase):
 
     def test_substituted_mime_copy_and_nonstandard_orientation_never_send(self):
         path = self.add('a', 100)
-        self.add('b', 200, uid='second', orientation=6)
+        self.add('b', 200, uid='second', orientation=9)
 
         def substitute(sender, recipient, image, *args, **kwargs):
             return build_message(sender, recipient, load_original(path), *args, **kwargs)

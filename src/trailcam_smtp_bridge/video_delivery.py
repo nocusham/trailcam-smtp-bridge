@@ -23,7 +23,7 @@ from trailcam_smtp_bridge.camera_smtp import (
     warn_plaintext,
 )
 from trailcam_smtp_bridge.camera_telemetry import CameraObservation, init_telemetry, record_history
-from trailcam_smtp_bridge.cloud_image import MAX_ORIGINAL_BYTES, validate_original
+from trailcam_smtp_bridge.cloud_image import MAX_ORIGINAL_BYTES, validate_video_jpeg
 from trailcam_smtp_bridge.download_retry import init_retry
 from trailcam_smtp_bridge.event_metadata import valid_event_timestamp
 from trailcam_smtp_bridge.event_queue import open_queue
@@ -274,7 +274,7 @@ def _run_queue_mode(args, *, emit) -> int:
             store_download(
                 args.queue_db, camera_key, clip_id,
                 args.capture_utc, args.capture_utc, args.output_dir,
-                write_base, validate_original, expected=expected,
+                write_base, validate_video_jpeg, expected=expected,
             )
 
         if not args.send:

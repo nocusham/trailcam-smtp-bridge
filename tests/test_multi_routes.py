@@ -95,12 +95,14 @@ class MultiRouteTests(unittest.TestCase):
         item = dict(uid=UID, itemid=ident, et_utc=stamp, type=1, battery=60)
         return ingest_events(self.queue, KEY, [item], routes=(profile or self.profile).selected())
 
-    def original(self, ident='one', stamp=STAMP, orientation=1):
+    def original(self, ident='one', stamp=STAMP, orientation=1, exif_bytes=None):
         self.intake(ident, stamp)
         out = BytesIO()
-        exif = Image.Exif()
-        exif[274] = orientation
-        Image.new('RGB', (640, 480), 'green').save(out, 'JPEG', exif=exif)
+        if exif_bytes is None:
+            exif = Image.Exif()
+            exif[274] = orientation
+            exif_bytes = exif
+        Image.new('RGB', (640, 480), 'green').save(out, 'JPEG', exif=exif_bytes)
         data = out.getvalue()
 
         def write(folder):
@@ -224,6 +226,117 @@ class MultiRouteTests(unittest.TestCase):
             self.assertIn('image_footer' if name == 'portal' else 'attachments', json.loads(raw))
         self.assertEqual(check_state(self.queue, self.media, self.media), {'sent': 2})
 
+    def test_same_rotated_photo_footer_copy_and_original_on_two_routes(self):
+        data = self.original(orientation=6)
+        for _ in range(4):
+            self.send()
+            self.now += 30
+        by_host = {}
+        for call in self.mail.call_args_list:
+            part, = call.args[0].iter_attachments()
+            by_host[call.args[1]] = part
+        self.assertEqual(set(by_host), {self.archive.host, self.portal.host})
+        # The route without a footer keeps the byte-identical original bytes.
+        archive = by_host[self.archive.host]
+        self.assertEqual(archive.get_payload(decode=True), data)
+        self.assertEqual(archive.get_filename(), 'one.jpg')
+        # The footer route receives the oriented, labelled copy under the same name.
+        portal = by_host[self.portal.host]
+        payload = portal.get_payload(decode=True)
+        self.assertNotEqual(payload, data)
+        self.assertEqual(portal.get_filename(), 'one.jpg')
+        with Image.open(BytesIO(payload)) as im:
+            self.assertEqual(im.size, (480, 665))
+            self.assertIsNone(im.getexif().get(274))
+        raw, = self.query("SELECT route_json FROM delivery_routes WHERE route_name='portal'")
+        entry, = json.loads(raw[0])['image_footer']['attachments']
+        self.assertEqual(entry['sha256'], hashlib.sha256(payload).hexdigest())
+        self.assertEqual((entry['width'], entry['height'], entry['size']), (480, 665, len(payload)))
+        # The local original receipt and file stay byte-identical and unrotated.
+        path, sha, size, w, h = self.query('SELECT path,sha256,size,width,height FROM downloads')[0]
+        self.assertEqual((w, h), (640, 480))
+        self.assertEqual(sha, hashlib.sha256(data).hexdigest())
+        self.assertEqual(Path(path).read_bytes(), data)
+
+    def _assert_corrupt_exif_held(self, name, exif_bytes, stamp):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        with self.subTest(case=name):
+            ident = 'bad-' + name
+            self.now += 60
+            data = self.original(ident, stamp, exif_bytes=exif_bytes)
+            self.mail.reset_mock()
+            self.logs.clear()
+            err, out = StringIO(), StringIO()
+            with redirect_stderr(err), redirect_stdout(out):
+                before = self.now
+                # The footer route alone: preparation fails and nothing is sent.
+                self.assertEqual(self.send(self.portal), 1)
+                due, state = self.query(
+                    f"SELECT prepare_due_utc,state FROM event_routes WHERE route_name='portal' "
+                    f"AND itemid='{ident}'")[0]
+                # The route without a footer alone still sends the byte-exact original.
+                self.now += 30
+                self.assertEqual(self.send(self.archive), 0)
+            # No acceptance receipt and no silent substitute on the footer route.
+            self.assertEqual(self.mail.call_count, 1)
+            part, = self.mail.call_args.args[0].iter_attachments()
+            self.assertEqual(self.mail.call_args.args[1], self.archive.host)
+            self.assertEqual(part.get_payload(decode=True), data)
+            self.assertFalse(self.query(
+                f"SELECT 1 FROM delivery_routes WHERE route_name='portal' AND itemid='{ident}'"))
+            self.assertEqual(state, 'open')
+            self.assertEqual(due, before + 300)
+            self.assertTrue(any('category=footer_orientation' in line for line in self.logs),
+                            self.logs)
+            # No unfiltered Pillow warning or private metadata reaches output or logs.
+            leaked = err.getvalue() + out.getvalue() + '\n'.join(self.logs)
+            self.assertNotIn('Warning', leaked)
+            self.assertNotIn('EXIF', leaked)
+            self.assertNotIn('Corrupt', leaked)
+
+    def test_corrupt_exif_holds_footer_route_while_original_route_sends_byte_exact(self):
+        from tests.test_image_footer import ambiguous_exif, truncated_exif
+        for index, (name, exif_bytes) in enumerate(
+                (('ambiguous', ambiguous_exif()), ('truncated', truncated_exif()))):
+            self._assert_corrupt_exif_held(name, exif_bytes, STAMP + index * 10)
+
+    def test_duplicate_and_skipped_exif_hold_footer_route_while_original_sends_byte_exact(self):
+        from tests.test_image_footer import ifd0_exif_block
+        cases = (
+            # Two separate tag-274 entries contradict each other; Pillow keeps the first.
+            ('duplicate', ifd0_exif_block('<', ((274, 3, 1, 6), (274, 3, 1, 3)))),
+            # Pillow silently skips a count=0 entry and an entry of unknown type.
+            ('zero-count', ifd0_exif_block('<', ((274, 3, 0, 0),))),
+            ('unknown-type', ifd0_exif_block('>', ((274, 42, 1, 6),))),
+        )
+        for index, (name, exif_bytes) in enumerate(cases):
+            self._assert_corrupt_exif_held(name, exif_bytes, STAMP + index * 10)
+
+    def test_group_with_mixed_orientations_assigns_each_attachment(self):
+        self.original('one', STAMP, orientation=1)
+        self.original('two', STAMP + 10, orientation=6)
+        grouped_portal = replace(self.portal, mode='grouped')
+        for _ in range(4):
+            self.send(grouped_portal)
+            self.now += 30
+        portal_calls = [c for c in self.mail.call_args_list if c.args[1] == self.portal.host]
+        self.assertEqual(len(portal_calls), 1)
+        parts = list(portal_calls[0].args[0].iter_attachments())
+        self.assertEqual([p.get_filename() for p in parts], ['one.jpg', 'two.jpg'])
+        dims = []
+        for part in parts:
+            with Image.open(BytesIO(part.get_payload(decode=True))) as im:
+                dims.append(im.size)
+                self.assertIsNone(im.getexif().get(274))
+        # Orientation 1 stays 640x512; orientation 6 rotates to 480x665.
+        self.assertEqual(dims, [(640, 512), (480, 665)])
+        # A repeated run neither resends nor reorders the accepted group.
+        self.mail.reset_mock()
+        self.now += 30
+        self.send(grouped_portal)
+        self.mail.assert_not_called()
+
     def test_safe_failure_rotates_even_after_restart_and_long_pause(self):
         self.original()
         self.mail.side_effect = [SafeSMTPFailure('fixture'), None, None]
@@ -241,7 +354,7 @@ class MultiRouteTests(unittest.TestCase):
         self.assertFalse(self.query('SELECT * FROM smtp_retries'))
 
     def test_repeated_footer_failure_and_size_hold_do_not_starve_another_route(self):
-        data = self.original(orientation=6)
+        data = self.original(orientation=9)
         broken = replace(self.archive, image_footer=self.portal.image_footer)
         plain = replace(self.portal, image_footer=self.archive.image_footer)
         self.assertEqual(self.send(broken, plain), 1)
@@ -250,7 +363,7 @@ class MultiRouteTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT prepare_due_utc FROM event_routes WHERE route_name='archiv'"),
                          [(self.now + 300,)])
         self.now += 300
-        self.original('two', STAMP+20, orientation=6)
+        self.original('two', STAMP+20, orientation=9)
         self.assertEqual(self.send(broken, plain), 1)
         self.assertEqual(self.mail.call_count, 2)
         self.now += 300

@@ -1,5 +1,7 @@
 """In-memory JPEG delivery copies and private per-message footer evidence."""
 import hashlib
+import struct
+import warnings
 from dataclasses import dataclass
 from io import BytesIO
 
@@ -7,7 +9,9 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 from PIL.ExifTags import Base
 
 from trailcam_smtp_bridge.camera_telemetry import observed_signal
-from trailcam_smtp_bridge.cloud_image import MAX_PIXELS, validate_original
+from trailcam_smtp_bridge.cloud_image import (
+    MAX_FOOTER_PIXELS, MAX_PIXELS, MAX_SD_PIXELS, validate_footer_copy, validate_video_jpeg,
+)
 from trailcam_smtp_bridge.event_metadata import event_battery, valid_event_timestamp
 from trailcam_smtp_bridge.mail_i18n import DEFAULT_MAIL_LANGUAGE
 from trailcam_smtp_bridge.mail_subject import capture_time
@@ -78,14 +82,21 @@ def _antenna(height):
     return icon
 
 
-def _strip(width, height, line):
-    """Fit a single baseline. Keep the two icons proportional even for long aliases."""
+def _strip_layout(width, height, line, *, max_pixels):
+    """Check readability and the canvas pixel limit on this geometry before allocating."""
     padding = max(4, round(width / 100))
     target = max(12, round(width / 32))
     strip_height = target + 2 * padding
     available = width - 4 * padding
-    if available < 4 * len(line.text) or width * (height + strip_height) > MAX_PIXELS:
+    if available < 4 * len(line.text) or width * (height + strip_height) > max_pixels:
         raise FooterRenderError
+    return padding, target, strip_height, available
+
+
+def _strip(width, height, line, *, max_pixels=MAX_PIXELS):
+    """Fit a single baseline. Keep the two icons proportional even for long aliases."""
+    _, target, strip_height, available = _strip_layout(
+        width, height, line, max_pixels=max_pixels)
     # Pillow embeds the typeface. Rasterize at higher resolution for small text.
     size = min(256, max(64, width // 16))
     font = ImageFont.load_default(size=size)
@@ -147,20 +158,138 @@ def _encode(scene, strip):
         return output.getvalue()
 
 
+_TRANSPOSE = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+
+
+_ORIENTATION_FIELD_TYPES = frozenset({1, 3, 4, 6, 8, 9})
+
+
+def _ifd0_tag_entries(raw, wanted):
+    """Return [(type, count), ...] for `wanted` in the EXIF block's IFD0.
+
+    Pillow keeps only the first of several entries for one tag and silently
+    skips entries whose type it does not know or whose count is zero. Inspect
+    the IFD0 entry headers directly so those cases cannot be mistaken for a
+    valid or missing tag. Only the entry headers are read; the value itself is
+    still evaluated by Pillow. Both byte orders, a real IFD0 offset and the
+    bounds of the EXIF block are honoured. IFD1 (the thumbnail) is not walked,
+    so a thumbnail orientation is not a duplicate of the main image.
+    """
+    data = raw
+    for _ in range(2):
+        if data.startswith(b'Exif\x00\x00'):
+            data = data[6:]
+    if len(data) < 8:
+        raise FooterOrientationError
+    order = data[:2]
+    if order == b'II':
+        endian = '<'
+    elif order == b'MM':
+        endian = '>'
+    else:
+        raise FooterOrientationError
+    if struct.unpack(endian + 'H', data[2:4])[0] != 42:
+        raise FooterOrientationError
+    ifd0 = struct.unpack(endian + 'I', data[4:8])[0]
+    if ifd0 + 2 > len(data):
+        raise FooterOrientationError
+    count = struct.unpack(endian + 'H', data[ifd0:ifd0 + 2])[0]
+    entries = []
+    pos = ifd0 + 2
+    for _ in range(count):
+        if pos + 12 > len(data):
+            raise FooterOrientationError
+        tag, kind, num = struct.unpack(endian + 'HHI', data[pos:pos + 8])
+        if tag == wanted:
+            entries.append((kind, num))
+        pos += 12
+    return entries
+
+
+def _read_orientation(source):
+    """Return the real EXIF orientation tag 274 as a true int 1..8; missing means 1.
+
+    Only the JPEG's own EXIF segment is parsed, never the XMP substitute that
+    Image.getexif() merges in when the tag is absent. A fresh Exif load keeps the
+    read independent of any cached parse. Recognizable EXIF read errors and
+    ambiguous values raise FooterOrientationError; no content or warning text is
+    surfaced.
+    """
+    raw = source.info.get('exif')
+    if not raw:
+        return 1
+    entries = _ifd0_tag_entries(raw, Base.Orientation)
+    if len(entries) > 1:
+        raise FooterOrientationError
+    if entries:
+        kind, count = entries[0]
+        # Orientation is a single integer scalar (BYTE/SHORT/LONG and signed
+        # variants). Anything else — a duplicate, a count other than one, an
+        # unknown type Pillow would skip, or a non-scalar type such as an IFD
+        # pointer — fails closed before Pillow's lenient value read.
+        if count != 1 or kind not in _ORIENTATION_FIELD_TYPES:
+            raise FooterOrientationError
+    exif = Image.Exif()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', UserWarning)
+            exif.load(raw)
+            value = exif.get(Base.Orientation, 1)
+    except Exception:
+        raise FooterOrientationError from None
+    if type(value) is not int or not 1 <= value <= 8:
+        raise FooterOrientationError
+    return value
+
+
 def delivery_copy(image, line):
     data, _, width, height, filename = image
     try:
-        strip = _strip(width, height, line)
-        new_height = height + strip.height
-        with Image.open(BytesIO(data), formats=('JPEG',)) as source:
-            if source.getexif().get(Base.Orientation, 1) != 1:
-                # Rotating pixels or retaining a rotation tag would move the scene or strip.
-                raise FooterOrientationError
+        if width * height > MAX_SD_PIXELS:
+            raise FooterRenderError
+        with warnings.catch_warnings():
+            # Pillow can already parse and cache the EXIF segment while opening;
+            # keep any metadata warning local instead of leaking it to output.
+            warnings.simplefilter('ignore', UserWarning)
+            source = Image.open(BytesIO(data), formats=('JPEG',))
+        with source:
+            # Compare the header with the receipt's raw dimensions before any
+            # orientation is applied; swapped dimensions must not match a receipt.
             if source.size != (width, height):
                 raise FooterValidationError
-            scene = source if source.mode == 'RGB' else source.convert('RGB')
+            orientation = _read_orientation(source)
+            out_width, out_height = (height, width) if orientation >= 5 else (width, height)
+            # Check readability and the 66 MP canvas limit on the oriented geometry
+            # before the full decode, transposition or any canvas allocation.
+            _, _, strip_height, _ = _strip_layout(
+                out_width, out_height, line, max_pixels=MAX_FOOTER_PIXELS)
+            new_height = out_height + strip_height
+            source.load()
+            if orientation == 1 and source.mode == 'RGB':
+                scene = source
+            elif orientation == 1:
+                scene = source.convert('RGB')
+            else:
+                base = source if source.mode == 'RGB' else source.convert('RGB')
+                scene = base.transpose(_TRANSPOSE[orientation])
+                if base is not source:
+                    base.close()
+            # Release the raw decode once the oriented scene exists without it.
+            if scene is not source:
+                source.close()
             try:
+                if scene.size != (out_width, out_height):
+                    raise FooterValidationError
                 reference = scene.reduce(16)
+                strip = _strip(out_width, out_height, line, max_pixels=MAX_FOOTER_PIXELS)
                 encoded = _encode(scene, strip)
             finally:
                 scene.close()
@@ -170,24 +299,24 @@ def delivery_copy(image, line):
         raise FooterRenderError from None
 
     def check_canvas(decoded):
-        if (decoded.size != (width, new_height) or decoded.mode != 'RGB'
+        if (decoded.size != (out_width, new_height) or decoded.mode != 'RGB'
                 or decoded.getexif().get(Base.Orientation, 1) != 1):
             raise FooterValidationError
         # Compare all 16x16 scene averages and every strip pixel during the JPEG
         # decode. Allow small compression differences on the 0..255 scale.
-        photo = decoded.reduce(16, box=(0, 0, width, height))
-        band = decoded.crop((0, height, width, new_height)).convert('L')
+        photo = decoded.reduce(16, box=(0, 0, out_width, out_height))
+        band = decoded.crop((0, out_height, out_width, new_height)).convert('L')
         peaks = ImageChops.difference(reference, photo).getextrema()
         if max(high for _, high in peaks) > 24 or ImageChops.difference(strip, band).getextrema()[1] > 32:
             raise FooterValidationError
 
     try:
-        actual = validate_original(encoded, check_decoded=check_canvas)
+        actual = validate_footer_copy(encoded, check_decoded=check_canvas)
     except Exception:
         raise FooterValidationError from None
-    if actual != ('jpg', width, new_height):
+    if actual != ('jpg', out_width, new_height):
         raise FooterValidationError
-    return encoded, 'jpg', width, new_height, filename
+    return encoded, 'jpg', out_width, new_height, filename
 
 
 def encode_scene_jpeg(scene, line=None, *, quality=85, filename='capture.jpg'):
@@ -223,7 +352,7 @@ def encode_scene_jpeg(scene, line=None, *, quality=85, filename='capture.jpg'):
                 raise VideoValidationError('Decoded scene differs beyond quality tolerance')
 
         try:
-            actual = validate_original(encoded, check_decoded=check_scene)
+            actual = validate_video_jpeg(encoded, check_decoded=check_scene)
         except VideoValidationError:
             raise
         except Exception:
@@ -233,7 +362,7 @@ def encode_scene_jpeg(scene, line=None, *, quality=85, filename='capture.jpg'):
         return encoded, 'jpg', width, height, filename
 
     try:
-        strip = _strip(width, height, line)
+        strip = _strip(width, height, line, max_pixels=MAX_PIXELS)
         new_height = height + strip.height
         reference = scene.reduce(16)
         with Image.new('RGB', (width, new_height)) as canvas, BytesIO() as output:
@@ -265,7 +394,7 @@ def encode_scene_jpeg(scene, line=None, *, quality=85, filename='capture.jpg'):
                 raise FooterValidationError
 
     try:
-        actual = validate_original(encoded, check_decoded=check_canvas)
+        actual = validate_video_jpeg(encoded, check_decoded=check_canvas)
     except Exception:
         raise FooterValidationError from None
     if actual != ('jpg', width, new_height):

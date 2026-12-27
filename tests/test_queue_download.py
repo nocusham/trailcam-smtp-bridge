@@ -3,6 +3,7 @@ import json
 import os
 import stat
 import sqlite3
+import struct
 import tempfile
 import unittest
 from tests.route_fixtures import initialize, seed_many
@@ -10,8 +11,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageFile
 from io import BytesIO
+from trailcam_smtp_bridge.cloud_image import ImageError, validate_original
 from trailcam_smtp_bridge.queue_download import batch_lock, store_download
 
 
@@ -21,6 +23,18 @@ def validate(data):
     with Image.open(BytesIO(data)) as im:
         im.load()
         return im.format.lower().replace('jpeg', 'jpg'), *im.size
+
+
+def simulated_header(width, height):
+    """A JPEG header with real dimensions but no scan data for geometry checks."""
+    out = BytesIO()
+    out.write(b'\xff\xd8')
+    app0 = b'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00'
+    out.write(b'\xff\xe0' + struct.pack('>H', len(app0) + 2) + app0)
+    sof = struct.pack('>BHHB', 8, height, width, 3) + b'\x01\x11\x00\x02\x11\x00\x03\x11\x00'
+    out.write(b'\xff\xc0' + struct.pack('>H', len(sof) + 2) + sof)
+    out.write(b'\xff\xd9')
+    return out.getvalue()
 
 
 class StorageTests(unittest.TestCase):
@@ -103,6 +117,44 @@ class StorageTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as db:
             attempt, = db.execute('SELECT path FROM download_attempts').fetchone()
             self.assertTrue(Path(attempt).is_dir())
+
+    def test_valid_pixels_but_oversize_bytes_rejected_before_pixel_check(self):
+        # A small-dimension JPEG padded beyond 16 MiB exceeds the byte limit.
+        # That limit is independent of the pixel limit and of SMTP size handling.
+        buf = BytesIO()
+        Image.new('RGB', (12, 8)).save(buf, 'JPEG')
+        data = buf.getvalue() + bytes(16 * 1024 * 1024)
+
+        def write(folder):
+            dest = folder / 'original.jpg'
+            dest.write_bytes(data)
+            return dest
+
+        with self.assertRaisesRegex(ValueError, 'size limit'):
+            store_download(self.db, 'ucon:own', 'a', 100, 100, self.root / 'media',
+                           write, validate_original,
+                           expected=(hashlib.sha256(data).hexdigest(), len(data), 12, 8))
+        self.assertEqual(self.states(), ['pending'] * 3)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM downloads').fetchone())
+
+    def test_oversized_sd_original_aborts_before_decode_without_receipt(self):
+        header = simulated_header(10000, 6001)  # 60.01 MP exceeds the 60 MP SD limit.
+
+        def write(folder):
+            dest = folder / 'original.jpg'
+            dest.write_bytes(header)
+            return dest
+
+        with patch.object(ImageFile.ImageFile, 'load') as load:
+            with self.assertRaises(ImageError):
+                store_download(self.db, 'ucon:own', 'a', 100, 100, self.root / 'media',
+                               write, validate_original,
+                               expected=(hashlib.sha256(header).hexdigest(), len(header), 10000, 6001))
+            load.assert_not_called()
+        self.assertEqual(self.states(), ['pending'] * 3)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM downloads').fetchone())
 
     def test_interrupted_directory_sync_keeps_registered_attempt_without_receipt(self):
         with patch('trailcam_smtp_bridge.queue_download.sync_directories',

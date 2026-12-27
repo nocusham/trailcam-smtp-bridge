@@ -10,6 +10,7 @@ from pathlib import Path
 from trailcam_smtp_bridge.camera_telemetry import observed_signal
 from trailcam_smtp_bridge.cloud_image import (
     ImageError, MAX_IMAGE_BYTES, MAX_ORIGINAL_BYTES, validate_image, validate_original,
+    validate_video_jpeg,
 )
 from trailcam_smtp_bridge.event_metadata import event_battery, valid_event_timestamp
 from trailcam_smtp_bridge.mail_i18n import DEFAULT_MAIL_LANGUAGE, DEFAULT_TIMEZONE, mail_catalog
@@ -49,6 +50,11 @@ def load_image(path, *, validate=validate_image, max_bytes=MAX_IMAGE_BYTES):
 
 def load_original(path):
     return load_image(path, validate=validate_original, max_bytes=MAX_ORIGINAL_BYTES)
+
+
+def load_video_jpeg(path):
+    """Video-derived base JPEGs never gain the higher SD photo pixel limit."""
+    return load_image(path, validate=validate_video_jpeg, max_bytes=MAX_ORIGINAL_BYTES)
 
 
 def one_line(value):
