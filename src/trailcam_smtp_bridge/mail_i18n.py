@@ -169,6 +169,16 @@ def parse_mail_language(value=_MISSING):
 
 
 def config_mail_language(config):
+    pending = [value for key, value in config.items() if key != 'mail_language']
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            for key, nested in value.items():
+                if key == 'mail_language':
+                    raise ValueError('Invalid mail_language placement')
+                pending.append(nested)
+        elif isinstance(value, (list, tuple)):
+            pending.extend(value)
     return parse_mail_language(config.get('mail_language', _MISSING))
 
 

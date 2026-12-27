@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from tests.route_fixtures import initialize, seed, ROUTE
+from tests.test_local_logging import capture_worker_output
 from email.message import EmailMessage
 from email.policy import SMTP
 from pathlib import Path
@@ -60,6 +61,62 @@ class QueueSMTPTests(unittest.TestCase):
         return process(self.db, ready_rows(self.db, begin, end, 3, state), load_image=self.load,
                        build_message=self.build, sender='s@example.invalid', recipient='r@example.invalid', route=ROUTE,
                        send=send, emit=lambda _: None, mode=mode, **kwargs)
+
+    def localized_worker(self, language, mode, log_file):
+        fixture = QueueSMTPTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        route = dict(ROUTE, name='Cam_1')
+        send = Mock()
+
+        def run():
+            return process(
+                fixture.db, ready_rows(fixture.db, 1, 400, 3), load_image=fixture.load,
+                build_message=build_message, sender=route['sender'], recipient=route['recipient'],
+                route=route, send=send, emit=print, mode=mode, timezone='UTC', mail_language=language,
+            )
+
+        path = Path(fixture.tmp.name).resolve() / 'service.log' if log_file else None
+        rc, console, log = capture_worker_output(path, run)
+        messages = [call.args[0] for call in send.call_args_list]
+        return rc, console, log, messages
+
+    def test_worker_logs_are_language_independent_for_single_and_grouped_photos(self):
+        expected = {
+            'single': {
+                'de': ['Wildkamera Cam_1 - 01.01.1970 00:01:40 UTC',
+                       'Wildkamera Cam_1 - 01.01.1970 00:03:20 UTC'],
+                'en': ['Trail camera Cam_1 - 1970-01-01 00:01:40 UTC',
+                       'Trail camera Cam_1 - 1970-01-01 00:03:20 UTC'],
+            },
+            'grouped': {
+                'de': ['Wildkamera Cam_1 - 2 Originalbilder - 01.01.1970 00:01:40 UTC bis '
+                       '01.01.1970 00:03:20 UTC'],
+                'en': ['Trail camera Cam_1 - 2 original photos - 1970-01-01 00:01:40 UTC to '
+                       '1970-01-01 00:03:20 UTC'],
+            },
+        }
+        for mode in ('single', 'grouped'):
+            for log_file in (False, True):
+                with self.subTest(mode=mode, log_file=log_file):
+                    german = self.localized_worker('de', mode, log_file)
+                    english = self.localized_worker('en', mode, log_file)
+                    self.assertEqual(german[0], 0)
+                    self.assertEqual(german[:3], english[:3])
+                    self.assertEqual([str(msg['Subject']) for msg in german[3]], expected[mode]['de'])
+                    self.assertEqual([str(msg['Subject']) for msg in english[3]], expected[mode]['en'])
+                    self.assertIn('Original verified:', german[1])
+                    first = '1970-01-01T00:01:40+00:00'
+                    last = '1970-01-01T00:03:20+00:00'
+                    capture = f'{first}..{last}' if mode == 'grouped' else first
+                    self.assertIn(f'camera=Cam_1; capture_utc={capture}', german[1])
+                    if mode == 'single':
+                        self.assertIn(f'camera=Cam_1; capture_utc={last}', german[1])
+                    for output in (german[1], german[2], english[1], english[2]):
+                        if output is not None:
+                            self.assertIn('Subject: <localized>', output)
+                            self.assertNotIn('Wildkamera', output)
+                            self.assertNotIn('Trail camera', output)
 
     def test_conflict_after_planning_rolls_back_whole_group_before_submission(self):
         planned = ready_rows(self.db, 1, 400, 3, for_delivery=True)

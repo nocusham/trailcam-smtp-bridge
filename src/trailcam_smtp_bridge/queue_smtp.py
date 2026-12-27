@@ -451,7 +451,11 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
         group, msg = batches.pop(0)
         emit(f'SMTP message: attachments={len(group)}')
         if camera_name is not None:
-            emit(f"Subject: {msg['Subject']}")
+            stamps = sorted(row[2] for row in group)
+            first = dt.datetime.fromtimestamp(stamps[0], dt.timezone.utc).isoformat()
+            last = dt.datetime.fromtimestamp(stamps[-1], dt.timezone.utc).isoformat()
+            capture = first if first == last else f'{first}..{last}'
+            emit(f'Subject: <localized>; camera={camera_name}; capture_utc={capture}')
         if send is None:
             continue
         message_id, uid = str(msg['Message-ID']), group[0][0]

@@ -254,3 +254,22 @@ class HistorySendTests(unittest.TestCase):
         self.add('a',100,'uncertain')
         with self.assertRaises(ValueError):
             preflight(self.db,self.profile,{'PASS':'test'},now=self.now)
+
+    def test_preflight_routes_materializes_iterators_before_all_checks(self):
+        from dataclasses import replace
+        routes = [
+            replace(self.profile, route_name='primary', recipient='first@example.invalid'),
+            replace(self.profile, route_name='secondary', recipient='second@example.invalid',
+                    password_env='PASS_TWO'),
+        ]
+        values = {'PASS': 'test', 'PASS_TWO': 'test-two'}
+        expected = history_send.preflight_routes(self.db, routes, values, emit=lambda _: None)
+        actual = history_send.preflight_routes(self.db, iter(routes), values, emit=lambda _: None)
+        self.assertEqual(actual, expected)
+        self.assertEqual([route.route_name for route, _ in actual[0]], ['primary', 'secondary'])
+        self.assertEqual([password for _, password in actual[0]], ['test', 'test-two'])
+        self.assertFalse(actual[1])
+        with patch.object(history_send, '_available') as available:
+            with self.assertRaisesRegex(ValueError, 'Missing configured SMTP password'):
+                history_send.preflight_routes(self.db, iter(routes), {'PASS': 'test'})
+            available.assert_not_called()

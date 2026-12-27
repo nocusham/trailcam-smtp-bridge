@@ -19,6 +19,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 from tests.test_video_jpeg import _base_frame, _encode_mp4, _fast_codec, _with_blob
+from tests.test_local_logging import capture_worker_output
 from trailcam_smtp_bridge import automatic_receipts, route_state, video_delivery
 from trailcam_smtp_bridge.camera_smtp import load_profiles, route_batch
 from trailcam_smtp_bridge.camera_telemetry import CameraObservation, init_telemetry, record_history
@@ -190,6 +191,53 @@ class VideoDeliveryTests(unittest.TestCase):
             build_message=build_message, send_message=self.sent,
             environ={}, emit=self.log.append, observations=observations,
         )
+
+    def _localized_worker(self, language: str, log_file: bool):
+        fixture = VideoDeliveryTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        route = replace(fixture.route, mail_language=language)
+        profile = replace(fixture.profile, routes=(route,), mail_language=language)
+        fixture._seed_video('logging_video', 100, panel_count=1, panel_size=(160, 90), route=route)
+        send = Mock()
+
+        def run():
+            return route_batch(
+                fixture.db, [profile], 1, 10000, send_enabled=True,
+                load_image=load_original, build_message=build_message, send_message=send,
+                environ={}, emit=print,
+            )
+
+        path = fixture.root.resolve() / 'service.log' if log_file else None
+        rc, console, log = capture_worker_output(path, run)
+        send.assert_called_once()
+        message = send.call_args.args[0]
+        self.assertEqual(message['X-Trailcam-Source-Kind'], 'video-derived')
+        receipt = fixture._receipt('logging_video')
+        video, = receipt['video_derived']
+        self.assertEqual(video['mime_bytes'], message_bytes(message))
+        return rc, console, log, str(message['Subject'])
+
+    def test_worker_logs_are_language_independent_for_video_jpeg(self):
+        expected = {
+            'de': 'Wildkamera Cam_Video_1 - 01.01.1970 00:01:40 UTC',
+            'en': 'Trail camera Cam_Video_1 - 1970-01-01 00:01:40 UTC',
+        }
+        for log_file in (False, True):
+            with self.subTest(log_file=log_file):
+                german = self._localized_worker('de', log_file)
+                english = self._localized_worker('en', log_file)
+                self.assertEqual(german[0], 0)
+                self.assertEqual(german[:3], english[:3])
+                self.assertEqual(german[3], expected['de'])
+                self.assertEqual(english[3], expected['en'])
+                self.assertIn('Video-derived verified:', german[1])
+                self.assertIn('camera=Cam_Video_1; capture_utc=1970-01-01T00:01:40+00:00', german[1])
+                for output in (german[1], german[2], english[1], english[2]):
+                    if output is not None:
+                        self.assertIn('Subject: <localized>', output)
+                        self.assertNotIn(expected['de'], output)
+                        self.assertNotIn(expected['en'], output)
 
     def _receipt(self, ident: str) -> dict:
         raw, = self.db.execute(

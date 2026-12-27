@@ -62,6 +62,7 @@ def preflight(db, profile, secrets, *, now=None):
 
 def preflight_routes(db, profiles, secrets, *, emit=print):
     # Invalid credentials must stop the entire request before the first cloud call.
+    profiles = tuple(profiles)
     for profile in profiles:
         parse_mail_language(getattr(profile, 'mail_language', DEFAULT_MAIL_LANGUAGE))
     validated = [(p, _credentials(p, secrets)) for p in profiles]

@@ -1,15 +1,48 @@
 import smtplib
+import io
 import sqlite3
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from dataclasses import replace
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+from trailcam_smtp_bridge import health_alerts
+from trailcam_smtp_bridge.camera_smtp import load_profiles
 from trailcam_smtp_bridge.health_alerts import (AlertSettings, Notice, build_alert, dispatch_due, due_notices,
-                           init_health, observe, parse_alerts)
+                           init_health, load_alerts, observe, parse_alerts)
+
+
+ALERT_SECTIONS = """[alerts]
+enabled = true
+[alerts.smtp]
+host = "smtp.example.invalid"
+from = "sender@example.invalid"
+to = "recipient@example.invalid"
+"""
+VALID_ALERT_CONFIG = 'mail_language = "en"\n' + ALERT_SECTIONS
+LANGUAGE_MARKER = 'invalid-placement-marker'
+
+
+def misplaced_language_configs():
+    placement = f'mail_language = "{LANGUAGE_MARKER}"\n'
+    sections = {
+        'logging': '[logging]\n' + placement,
+        'camera': '[[cameras]]\n' + placement,
+        'disabled_camera': '[[cameras]]\nenabled = false\n' + placement,
+        'camera_download': '[[cameras]]\n[cameras.download]\n' + placement,
+        'camera_image_footer': '[[cameras]]\n[cameras.image_footer]\n' + placement,
+        'camera_video_jpeg': '[[cameras]]\n[cameras.video_jpeg]\n' + placement,
+        'smtp_route': '[[cameras]]\n[[cameras.smtp_routes]]\n' + placement,
+    }
+    configs = {name: 'mail_language = "en"\n' + prefix + ALERT_SECTIONS
+               for name, prefix in sections.items()}
+    configs['alerts'] = VALID_ALERT_CONFIG.replace('[alerts]\n', '[alerts]\n' + placement)
+    configs['alert_smtp'] = VALID_ALERT_CONFIG.replace('[alerts.smtp]\n', '[alerts.smtp]\n' + placement)
+    return configs
 
 
 class HealthAlertTests(unittest.TestCase):
@@ -215,3 +248,53 @@ class HealthAlertTests(unittest.TestCase):
             self.dispatch(900, replace(self.settings, mail_language='DE'))
         self.send.assert_not_called()
         self.assertEqual(self.db.serialize(), before)
+
+
+class AlertConfigTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.config = Path(temporary.name) / 'config.toml'
+
+    def run_cli(self, raw):
+        self.config.write_text(raw, encoding='utf-8')
+        output = io.StringIO()
+        sender = Mock()
+        with (patch.object(health_alerts, 'smtp_sender', return_value=sender) as factory,
+              patch('sys.argv', ['health-alerts', '--config', str(self.config), '--send-test']),
+              redirect_stdout(output)):
+            rc = health_alerts.main()
+        return rc, output.getvalue(), factory, sender
+
+    def test_both_parsers_reject_every_misplaced_language_key(self):
+        for name, raw in misplaced_language_configs().items():
+            for loader in (load_alerts, load_profiles):
+                with self.subTest(section=name, loader=loader.__name__):
+                    self.config.write_text(raw, encoding='utf-8')
+                    with self.assertRaisesRegex(ValueError, '^Invalid mail_language placement$') as caught:
+                        loader(self.config)
+                    self.assertNotIn(LANGUAGE_MARKER, str(caught.exception))
+
+    def test_send_test_cli_rejects_misplaced_language_before_smtp(self):
+        for name, raw in misplaced_language_configs().items():
+            with self.subTest(section=name):
+                rc, output, factory, sender = self.run_cli(raw)
+                self.assertEqual(rc, 1)
+                self.assertIn('Alert test failed;', output)
+                self.assertNotIn(LANGUAGE_MARKER, output)
+                factory.assert_not_called()
+                sender.assert_not_called()
+
+    def test_send_test_cli_accepts_english_alerts_without_cameras(self):
+        self.config.write_text(VALID_ALERT_CONFIG, encoding='utf-8')
+        settings = load_alerts(self.config)
+        self.assertTrue(settings.enabled)
+        self.assertEqual(settings.mail_language, 'en')
+        rc, output, factory, sender = self.run_cli(VALID_ALERT_CONFIG)
+        self.assertEqual(rc, 0, output)
+        factory.assert_called_once()
+        sender.assert_called_once()
+        message = sender.call_args.args[0]
+        self.assertEqual(str(message['Subject']), 'Trail camera: Health alert test')
+        self.assertEqual(message.get_content(),
+                         'This is a manual SMTP health alert test. No camera failure was detected.\n')
