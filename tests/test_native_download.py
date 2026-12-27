@@ -38,6 +38,7 @@ from .test_dl04_original import (
     data_frames,
     jpeg,
     metadata,
+    native_name,
     response,
 )
 from .test_dl04_sd import T, page, split_list
@@ -139,11 +140,12 @@ class ServiceTests(unittest.TestCase):
         self.config.write_text(CONFIG + f'mode="{mode}"\n[cameras.download]\nreader="{reader}"\n'
                                f'camera_timezone="{zone}"\n')
 
-    def peer(self, stamp=STAMP, data=HD, ms='342'):
+    def peer(self, stamp=STAMP, data=HD, ms='342', extension='.jpg', name=None):
         peer = OriginalRelay(self.clock)
         peer.pages = [page(1, (stamp, 65535, 4, 1))]
-        name = datetime.fromtimestamp(stamp, UTC).strftime('%Y%m%d_%H%M%S')
-        peer.meta = [response(261, metadata(data, f'{name}_{ms}_65535_PH.jpg'))]
+        if name is None:
+            name = native_name(stamp, ms, extension)
+        peer.meta = [response(261, metadata(data, name))]
         peer.files = data_frames(data, stamp=stamp)
         self.peers.append(peer)
         return peer
@@ -195,6 +197,58 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(mid and mid != 'None')
         self.assertEqual(payloads, files)
         self.assertEqual(rows, [(mid, None)] * len(files))
+
+    def check_name_variant(self, name, *, cloud_delta=0):
+        self.items[0]['et_utc'] += cloud_delta
+        peer = self.peer(name=name)
+        self.assertEqual(len(peer.meta[0]), 16 + 28 + len(name.encode('ascii')))
+        output = self.invoke('--send')
+        self.assertNotIn(name, output)
+        self.assertEqual(peer.operations[-2:], [260, 262])
+        self.assertEqual(self.states(), {'first': 'downloaded'})
+        row, = self.sql('SELECT sd_time,path,sha256,size,width,height FROM downloads')
+        dest = Path(row[1])
+        self.assertEqual(row, (STAMP, str(dest), hashlib.sha256(HD).hexdigest(), len(HD), 480, 240))
+        self.assertEqual(dest.name, name)
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(dest.read_bytes(), HD)
+        self.assertEqual(self.sql('SELECT * FROM download_attempts'), [])
+        self.assertFalse(self.sent)
+        self.now += 60
+        output = self.invoke('--send')
+        self.assertNotIn(name, output)
+        self.check_message([HD])
+        self.assertEqual(self.states(), {'first': 'sent'})
+
+    def assert_no_download_artifacts(self):
+        for table in ('downloads', 'download_attempts', 'deliveries', 'historical_deliveries'):
+            self.assertEqual(self.sql(f'SELECT * FROM {table}'), [])
+        self.assertFalse(self.sent)
+        self.assertFalse(self.media.exists() and any(self.media.iterdir()))
+
+    def test_short_name_without_milliseconds_completes_service_and_allows_cloud_delta(self):
+        self.check_name_variant(native_name(milliseconds='', extension='.JPG'), cloud_delta=2)
+
+    def test_long_name_with_milliseconds_and_mixed_extension_completes_service(self):
+        self.check_name_variant(native_name(milliseconds='042', extension='.jPeG'))
+
+    def test_invalid_variable_metadata_leaves_no_file_receipt_or_delivery(self):
+        peer = self.peer()
+        peer.meta = [response(261, metadata() + b'\0')]
+        self.invoke('--send', expect=1)
+        self.assertNotIn(262, peer.operations)
+        self.assertEqual(self.sql('SELECT reason FROM download_retries'), [('download_invalid',)])
+        self.assertEqual(self.states(), {'first': 'pending'})
+        self.assert_no_download_artifacts()
+
+    def test_valid_name_for_another_sd_second_leaves_no_file_receipt_or_delivery(self):
+        name = native_name(stamp=STAMP + 1, milliseconds='', extension='.jpeg')
+        peer = self.peer(name=name)
+        self.invoke('--send', expect=1)
+        self.assertNotIn(262, peer.operations)
+        self.assertEqual(self.sql('SELECT reason FROM download_retries'), [('download_identity',)])
+        self.assertEqual(self.states(), {'first': 'pending'})
+        self.assert_no_download_artifacts()
 
     def test_verified_queue_commit_local_history_and_restart(self):
         self.items[0]['et_utc'] += 2
