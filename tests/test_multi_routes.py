@@ -258,45 +258,60 @@ class MultiRouteTests(unittest.TestCase):
         self.assertEqual(sha, hashlib.sha256(data).hexdigest())
         self.assertEqual(Path(path).read_bytes(), data)
 
-    def test_corrupt_exif_holds_footer_route_while_original_route_sends_byte_exact(self):
+    def _assert_corrupt_exif_held(self, name, exif_bytes, stamp):
         from contextlib import redirect_stderr, redirect_stdout
         from io import StringIO
+        with self.subTest(case=name):
+            ident = 'bad-' + name
+            self.now += 60
+            data = self.original(ident, stamp, exif_bytes=exif_bytes)
+            self.mail.reset_mock()
+            self.logs.clear()
+            err, out = StringIO(), StringIO()
+            with redirect_stderr(err), redirect_stdout(out):
+                before = self.now
+                # The footer route alone: preparation fails and nothing is sent.
+                self.assertEqual(self.send(self.portal), 1)
+                due, state = self.query(
+                    f"SELECT prepare_due_utc,state FROM event_routes WHERE route_name='portal' "
+                    f"AND itemid='{ident}'")[0]
+                # The route without a footer alone still sends the byte-exact original.
+                self.now += 30
+                self.assertEqual(self.send(self.archive), 0)
+            # No acceptance receipt and no silent substitute on the footer route.
+            self.assertEqual(self.mail.call_count, 1)
+            part, = self.mail.call_args.args[0].iter_attachments()
+            self.assertEqual(self.mail.call_args.args[1], self.archive.host)
+            self.assertEqual(part.get_payload(decode=True), data)
+            self.assertFalse(self.query(
+                f"SELECT 1 FROM delivery_routes WHERE route_name='portal' AND itemid='{ident}'"))
+            self.assertEqual(state, 'open')
+            self.assertEqual(due, before + 300)
+            self.assertTrue(any('category=footer_orientation' in line for line in self.logs),
+                            self.logs)
+            # No unfiltered Pillow warning or private metadata reaches output or logs.
+            leaked = err.getvalue() + out.getvalue() + '\n'.join(self.logs)
+            self.assertNotIn('Warning', leaked)
+            self.assertNotIn('EXIF', leaked)
+            self.assertNotIn('Corrupt', leaked)
+
+    def test_corrupt_exif_holds_footer_route_while_original_route_sends_byte_exact(self):
         from tests.test_image_footer import ambiguous_exif, truncated_exif
         for index, (name, exif_bytes) in enumerate(
                 (('ambiguous', ambiguous_exif()), ('truncated', truncated_exif()))):
-            with self.subTest(case=name):
-                ident = 'bad-' + name
-                self.now += 60
-                data = self.original(ident, STAMP + index * 10, exif_bytes=exif_bytes)
-                self.mail.reset_mock()
-                self.logs.clear()
-                err, out = StringIO(), StringIO()
-                with redirect_stderr(err), redirect_stdout(out):
-                    before = self.now
-                    # The footer route alone: preparation fails and nothing is sent.
-                    self.assertEqual(self.send(self.portal), 1)
-                    due, state = self.query(
-                        f"SELECT prepare_due_utc,state FROM event_routes WHERE route_name='portal' "
-                        f"AND itemid='{ident}'")[0]
-                    # The route without a footer alone still sends the byte-exact original.
-                    self.now += 30
-                    self.assertEqual(self.send(self.archive), 0)
-                # No acceptance receipt and no silent substitute on the footer route.
-                self.assertEqual(self.mail.call_count, 1)
-                part, = self.mail.call_args.args[0].iter_attachments()
-                self.assertEqual(self.mail.call_args.args[1], self.archive.host)
-                self.assertEqual(part.get_payload(decode=True), data)
-                self.assertFalse(self.query(
-                    f"SELECT 1 FROM delivery_routes WHERE route_name='portal' AND itemid='{ident}'"))
-                self.assertEqual(state, 'open')
-                self.assertEqual(due, before + 300)
-                self.assertTrue(any('category=footer_orientation' in line for line in self.logs),
-                                self.logs)
-                # No unfiltered Pillow warning or private metadata reaches output or logs.
-                leaked = err.getvalue() + out.getvalue() + '\n'.join(self.logs)
-                self.assertNotIn('Warning', leaked)
-                self.assertNotIn('EXIF', leaked)
-                self.assertNotIn('Corrupt', leaked)
+            self._assert_corrupt_exif_held(name, exif_bytes, STAMP + index * 10)
+
+    def test_duplicate_and_skipped_exif_hold_footer_route_while_original_sends_byte_exact(self):
+        from tests.test_image_footer import ifd0_exif_block
+        cases = (
+            # Two separate tag-274 entries contradict each other; Pillow keeps the first.
+            ('duplicate', ifd0_exif_block('<', ((274, 3, 1, 6), (274, 3, 1, 3)))),
+            # Pillow silently skips a count=0 entry and an entry of unknown type.
+            ('zero-count', ifd0_exif_block('<', ((274, 3, 0, 0),))),
+            ('unknown-type', ifd0_exif_block('>', ((274, 42, 1, 6),))),
+        )
+        for index, (name, exif_bytes) in enumerate(cases):
+            self._assert_corrupt_exif_held(name, exif_bytes, STAMP + index * 10)
 
     def test_group_with_mixed_orientations_assigns_each_attachment(self):
         self.original('one', STAMP, orientation=1)

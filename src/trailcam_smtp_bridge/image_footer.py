@@ -1,5 +1,6 @@
 """In-memory JPEG delivery copies and private per-message footer evidence."""
 import hashlib
+import struct
 import warnings
 from dataclasses import dataclass
 from io import BytesIO
@@ -168,6 +169,51 @@ _TRANSPOSE = {
 }
 
 
+_ORIENTATION_FIELD_TYPES = frozenset({1, 3, 4, 6, 8, 9})
+
+
+def _ifd0_tag_entries(raw, wanted):
+    """Return [(type, count), ...] for `wanted` in the EXIF block's IFD0.
+
+    Pillow keeps only the first of several entries for one tag and silently
+    skips entries whose type it does not know or whose count is zero. Inspect
+    the IFD0 entry headers directly so those cases cannot be mistaken for a
+    valid or missing tag. Only the entry headers are read; the value itself is
+    still evaluated by Pillow. Both byte orders, a real IFD0 offset and the
+    bounds of the EXIF block are honoured. IFD1 (the thumbnail) is not walked,
+    so a thumbnail orientation is not a duplicate of the main image.
+    """
+    data = raw
+    for _ in range(2):
+        if data.startswith(b'Exif\x00\x00'):
+            data = data[6:]
+    if len(data) < 8:
+        raise FooterOrientationError
+    order = data[:2]
+    if order == b'II':
+        endian = '<'
+    elif order == b'MM':
+        endian = '>'
+    else:
+        raise FooterOrientationError
+    if struct.unpack(endian + 'H', data[2:4])[0] != 42:
+        raise FooterOrientationError
+    ifd0 = struct.unpack(endian + 'I', data[4:8])[0]
+    if ifd0 + 2 > len(data):
+        raise FooterOrientationError
+    count = struct.unpack(endian + 'H', data[ifd0:ifd0 + 2])[0]
+    entries = []
+    pos = ifd0 + 2
+    for _ in range(count):
+        if pos + 12 > len(data):
+            raise FooterOrientationError
+        tag, kind, num = struct.unpack(endian + 'HHI', data[pos:pos + 8])
+        if tag == wanted:
+            entries.append((kind, num))
+        pos += 12
+    return entries
+
+
 def _read_orientation(source):
     """Return the real EXIF orientation tag 274 as a true int 1..8; missing means 1.
 
@@ -180,6 +226,17 @@ def _read_orientation(source):
     raw = source.info.get('exif')
     if not raw:
         return 1
+    entries = _ifd0_tag_entries(raw, Base.Orientation)
+    if len(entries) > 1:
+        raise FooterOrientationError
+    if entries:
+        kind, count = entries[0]
+        # Orientation is a single integer scalar (BYTE/SHORT/LONG and signed
+        # variants). Anything else — a duplicate, a count other than one, an
+        # unknown type Pillow would skip, or a non-scalar type such as an IFD
+        # pointer — fails closed before Pillow's lenient value read.
+        if count != 1 or kind not in _ORIENTATION_FIELD_TYPES:
+            raise FooterOrientationError
     exif = Image.Exif()
     try:
         with warnings.catch_warnings():

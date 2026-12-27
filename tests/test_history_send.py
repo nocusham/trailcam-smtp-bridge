@@ -254,20 +254,27 @@ class HistorySendTests(unittest.TestCase):
     def test_historical_corrupt_exif_skips_the_footer_route(self):
         from dataclasses import replace
         from trailcam_smtp_bridge.camera_smtp import ImageFooter
-        from tests.test_image_footer import ambiguous_exif, truncated_exif
+        from tests.test_image_footer import ambiguous_exif, ifd0_exif_block, truncated_exif
         self.profile = replace(self.profile, timezone='UTC',
                                image_footer=ImageFooter(enabled=True, timezone='UTC'))
-        self.add('bad-ambiguous', 100, size=(640, 480), exif_bytes=ambiguous_exif())
-        self.add('bad-truncated', 200, size=(640, 480), exif_bytes=truncated_exif())
+        cases = (
+            ('bad-ambiguous', 100, ambiguous_exif()),
+            ('bad-truncated', 200, truncated_exif()),
+            # Contradictory duplicate tag-274 entries and a Pillow-skipped entry.
+            ('bad-duplicate', 300, ifd0_exif_block('<', ((274, 3, 1, 6), (274, 3, 1, 3)))),
+            ('bad-zero-count', 400, ifd0_exif_block('<', ((274, 3, 0, 0),))),
+        )
+        for ident, stamp, exif_bytes in cases:
+            self.add(ident, stamp, size=(640, 480), exif_bytes=exif_bytes)
         warnings = []
         self.assertEqual(self.run_send(emit=warnings.append), 1)
-        # The historical preflight skips both corrupt copies; nothing is sent.
+        # The historical preflight skips every corrupt copy; nothing is sent.
         self.send.assert_not_called()
         self.assertEqual(self.db.execute('SELECT count(*) FROM historical_deliveries').fetchone(), (0,))
         orientation_failures = [line for line in warnings if 'category=footer_orientation' in line]
-        self.assertEqual(len(orientation_failures), 2, warnings)
-        self.assertTrue(any('capture_utc=100' in line for line in orientation_failures))
-        self.assertTrue(any('capture_utc=200' in line for line in orientation_failures))
+        self.assertEqual(len(orientation_failures), len(cases), warnings)
+        for _, stamp, _ in cases:
+            self.assertTrue(any(f'capture_utc={stamp}' in line for line in orientation_failures))
 
     def test_historical_invalid_orientation_skips_the_footer_route(self):
         from dataclasses import replace

@@ -84,6 +84,31 @@ def truncated_exif():
     return _exif_bytes(6)[:-7]
 
 
+def ifd0_exif_block(endian, entries, *, ifd0_offset=8, ifd1_entries=None):
+    """Raw EXIF bytes with explicit IFD0 entries for structural orientation tests.
+
+    Each entry is a (tag, type, count, value) tuple stored with its value inline.
+    ifd1_entries adds a thumbnail IFD whose orientation must not count as a
+    duplicate of the main image. ifd0_offset moves IFD0 away from offset 8.
+    """
+    order = b'II' if endian == '<' else b'MM'
+    header = order + struct.pack(endian + 'HI', 42, ifd0_offset)
+    header += b'\x00' * (ifd0_offset - 8)
+
+    def ifd(items, next_offset):
+        out = struct.pack(endian + 'H', len(items))
+        out += b''.join(struct.pack(endian + 'HHIHH', tag, kind, count, value, 0)
+                        for tag, kind, count, value in items)
+        return out + struct.pack(endian + 'I', next_offset)
+
+    if ifd1_entries is None:
+        body = ifd(entries, 0)
+    else:
+        ifd1_offset = ifd0_offset + 2 + 12 * len(entries) + 4
+        body = ifd(entries, ifd1_offset) + ifd(ifd1_entries, 0)
+    return b'Exif\x00\x00' + header + body
+
+
 def _xmp_packet(orientation):
     return (b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
             b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
@@ -355,6 +380,52 @@ class FooterTests(unittest.TestCase):
                 delivery_copy(original(), EXAMPLE)
             encode.assert_not_called()
             self.assertNotIn('private', str(context.exception))
+
+    def test_duplicate_and_unreadable_ifd0_orientation_entries_stop_before_encoding(self):
+        # Pillow keeps only the first of two separate tag-274 entries in IFD0 and
+        # silently skips entries with count=0 or an unknown type. All of these must
+        # fail before any transposition or encoding, in both byte orders.
+        cases = (
+            ((274, 3, 1, 6), (274, 3, 1, 3)),
+            ((274, 3, 1, 3), (274, 3, 1, 6)),
+            ((274, 3, 1, 6), (274, 3, 1, 9)),
+            ((274, 3, 0, 0),),
+            ((274, 42, 1, 6),),
+            # A non-scalar IFD-pointer type that Pillow would misread as int 6.
+            ((274, 13, 1, 6),),
+        )
+        for endian in ('<', '>'):
+            for entries in cases:
+                with self.subTest(endian=endian, entries=entries), \
+                        patch('trailcam_smtp_bridge.image_footer._encode') as encode, \
+                        patch.object(Image.Image, 'transpose') as transpose:
+                    with self.assertRaises(FooterOrientationError):
+                        delivery_copy(raw_exif_jpeg(ifd0_exif_block(endian, entries)), EXAMPLE)
+                    encode.assert_not_called()
+                    transpose.assert_not_called()
+        # A genuinely missing tag stays allowed and leaves the scene unchanged.
+        missing = ifd0_exif_block('<', ((271, 2, 2, 0),))
+        data, _, w, h, _ = delivery_copy(raw_exif_jpeg(missing), EXAMPLE)
+        self.assertEqual((w, h), (640, 512))
+        with Image.open(BytesIO(data)) as decoded:
+            self.assertEqual(scene_corners(decoded, 640, 480),
+                             ('red', 'blue', 'green', 'yellow'))
+        # A valid main image with a separately oriented IFD1 thumbnail is not a duplicate.
+        preview = ifd0_exif_block('<', ((274, 3, 1, 6),), ifd1_entries=((274, 3, 1, 3),))
+        data, _, w, h, _ = delivery_copy(raw_exif_jpeg(preview), EXAMPLE)
+        self.assertEqual((w, h), (480, 665))
+        with Image.open(BytesIO(data)) as decoded:
+            self.assertEqual(scene_corners(decoded, 480, 640),
+                             ('green', 'red', 'yellow', 'blue'))
+        # A real IFD0 offset other than 8 is honoured in both byte orders.
+        for endian, value, corners in (('<', 6, ('green', 'red', 'yellow', 'blue')),
+                                       ('>', 8, ('blue', 'yellow', 'red', 'green'))):
+            with self.subTest(endian=endian, offset=16):
+                shifted = ifd0_exif_block(endian, ((274, 3, 1, value),), ifd0_offset=16)
+                data, _, w, h, _ = delivery_copy(raw_exif_jpeg(shifted), EXAMPLE)
+                self.assertEqual((w, h), (480, 665))
+                with Image.open(BytesIO(data)) as decoded:
+                    self.assertEqual(scene_corners(decoded, 480, 640), corners)
 
     def test_xmp_orientation_is_ignored_and_real_exif_tag_decides(self):
         # XMP alone never rotates or blocks the copy when the EXIF tag is absent.
