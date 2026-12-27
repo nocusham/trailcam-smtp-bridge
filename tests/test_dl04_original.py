@@ -205,10 +205,13 @@ class BlockTests(unittest.TestCase):
         request = original.metadata_request(replace(RECORD, src_event=132))
         self.assertEqual(struct.unpack_from('<4I', request), (3, 0, 16, 260))
         self.assertEqual(request[16:], struct.pack('<5xB2xIHBB', 3, STAMP, 65535, 132, 1))
-        for bad in (replace(RECORD, src_status=0), replace(RECORD, src_event=3),
-                    replace(RECORD, length=10), replace(RECORD, start_time=2**32)):
-            with self.assertRaises(CameraError):
+        for bad in (replace(RECORD, src_status=0), replace(RECORD, src_status=True),
+                    replace(RECORD, src_event=3), replace(RECORD, length=10),
+                    replace(RECORD, start_time=2**32), replace(RECORD, start_time=float(STAMP))):
+            with self.subTest(record=bad), self.assertRaises(CameraError) as caught:
                 original.metadata_request(bad)
+            self.assertEqual((caught.exception.stage, caught.exception.reason),
+                             (Stage.DOWNLOAD, Reason.IDENTITY))
 
     def test_refuse_missing_size_oversize_missing_md5_and_unsafe_names(self):
         good = metadata()
@@ -361,6 +364,23 @@ class OriginalTests(unittest.TestCase):
         self.assertNotIn(262, self.peer.operations)
         self.assertEqual(self.reader.download.rejected_at, 'capture_second')
 
+    def test_camera_zone_rejects_flagged_source_before_metadata(self):
+        self.reset(zone=ZoneInfo('UTC'))
+        self.peer.pages = [page(1, (STAMP, 65535, 132, 1))]
+        self.attempt(Reason.IDENTITY)
+        self.assertNotIn(260, self.peer.operations)
+        self.assertNotIn(262, self.peer.operations)
+
+    def test_card_reference_accepts_flagged_source_and_preserves_the_raw_request(self):
+        self.peer.pages = [page(1, (STAMP, 65535, 132, 1))]
+        image = self.attempt(Reason.UNCONFIRMED, stage=Stage.CLOSE)
+        self.assertEqual(image.recording, replace(RECORD, src_event=132))
+        self.assertEqual(image.filename, NAME)
+        self.assertEqual(self.peer.operations[-2:], [260, 262])
+        request = next(control for control in self.peer.controls
+                       if int.from_bytes(control[12:16], 'little') == 260)
+        self.assertEqual(request[-2:], bytes((132, 1)))
+
     def test_one_attempt_per_binding_even_after_success(self):
         with self.assertRaises(CameraError) as err, ReadSession(self.device) as session:
             session.list_events(T, T + 40)
@@ -369,10 +389,28 @@ class OriginalTests(unittest.TestCase):
         self.assertEqual(err.exception.reason, Reason.CLOSED)
         self.assertEqual(self.peer.operations.count(260), 1)
 
-    def test_same_second_collision_blocks_metadata(self):
+    def test_same_second_collision_blocks_metadata_in_both_orders(self):
+        collision = (STAMP, 60, 3, 0)
+        for rows in ((ROW, collision), (collision, ROW)):
+            with self.subTest(rows=rows):
+                self.reset()
+                self.peer.pages = [page(2, *rows)]
+                self.attempt(Reason.IDENTITY)
+                self.assertNotIn(260, self.peer.operations)
+                self.assertNotIn(262, self.peer.operations)
+
+    def test_reader_inventory_collision_is_independent_and_single_use(self):
         self.peer.pages = [page(2, ROW, (STAMP, 60, 3, 0))]
-        self.attempt(Reason.IDENTITY)
+        with self.assertRaises(CameraError) as closed, ReadSession(self.device) as session:
+            session.list_events(T, T + 40)
+            for reason in (Reason.IDENTITY, Reason.CLOSED):
+                with self.assertRaises(CameraError) as caught:
+                    self.reader.original(RECORD)
+                self.assertEqual((caught.exception.stage, caught.exception.reason),
+                                 (Stage.DOWNLOAD, reason))
+        self.assertEqual(closed.exception.reason, Reason.UNCONFIRMED)
         self.assertNotIn(260, self.peer.operations)
+        self.assertNotIn(262, self.peer.operations)
 
     def test_ambiguous_cloud_match_stops_before_metadata(self):
         self.attempt(Reason.AMBIGUOUS, others=(STAMP + 1,), stage=Stage.MATCH)

@@ -480,6 +480,59 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn(260, peer.operations)
         self.assertEqual(self.sql('SELECT reason FROM download_retries'), [('ambiguous',)])
 
+    def check_ineligible_photo_then_valid_paths(self, fault, reason):
+        peer = self.peer()
+        fault(peer)
+        self.invoke('--send', expect=1)
+        self.assertNotIn(260, peer.operations)
+        self.assertNotIn(262, peer.operations)
+        self.assertEqual(self.sql('SELECT reason FROM download_retries'), [(reason,)])
+        self.assertEqual(self.states(), {'first': 'pending'})
+        self.assert_no_download_artifacts()
+        self.invoke()
+        self.assertEqual(self.lookup.await_count, 1)
+        self.assertEqual(self.sql('SELECT reason FROM download_retries'), [(reason,)])
+
+        self.now += 21601
+        peer = self.peer()
+        fault(peer)
+        self.invoke('--send', history=True, expect=1)
+        self.assertNotIn(260, peer.operations)
+        self.assertNotIn(262, peer.operations)
+        self.assertEqual(self.states(), {'first': 'pending'})
+        self.assert_no_download_artifacts()
+        self.assertEqual(self.sql('SELECT reason FROM download_retries'), [(reason,)])
+        failed_manifest, = self.exports.glob('*/manifest.jsonl')
+        self.assertEqual(failed_manifest.read_text(), '')
+        self.assertEqual(list(failed_manifest.parent.glob('*.jpg')), [])
+
+        peer = self.peer()
+        self.invoke()
+        self.assertEqual(peer.operations[-2:], [260, 262])
+        self.assertEqual(self.states(), {'first': 'downloaded'})
+        self.invoke(history=True)
+        manifest, = (path for path in self.exports.glob('*/manifest.jsonl')
+                     if path != failed_manifest)
+        record = json.loads(manifest.read_text())
+        self.assertEqual(record['source'], 'local')
+        self.assertEqual((manifest.parent / record['file']).read_bytes(), HD)
+        self.assertFalse(self.sent)
+
+    def test_wrong_status_rejects_both_paths_then_allows_valid_photo(self):
+        self.check_ineligible_photo_then_valid_paths(
+            lambda peer: setattr(peer, 'pages', [page(1, (STAMP, 65535, 4, 2))]),
+            'not_original')
+
+    def test_flagged_source_rejects_service_paths_then_allows_valid_photo(self):
+        self.check_ineligible_photo_then_valid_paths(
+            lambda peer: setattr(peer, 'pages', [page(1, (STAMP, 65535, 132, 1))]),
+            'download_identity')
+
+    def test_collision_rejects_both_paths_then_allows_valid_photo(self):
+        self.check_ineligible_photo_then_valid_paths(
+            lambda peer: setattr(peer, 'pages', [page(2, ROW, (STAMP, 60, 3, 0))]),
+            'download_identity')
+
     def test_remote_failure_categories_and_cooldown(self):
         def damaged(peer):
             peer.files = data_frames(HD[:100] + bytes([HD[100] ^ 1]) + HD[101:])

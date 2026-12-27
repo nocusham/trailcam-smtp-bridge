@@ -11,6 +11,23 @@ TOLERANCE = 2
 ORIGINAL_FILE_TYPE = 3
 
 
+def _photo_error(record: Recording) -> Reason | None:
+    if (not isinstance(record, Recording) or not record.valid()
+            or record.start_time > 0xffffffff):
+        return Reason.IDENTITY
+    if record.length != 65535 or record.event_type != 4 or record.src_status != 1:
+        return Reason.NOT_ORIGINAL
+    if record.src_event & 0x7f != record.event_type:
+        return Reason.IDENTITY
+    return None
+
+
+def _validate_photo(record: Recording) -> None:
+    reason = _photo_error(record)
+    if reason is not None:
+        raise CameraError(Stage.DOWNLOAD, reason)
+
+
 def match_photo(begin: int, end: int, records: tuple[Recording, ...], capture_utc: int,
                 other_captures: Iterable[int]) -> Recording:
     stamps = [capture_utc, *other_captures]
@@ -34,8 +51,10 @@ def verify_original(record: Recording, transfer: Transfer) -> Original:
         validate_original,
     )
 
-    if transfer.recording != record or not transfer.recording.valid():
+    if transfer.recording != record:
         raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+    _validate_photo(record)
+    _validate_photo(transfer.recording)
     if type(transfer.file_type) is not int or transfer.file_type != ORIGINAL_FILE_TYPE:
         raise CameraError(Stage.DOWNLOAD, Reason.NOT_ORIGINAL)
     name = transfer.filename

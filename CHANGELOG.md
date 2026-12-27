@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Native PIR still eligibility ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
+
+- Shared session and transfer checks now reject ineligible recording fields and same-second collisions before original retrieval, while preserving conservative ambiguity matching and strict identity checks. Generic and exact-card reads retain accepted raw source 132; the camera-zone service still requires raw source 4. Synthetic offline tests do not establish support for other triggers, statuses or camera models.
+
 ### 60 MP SD photos and EXIF-correct footers ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 
 - Native SD photo originals now support up to 60 million pixels (JPEG only, 16 MiB byte limit unchanged), while generic cloud images and every video-derived JPEG keep the previous 40 million pixel limit. Only the internally rendered footer copy may reach 66 million pixels including the strip; 66 million is never an input limit, and the JPEG byte and serialized MIME size limits are unchanged.
