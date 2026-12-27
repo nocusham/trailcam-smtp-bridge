@@ -35,12 +35,14 @@ class HistorySendTests(unittest.TestCase):
         self.send=Mock()
         self.sleeps=0
 
-    def add(self,ident,stamp,state='pending',*,padding=0,size=(12,8),orientation=None):
+    def add(self,ident,stamp,state='pending',*,padding=0,size=(12,8),orientation=None,exif_bytes=None):
         folder=self.root/ident
         folder.mkdir()
         path=folder/'original.jpg'
         save_kwargs={}
-        if orientation is not None:
+        if exif_bytes is not None:
+            save_kwargs['exif']=exif_bytes
+        elif orientation is not None:
             exif=Image.Exif()
             exif[274]=orientation
             save_kwargs['exif']=exif
@@ -248,6 +250,24 @@ class HistorySendTests(unittest.TestCase):
         entry, = json.loads(raw)['image_footer']['attachments']
         self.assertEqual(entry['sha256'], hashlib.sha256(payload).hexdigest())
         self.assertEqual((entry['width'], entry['height'], entry['size']), (480, 665, len(payload)))
+
+    def test_historical_corrupt_exif_skips_the_footer_route(self):
+        from dataclasses import replace
+        from trailcam_smtp_bridge.camera_smtp import ImageFooter
+        from tests.test_image_footer import ambiguous_exif, truncated_exif
+        self.profile = replace(self.profile, timezone='UTC',
+                               image_footer=ImageFooter(enabled=True, timezone='UTC'))
+        self.add('bad-ambiguous', 100, size=(640, 480), exif_bytes=ambiguous_exif())
+        self.add('bad-truncated', 200, size=(640, 480), exif_bytes=truncated_exif())
+        warnings = []
+        self.assertEqual(self.run_send(emit=warnings.append), 1)
+        # The historical preflight skips both corrupt copies; nothing is sent.
+        self.send.assert_not_called()
+        self.assertEqual(self.db.execute('SELECT count(*) FROM historical_deliveries').fetchone(), (0,))
+        orientation_failures = [line for line in warnings if 'category=footer_orientation' in line]
+        self.assertEqual(len(orientation_failures), 2, warnings)
+        self.assertTrue(any('capture_utc=100' in line for line in orientation_failures))
+        self.assertTrue(any('capture_utc=200' in line for line in orientation_failures))
 
     def test_historical_invalid_orientation_skips_the_footer_route(self):
         from dataclasses import replace

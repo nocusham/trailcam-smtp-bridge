@@ -159,42 +159,50 @@ def run_chain(orientation):
 
         # 6. Historical export and send for at least one 60 MP case.
         if orientation == 1:
-            _historical(root, data, event)
+            _historical(queue, root, data)
             result['checks']['historical_export_and_send'] = True
     return result
 
 
-def _historical(root, data, event):
-    """Drive the real historical send path with an oriented footer copy."""
-    from dataclasses import replace
+def _historical(queue, root, data):
+    """Export the stored original via export_history(), then send it historically.
+
+    Uses the real queue receipt and the real export path; any unexpected camera
+    access fails the test. Verifies the manifest and the historical route receipt.
+    """
+    import asyncio
     from trailcam_smtp_bridge.camera_smtp import Destination, ImageFooter
+    from trailcam_smtp_bridge.history_download import export_history
     from trailcam_smtp_bridge.history_send import send_export
-    from trailcam_smtp_bridge.queue_schema import initialize
     from trailcam_smtp_bridge.smtp_pacing import NANOSECONDS, Pacer
-    from trailcam_smtp_bridge.route_state import create_event
     from PIL import Image
 
-    export = root / 'export'
-    folder = export / 'still'
-    folder.mkdir(parents=True)
-    path = folder / 'original.jpg'
-    path.write_bytes(data)
-    record = {'camera_uid': 'ucon:a', 'itemid': 'still', 'et_utc': STAMP, 'prior_state': 'pending',
-              'metadata': event, 'sd_time': STAMP, 'file': 'still/original.jpg',
-              'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data),
-              'width': WIDTH, 'height': HEIGHT}
-    (export / 'manifest.jsonl').write_text(json.dumps(record) + '\n')
+    async def no_camera(*args, **kwargs):
+        raise AssertionError('unexpected camera access during historical export')
 
-    db = sqlite3.connect(':memory:')
-    try:
-        initialize(db)
-        with db:
-            create_event(db, 'ucon:a', 'still', STAMP, json.dumps(event),
-                         [('primary', 'r@example.invalid')])
-        profile = Destination('fixture', 'a', True, 'smtp.example.invalid', 587, 'starttls',
+    exports = root / 'exports'
+    exports.mkdir()
+    with closing(sqlite3.connect(queue)) as db:
+        rc = asyncio.run(export_history(
+            db, 'ucon:fixture', {'still': (STAMP, 'downloaded')}, {}, exports, 10,
+            native_read=no_camera, emit=lambda _: None))
+        assert rc == 0, f'historical export failed: {rc}'
+        export_root = next(exports.glob('history-*'))
+        record = json.loads((export_root / 'manifest.jsonl').read_text())
+        # The manifest describes the real local export of the stored original.
+        assert record['source'] == 'local'
+        assert Path(record['file']).name == FILENAME
+        assert (record['width'], record['height']) == (WIDTH, HEIGHT)
+        assert record['size'] == len(data)
+        assert record['sha256'] == hashlib.sha256(data).hexdigest()
+        exported = export_root / record['file']
+        assert exported.read_bytes() == data, 'export must preserve the original bytes'
+
+        profile = Destination('fixture', 'fixture', True, 'smtp.example.invalid', 587, 'starttls',
                               's@example.invalid', 'r@example.invalid', 'user', 'PASS', 'single', 3,
                               'primary', timezone='UTC',
-                              image_footer=ImageFooter(enabled=True, timezone='UTC'))
+                              image_footer=ImageFooter(enabled=True, timezone='UTC'),
+                              provider='ucon')
         sent = []
         now = [STAMP + 100]
 
@@ -202,7 +210,7 @@ def _historical(root, data, event):
             now[0] += seconds
 
         pacer = Pacer(db, 30, clock=lambda: now[0] * NANOSECONDS)
-        rc = send_export(db, profile, export, pacer, lambda msg, *_: sent.append(msg),
+        rc = send_export(db, profile, export_root, pacer, lambda msg, *_: sent.append(msg),
                          sleep=sleep, now=lambda: now[0], emit=lambda _: None)
         assert rc == 0 and len(sent) == 1
         part, = sent[0].iter_attachments()
@@ -214,10 +222,9 @@ def _historical(root, data, event):
         raw, = db.execute('SELECT route_json FROM historical_deliveries').fetchone()
         entry, = json.loads(raw)['image_footer']['attachments']
         assert entry['sha256'] == hashlib.sha256(payload).hexdigest()
+        assert (entry['width'], entry['height']) == EXPECTED_COPY[1]
         # The export original is unchanged by the historical send.
-        assert path.read_bytes() == data
-    finally:
-        db.close()
+        assert exported.read_bytes() == data
 
 
 def main(argv=None):

@@ -169,14 +169,23 @@ _TRANSPOSE = {
 
 
 def _read_orientation(source):
-    """Return the EXIF orientation as a true int 1..8; a missing tag means 1.
+    """Return the real EXIF orientation tag 274 as a true int 1..8; missing means 1.
 
-    No EXIF content, warning text or error detail is ever surfaced.
+    Only the JPEG's own EXIF segment is parsed, never the XMP substitute that
+    Image.getexif() merges in when the tag is absent. A fresh Exif load keeps the
+    read independent of any cached parse. Recognizable EXIF read errors and
+    ambiguous values raise FooterOrientationError; no content or warning text is
+    surfaced.
     """
+    raw = source.info.get('exif')
+    if not raw:
+        return 1
+    exif = Image.Exif()
     try:
         with warnings.catch_warnings():
-            warnings.simplefilter('ignore')
-            value = source.getexif().get(Base.Orientation, 1)
+            warnings.simplefilter('error', UserWarning)
+            exif.load(raw)
+            value = exif.get(Base.Orientation, 1)
     except Exception:
         raise FooterOrientationError from None
     if type(value) is not int or not 1 <= value <= 8:
@@ -189,7 +198,12 @@ def delivery_copy(image, line):
     try:
         if width * height > MAX_SD_PIXELS:
             raise FooterRenderError
-        with Image.open(BytesIO(data), formats=('JPEG',)) as source:
+        with warnings.catch_warnings():
+            # Pillow can already parse and cache the EXIF segment while opening;
+            # keep any metadata warning local instead of leaking it to output.
+            warnings.simplefilter('ignore', UserWarning)
+            source = Image.open(BytesIO(data), formats=('JPEG',))
+        with source:
             # Compare the header with the receipt's raw dimensions before any
             # orientation is applied; swapped dimensions must not match a receipt.
             if source.size != (width, height):

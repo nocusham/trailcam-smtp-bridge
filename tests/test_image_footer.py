@@ -68,6 +68,54 @@ def simulated_header(width, height, *, orientation=None, tag_type=3):
     return out.getvalue()
 
 
+def _exif_bytes(orientation):
+    exif = Image.Exif()
+    exif[274] = orientation
+    return exif.tobytes()
+
+
+def ambiguous_exif():
+    """One orientation field carrying two values (6 and 3); Pillow warns on read."""
+    return b"Exif\0\0II" + struct.pack("<HIHHHIHHI", 42, 8, 1, 274, 3, 2, 6, 3, 0)
+
+
+def truncated_exif():
+    """A valid orientation field with its final bytes cut off; Pillow warns on read."""
+    return _exif_bytes(6)[:-7]
+
+
+def _xmp_packet(orientation):
+    return (b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+            b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            b'<rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="'
+            + str(orientation).encode() + b'"/></rdf:RDF></x:xmpmeta>')
+
+
+def _with_xmp(jpeg, orientation):
+    """Insert an XMP APP1 segment carrying tiff:Orientation right after SOI."""
+    segment = b'http://ns.adobe.com/xap/1.0/\x00' + _xmp_packet(orientation)
+    return jpeg[:2] + b'\xff\xe1' + struct.pack('>H', len(segment) + 2) + segment + jpeg[2:]
+
+
+def raw_exif_jpeg(exif_bytes=None, *, xmp_orientation=None, size=(640, 480)):
+    """A real, fully decodable JPEG with corner markers, raw EXIF bytes and optional XMP."""
+    width, height = size
+    with Image.new('RGB', size, 'white') as scene, BytesIO() as data:
+        draw = ImageDraw.Draw(scene)
+        draw.rectangle((0, 0, 47, 31), 'red')
+        draw.rectangle((width - 32, 0, width - 1, 47), 'blue')
+        draw.rectangle((0, height - 32, 63, height - 1), 'green')
+        draw.rectangle((width - 48, height - 48, width - 1, height - 1), 'yellow')
+        save_kwargs = {'quality': 95, 'subsampling': 0}
+        if exif_bytes is not None:
+            save_kwargs['exif'] = exif_bytes
+        scene.save(data, 'JPEG', **save_kwargs)
+        jpeg = data.getvalue()
+    if xmp_orientation is not None:
+        jpeg = _with_xmp(jpeg, xmp_orientation)
+    return jpeg, 'jpg', width, height, 'capture.jpg'
+
+
 def _average(image, box):
     r = g = b = n = 0
     for y in range(box[1], box[3]):
@@ -276,27 +324,74 @@ class FooterTests(unittest.TestCase):
                 with self.assertRaises(FooterOrientationError):
                     delivery_copy(original(orientation=value), EXAMPLE)
                 encode.assert_not_called()
-        # Unsuitable value types (string, float, bool) are never coerced to an int.
-        for bad in ('6', 6.0, True, False):
-            with self.subTest(value=bad), \
-                    patch.object(Image.Image, 'getexif', return_value={274: bad}), \
-                    patch('trailcam_smtp_bridge.image_footer._encode') as encode:
-                with self.assertRaises(FooterOrientationError):
-                    delivery_copy(original(), EXAMPLE)
-                encode.assert_not_called()
+        # A single field with two values is ambiguous and refused before encoding.
+        with patch('trailcam_smtp_bridge.image_footer._encode') as encode:
+            with self.assertRaises(FooterOrientationError):
+                delivery_copy(raw_exif_jpeg(ambiguous_exif()), EXAMPLE)
+            encode.assert_not_called()
+        # A truncated EXIF entry is a recognizable read error, refused before encoding.
+        with patch('trailcam_smtp_bridge.image_footer._encode') as encode:
+            with self.assertRaises(FooterOrientationError):
+                delivery_copy(raw_exif_jpeg(truncated_exif()), EXAMPLE)
+            encode.assert_not_called()
         # A non-integer EXIF field type read from a real header is also refused.
         with patch('trailcam_smtp_bridge.image_footer._encode') as encode:
             with self.assertRaises(FooterOrientationError):
                 delivery_copy((simulated_header(640, 480, orientation=b'6\x00', tag_type=2),
                                'jpg', 640, 480, 'capture.jpg'), EXAMPLE)
             encode.assert_not_called()
+        # Unsuitable value types (string, float, bool) are never coerced to an int.
+        for bad in ('6', 6.0, True, False):
+            with self.subTest(value=bad), \
+                    patch.object(Image.Exif, 'get', return_value=bad), \
+                    patch('trailcam_smtp_bridge.image_footer._encode') as encode:
+                with self.assertRaises(FooterOrientationError):
+                    delivery_copy(original(), EXAMPLE)
+                encode.assert_not_called()
         # A simulated EXIF read error surfaces as a clean orientation failure.
-        with patch.object(Image.Image, 'getexif', side_effect=ValueError('private')), \
+        with patch.object(Image.Exif, 'load', side_effect=ValueError('private')), \
                 patch('trailcam_smtp_bridge.image_footer._encode') as encode:
             with self.assertRaises(FooterOrientationError) as context:
                 delivery_copy(original(), EXAMPLE)
             encode.assert_not_called()
             self.assertNotIn('private', str(context.exception))
+
+    def test_xmp_orientation_is_ignored_and_real_exif_tag_decides(self):
+        # XMP alone never rotates or blocks the copy when the EXIF tag is absent.
+        for xmp_value in (6, 0):
+            with self.subTest(xmp_only=xmp_value):
+                data, _, w, h, _ = delivery_copy(
+                    raw_exif_jpeg(None, xmp_orientation=xmp_value), EXAMPLE)
+                self.assertEqual((w, h), (640, 512))
+        # A present, valid EXIF tag decides alone, even against a conflicting XMP value.
+        data, _, w, h, _ = delivery_copy(
+            raw_exif_jpeg(_exif_bytes(3), xmp_orientation=6), EXAMPLE)
+        self.assertEqual((w, h), (640, 512))
+        with Image.open(BytesIO(data)) as decoded:
+            self.assertEqual(scene_corners(decoded, 640, 480),
+                             ('yellow', 'green', 'blue', 'red'))
+        # Other EXIF fields beside a valid orientation do not change the outcome.
+        exif = Image.Exif()
+        exif[274] = 6
+        exif[271] = 'SyntheticMake'
+        exif[272] = 'SyntheticModel'
+        data, _, w, h, _ = delivery_copy(raw_exif_jpeg(exif.tobytes()), EXAMPLE)
+        self.assertEqual((w, h), (480, 665))
+
+    def test_copy_carries_no_exif_or_xmp_and_original_is_unchanged(self):
+        exif = Image.Exif()
+        exif[274] = 6
+        exif[271] = 'SyntheticMake'
+        source = raw_exif_jpeg(exif.tobytes(), xmp_orientation=6)
+        before = source[0]
+        data, _, w, h, _ = delivery_copy(source, EXAMPLE)
+        self.assertEqual((w, h), (480, 665))
+        with Image.open(BytesIO(data)) as decoded:
+            self.assertEqual(len(decoded.getexif()), 0)
+            self.assertIsNone(decoded.info.get('exif'))
+            self.assertIsNone(decoded.info.get('XML:com.adobe.xmp'))
+            self.assertIsNone(decoded.info.get('xmp'))
+        self.assertEqual(source[0], before)
 
     def test_canvas_limit_and_unreadably_narrow_image_stop_before_allocation(self):
         # 12000x5000 at orientation 1 needs 12000x5615 = 67.38 MP > 66 MP, so the

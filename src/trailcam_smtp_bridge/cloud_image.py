@@ -92,6 +92,11 @@ def _validate(data, *, formats, max_pixels, check_decoded=None):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter('error', Image.DecompressionBombWarning)
+            # Pillow can parse and cache EXIF metadata while opening; keep any
+            # metadata warning local so it never leaks. The bomb guard above is a
+            # RuntimeWarning and still fails closed. Structural validity and the
+            # footer route's strict orientation read are handled separately.
+            warnings.simplefilter('ignore', UserWarning)
             with Image.open(BytesIO(data), formats=formats) as im:
                 fmt, (width, height) = im.format, im.size
                 if fmt not in formats or width * height > max_pixels:
