@@ -60,14 +60,14 @@ class OriginalBlocks:
         name_length = int.from_bytes(body[6:8], 'little')
         if not 1 <= name_length <= 128 or body[7] != 0:
             evidence.reject('metadata_header')
+        if len(body) != 28 + name_length:
+            evidence.reject('metadata_header')
         self.size = int.from_bytes(body[8:12], 'little')
         if not 0 < self.size <= MAX_ORIGINAL_BYTES:
             evidence.reject('metadata_size')
         self.md5 = body[12:28]
         if not any(self.md5):
             evidence.reject('metadata_digest', Reason.CHECKSUM)
-        if len(body) != 28 + name_length:
-            evidence.reject('metadata_header')
         try:
             self.name = body[28:].decode('ascii')
             if not _NAME.fullmatch(self.name):

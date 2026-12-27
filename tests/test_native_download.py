@@ -241,6 +241,17 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.states(), {'first': 'pending'})
         self.assert_no_download_artifacts()
 
+    def test_structural_metadata_error_precedes_empty_digest_in_service(self):
+        peer = self.peer()
+        body = metadata()
+        empty_digest = body[:12] + bytes(16) + body[28:]
+        peer.meta = [response(261, empty_digest + b'\0')]
+        self.invoke('--send', expect=1)
+        self.assertNotIn(262, peer.operations)
+        self.assertEqual(self.sql('SELECT reason FROM download_retries'), [('download_invalid',)])
+        self.assertEqual(self.states(), {'first': 'pending'})
+        self.assert_no_download_artifacts()
+
     def test_valid_name_for_another_sd_second_leaves_no_file_receipt_or_delivery(self):
         name = native_name(stamp=STAMP + 1, milliseconds='', extension='.jpeg')
         peer = self.peer(name=name)

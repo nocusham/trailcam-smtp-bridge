@@ -148,6 +148,21 @@ class BlockTests(unittest.TestCase):
         self.assert_metadata_rejected(good[:12] + bytes(16) + good[28:],
                                       'metadata_digest', Reason.CHECKSUM)
 
+    def test_structural_length_error_precedes_size_and_digest_errors(self):
+        good = metadata()
+        empty_digest = good[:12] + bytes(16) + good[28:]
+        invalid_size = bytearray(good)
+        struct.pack_into('<I', invalid_size, 8, 0)
+        cases = (
+            ('truncated_empty_digest', empty_digest[:-1], 'metadata_header', Reason.INVALID),
+            ('surplus_empty_digest', empty_digest + b'\0', 'metadata_header', Reason.INVALID),
+            ('truncated_invalid_size', bytes(invalid_size)[:-1], 'metadata_header', Reason.INVALID),
+            ('exact_empty_digest', empty_digest, 'metadata_digest', Reason.CHECKSUM),
+        )
+        for label, body, check, reason in cases:
+            with self.subTest(case=label):
+                self.assert_metadata_rejected(body, check, reason)
+
     def test_metadata_rejects_invalid_calendar_values(self):
         for label, name in (
             ('non_leap_day', NAME.replace('20260101', '20260229')),
