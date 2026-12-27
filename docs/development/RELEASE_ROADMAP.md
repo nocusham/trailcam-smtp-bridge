@@ -1,6 +1,25 @@
 # Release roadmap
 
-**Status as of 2026-12-26.** This roadmap records phases A–G and the [current private DL04 decision](#dl04-schema-2-production-decision). [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
+**Status as of 2026-12-27.** Current development uses a [fresh schema-4 queue](../en/OPERATIONS.md#sqlite-schema-4). The [private production approval](#dl04-schema-2-production-decision) covers only the tested DL04 configuration on schema 2. See [production readiness](PRODUCTION_READINESS.md#capability-status) for the limits of the available evidence.
+
+## Open work
+
+| Issue | Next step |
+| --- | --- |
+| [#74 · Pillow](https://github.com/nocusham/trailcam-smtp-bridge/issues/74) | Once 13.1.0 is on PyPI, verify wheel availability and advisory status, update all three pins and repeat the full package and OSV checks. |
+| [#83 · Email language](https://github.com/nocusham/trailcam-smtp-bridge/issues/83) | Add configurable German and English text for photo, grouped, video and alert mail. Preserve machine-readable headers and stored values. |
+| [#85 · UBIA compatibility](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) | Review still-image metadata, verified regional API hosts and provider-independent media modes. Preserve identity checks, idle behavior and per-route deduplication. |
+| [#87 · Grouped SMTP](https://github.com/nocusham/trailcam-smtp-bridge/issues/87) | Send three originals with a two-image limit. Check both messages in the inbox, all three receipts and restart deduplication. |
+| [#88 · Power loss](https://github.com/nocusham/trailcam-smtp-bridge/issues/88) | Verify interrupted update and rollback recovery on isolated equipment. Record physical power loss separately from VM and process interruptions. |
+| [#89 · Additional camera models](https://github.com/nocusham/trailcam-smtp-bridge/issues/89) | Validate another model on hardware and report results by firmware, provider and capture mode. Track runtime changes under #85. |
+
+Until the Pillow update, keep `Pillow==13.0.0` and the dependency checks unchanged. Run `bash deploy/check-package.sh "$REF_PY"` without the optional report argument. A pass leaves the [advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) open. See the [verification gates](../../deploy/README.md#offline-verification-gates).
+
+## Completed on 2026-12-27
+
+- [#58](https://github.com/nocusham/trailcam-smtp-bridge/issues/58) archived completed probes, streamlined tests and separated the [English](../en/) and [German](../de/) operator guides from the [development material](README.md).
+- [#73](https://github.com/nocusham/trailcam-smtp-bridge/issues/73) renamed the repository, package, CLI and deployment interfaces to Trailcam SMTP Bridge.
+- [#84](https://github.com/nocusham/trailcam-smtp-bridge/issues/84) replaced portal-specific settings with [generic SMTP routes](../en/CONFIGURATION.md#named-smtp-routes). Existing installations need to [review credentials before updating](../en/OPERATIONS.md#updates-and-rollback).
 
 ## Baselines and phases
 
@@ -30,16 +49,6 @@ On 2026-12-26, [#65](https://github.com/nocusham/trailcam-smtp-bridge/issues/65)
 **Automatic UBox delivery, 2026-12-26.** Phase 3 of [#65](https://github.com/nocusham/trailcam-smtp-bridge/issues/65) passed offline verification and live acceptance. A fresh schema-4 queue tracks passive device activity, SD scan progress and per-camera retries. The SDK-free reader verifies one MP4 per session and closes before FFmpeg renders the JPEG. The existing per-route SMTP, footer, resolution and retention workflows handle the result. [Phase 3 offline evidence](TEST_EVIDENCE.md#automatic-ubox-clip-intake-and-sqlite-schema-4-2026-12-26)
 
 The [three-camera live run](TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26) verified the DL04 alongside the XG-23 and WT08. Both destinations received all 12 captures without duplicates across restarts. Idle checks opened no UBox relay sessions. Ucon polling and queued mail continued through a UBox login block. The [private DL04 production decision](#dl04-schema-2-production-decision) is unchanged.
-
-## Open work
-
-| Work | Tracking |
-| --- | --- |
-| Plan GitHub repository rename (drop Ucon-only naming) | [#73](https://github.com/nocusham/trailcam-smtp-bridge/issues/73) |
-| Upgrade Pillow pin to 13.1.0 once released to clear GHSA-rr9w-vmjp-9cg9 | [#74](https://github.com/nocusham/trailcam-smtp-bridge/issues/74) |
-| Repository restructuring, German/English user documentation and test-suite streamlining | [#58](https://github.com/nocusham/trailcam-smtp-bridge/issues/58) |
-
-The repository restructuring item ([#58](https://github.com/nocusham/trailcam-smtp-bridge/issues/58)) separates end-user installation and program documentation (in German and English) from English-only development material, archives obsolete files and completed milestone probes, and streamlines mandatory test runs.
 
 ## Phase D implementation decision
 
@@ -89,7 +98,7 @@ A public release ZIP, bundled dependencies, preinstalled images and other target
 
 **Approved configuration**
 
-- Use a [fresh schema-2 installation](../en/OPERATIONS.md#sqlite-schema-4) in an unused private directory as an unprivileged user on Linux x86-64. Keep the schema-1 installation separate. There is no in-place migration.
+- Use a fresh schema-2 installation of the approved commit in an unused private directory as an unprivileged user on Linux x86-64. Keep the schema-1 installation separate. There is no in-place migration.
 - Use one DL04 in photo mode with the native reader, a verified camera time zone, default retention and one User systemd worker with lingering. The verified profile polls every 60 seconds with a global SMTP interval of 30 seconds. Keep one active client per account and one writer per queue.
 - Configure two `[[cameras.smtp_routes]]` entries with `mode = "single"` and `limit = 1`. The private archive receives the original over certificate-verified STARTTLS on port 587. Revierwelt receives a copy with the footer below the photo. The operator accepts **unencrypted transmission of the photo and metadata** on port 5025. Alerts use a separate certificate-verified STARTTLS account.
 - Retain the Phase G operating precautions, including verified external backups and offline reconciliation of `uncertain` deliveries before any retry. The scope excludes grouped delivery, other models, video and subsequent changes on `main`.
