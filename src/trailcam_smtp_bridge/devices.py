@@ -8,7 +8,6 @@ import re
 import sys
 import time
 import unicodedata
-from contextlib import redirect_stderr
 from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -356,19 +355,27 @@ def load_ucon_credentials(secrets_file=None, *, interactive=None, prompt_stream=
     )
 
 
-async def fetch_devices(account, password, *, provider=DEFAULT_PROVIDER, transport=None):
+async def fetch_devices(account, password, *, provider=DEFAULT_PROVIDER, transport=None,
+                        regional_transport_factory=None, regional_resolver=None):
     import httpx
-    from trailcam_smtp_bridge.cloud_api import discover_devices
+    from trailcam_smtp_bridge.cloud_api import configure_regional_client, discover_devices
 
     spec = get_provider(provider)
     client_options = {'transport': transport} if transport is not None else {}
     async with httpx.AsyncClient(timeout=30, follow_redirects=False, **client_options) as client:
+        configure_regional_client(
+            client,
+            transport_factory=regional_transport_factory,
+            resolver=regional_resolver,
+            allow_default=transport is None,
+        )
         _, devices = await discover_devices(client, account, password, provider=spec.name)
         return devices
 
 
-async def run(args, *, out=None, err=None, now=None, discover=None, interactive=None):
-    from trailcam_smtp_bridge.cloud_api import ApiError
+async def run(args, *, out=None, err=None, now=None, discover=None, interactive=None,
+              regional_transport_factory=None, regional_resolver=None):
+    from trailcam_smtp_bridge.cloud_api import ApiError, regional_diagnostics
 
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
@@ -402,9 +409,15 @@ async def run(args, *, out=None, err=None, now=None, discover=None, interactive=
         )
         return 1
     try:
-        with redirect_stderr(err):
-            devices = await (fetch_devices(account, password, provider=spec.name) if discover is None
-                             else discover(account, password))
+        channel_options = {}
+        if regional_transport_factory is not None:
+            channel_options['regional_transport_factory'] = regional_transport_factory
+        if regional_resolver is not None:
+            channel_options['regional_resolver'] = regional_resolver
+        with regional_diagnostics(err):
+            devices = await (fetch_devices(
+                account, password, provider=spec.name, **channel_options,
+            ) if discover is None else discover(account, password))
         current = int(time.time()) if now is None else now
         records = parse_devices(devices, now=current)
     except ApiError as exc:

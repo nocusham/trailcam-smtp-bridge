@@ -39,6 +39,37 @@ def _embedded_ipv4(address):
     return tuple(embedded)
 
 
+def validate_public_addresses(addresses):
+    """Require one actual answer family and public normalized/embedded addresses."""
+    try:
+        candidates = tuple(addresses)
+    except TypeError:
+        raise RegionalTargetError() from None
+    if not candidates:
+        raise RegionalTargetError()
+    validated = []
+    families = set()
+    for value in candidates:
+        try:
+            if isinstance(value, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
+                address = value
+            elif type(value) is str:
+                address = ipaddress.ip_address(value)
+            else:
+                raise ValueError
+        except ValueError:
+            raise RegionalTargetError() from None
+        normalized = getattr(address, 'ipv4_mapped', None) or address
+        for candidate in (normalized, *_embedded_ipv4(address)):
+            if not _is_public_address(candidate):
+                raise RegionalTargetError()
+        families.add(address.version)
+        validated.append(address)
+    if len(families) != 1:
+        raise RegionalTargetError()
+    return tuple(validated)
+
+
 def resolve_public_addresses(host, port=443, *, resolver=None):
     """Resolve once and return only a homogeneous set of public numeric addresses."""
     resolve = socket.getaddrinfo if resolver is None else resolver
@@ -49,7 +80,6 @@ def resolve_public_addresses(host, port=443, *, resolver=None):
     if not answers:
         raise RegionalTargetError()
     addresses = []
-    families = set()
     try:
         for answer in answers:
             if not isinstance(answer, (tuple, list)) or len(answer) != 5:
@@ -69,19 +99,10 @@ def resolve_public_addresses(host, port=443, *, resolver=None):
             if ((family == socket.AF_INET and address.version != 4)
                     or (family == socket.AF_INET6 and address.version != 6)):
                 raise ValueError
-            normalized = getattr(address, 'ipv4_mapped', None) or address
-            for candidate in (normalized, *_embedded_ipv4(address)):
-                if not _is_public_address(candidate):
-                    raise RegionalTargetError()
-            families.add(normalized.version)
             addresses.append(address)
-    except RegionalTargetError:
-        raise
     except (TypeError, ValueError, IndexError):
         raise RegionalTargetError() from None
-    if not addresses or len(families) != 1:
-        raise RegionalTargetError()
-    return tuple(addresses)
+    return validate_public_addresses(addresses)
 
 
 async def resolve_public_addresses_async(host, port=443, *, timeout=DNS_TIMEOUT_SECONDS, resolver=None):

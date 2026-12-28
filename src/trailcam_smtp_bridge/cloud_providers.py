@@ -169,6 +169,12 @@ def get_provider(name: str = DEFAULT_PROVIDER) -> CloudProvider:
     return _REGISTRY[name]
 
 
+def is_exact_api_origin(value: object) -> bool:
+    return type(value) is str and any(
+        value in spec.allowed_origins for spec in _REGISTRY.values()
+    )
+
+
 def resolve_media_mode(provider: str, value: object = None) -> str:
     """Resolve the automatic media mode shared by config parsing and template output.
 

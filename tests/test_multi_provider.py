@@ -20,7 +20,13 @@ import httpx
 
 from deploy import config_compatibility, schema_compatibility, state_backup
 from tests.test_video_jpeg import _base_frame, _encode_mp4, _fast_codec, _with_blob
-from tests.test_regional_api import REGIONAL_HOST, REGIONAL_ORIGIN, regional_rule, simulated_dns
+from tests.test_regional_api import (
+    REGIONAL_HOST,
+    REGIONAL_ORIGIN,
+    configure_simulated_regional_client,
+    regional_rule,
+    simulated_dns,
+)
 from trailcam_smtp_bridge.safe_diagnostics import UNVERIFIED_REGIONAL_API_WARNING
 from trailcam_smtp_bridge import (
     automatic_receipts,
@@ -970,6 +976,7 @@ class MultiProviderSessionAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
             init_telemetry(db)
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler),
                                          follow_redirects=True, trust_env=False) as client:
+                configure_simulated_regional_client(client)
                 intake = Intake(
                     db, [UBOX_KEY], provider='ubox',
                     discover=lambda: cloud_api.open_session(
@@ -1017,6 +1024,7 @@ class MultiProviderSessionAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
         warning = io.StringIO()
         with regional_rule(), simulated_dns(), redirect_stderr(warning):
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                configure_simulated_regional_client(client)
                 ubox, _ = await cloud_api.open_session(
                     client, 'b@example.invalid', 'pw', provider='ubox')
                 ucon, _ = await cloud_api.open_session(

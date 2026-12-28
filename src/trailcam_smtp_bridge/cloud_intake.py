@@ -287,7 +287,9 @@ async def run(args):
     require_startable(args.config, args.queue_db)
     import httpx
     from trailcam_smtp_bridge.camera_smtp import load_profiles
-    from trailcam_smtp_bridge.cloud_api import ApiError, list_cloud_events, list_devices, open_session
+    from trailcam_smtp_bridge.cloud_api import (
+        ApiError, configure_regional_client, list_cloud_events, list_devices, open_session,
+    )
     from trailcam_smtp_bridge.event_queue import open_queue, ingest_events
     from trailcam_smtp_bridge.queue_download import batch_lock
     from trailcam_smtp_bridge.ucon_auth import read_credentials
@@ -338,6 +340,12 @@ async def run(args):
             return on_devices
 
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+            configure_regional_client(
+                client,
+                transport_factory=getattr(args, 'regional_transport_factory', None),
+                resolver=getattr(args, 'regional_resolver', None),
+                allow_default=True,
+            )
             evidence = None
             observed_ids = None
             intakes = {}

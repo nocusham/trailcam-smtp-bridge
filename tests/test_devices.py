@@ -17,7 +17,13 @@ from trailcam_smtp_bridge import trailcam_service
 from trailcam_smtp_bridge.camera import ucon_protocol as protocol
 from trailcam_smtp_bridge.camera_smtp import load_profiles
 from trailcam_smtp_bridge.safe_diagnostics import UNVERIFIED_REGIONAL_API_WARNING
-from tests.test_regional_api import REGIONAL_HOST, REGIONAL_ORIGIN, regional_rule, simulated_dns
+from tests.test_regional_api import (
+    REGIONAL_HOST,
+    REGIONAL_ORIGIN,
+    regional_rule,
+    simulated_dns,
+    simulated_regional_channel,
+)
 
 
 SECRET_ACCOUNT = 'private-account@example.invalid'
@@ -127,13 +133,20 @@ class DevicesCliTests(unittest.TestCase):
             mode=mode,
         )
 
-    def run_cli(self, argv, *, transport=None, env=None, now=1797960000, interactive=False):
+    def run_cli(self, argv, *, transport=None, env=None, now=1797960000, interactive=False,
+                regional_transport_factory=None, regional_resolver=None):
         args = devices_mod.build_parser().parse_args(argv)
         out, err = io.StringIO(), io.StringIO()
 
         async def discover(account, password):
+            channel_options = {}
+            if regional_transport_factory is not None:
+                channel_options['regional_transport_factory'] = regional_transport_factory
+            if regional_resolver is not None:
+                channel_options['regional_resolver'] = regional_resolver
             return await devices_mod.fetch_devices(
                 account, password, provider=args.provider, transport=transport,
+                **channel_options,
             )
 
         env_map = {} if env is None else env
@@ -869,13 +882,17 @@ class DevicesCliTests(unittest.TestCase):
     def test_ubox_regional_warning_keeps_toml_stdout_clean(self):
         secrets = self.write_ubox_secrets()
         infos = [{'device_uid': 'SYNTHETIC-REGIONAL-01', 'device_name': 'Synthetic camera'}]
+        transport = mock_ucon_transport([
+            ubox_login_ok(api_dn=REGIONAL_ORIGIN),
+            devices_ok(infos),
+        ])
+        factory, resolver = simulated_regional_channel(transport)
         with regional_rule(), simulated_dns():
             code, stdout, stderr = self.run_cli(
                 ['--provider', 'ubox', '--secrets-file', str(secrets), '--toml'],
-                transport=mock_ucon_transport([
-                    ubox_login_ok(api_dn=REGIONAL_ORIGIN),
-                    devices_ok(infos),
-                ]),
+                transport=transport,
+                regional_transport_factory=factory,
+                regional_resolver=resolver,
             )
         self.assertEqual(code, 0)
         self.assertEqual(stderr.splitlines().count(UNVERIFIED_REGIONAL_API_WARNING), 1)

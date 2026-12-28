@@ -12,7 +12,13 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import httpcore
 
-from trailcam_smtp_bridge.cloud_api import ApiError, ProviderSession, list_devices, open_session, post_json
+from trailcam_smtp_bridge.cloud_api import (
+    ApiError,
+    ProviderSession,
+    list_devices,
+    open_session as _open_session,
+    post_json,
+)
 from trailcam_smtp_bridge.cloud_providers import (
     DisallowedApiHostError,
     REGIONAL_API_RULES,
@@ -66,6 +72,26 @@ def simulated_dns(addresses=(SYNTHETIC_PUBLIC_IPV4,), *, public=True):
     with patch('trailcam_smtp_bridge.cloud_transport.socket.getaddrinfo', return_value=answers) as resolver, \
             patch('trailcam_smtp_bridge.cloud_transport._is_public_address', return_value=public):
         yield resolver
+
+
+def simulated_regional_channel(client):
+    transport = getattr(client, '_transport', client)
+    return lambda: transport, resolve_public_addresses_async
+
+
+def configure_simulated_regional_client(client):
+    from trailcam_smtp_bridge.cloud_api import configure_regional_client
+
+    factory, resolver = simulated_regional_channel(client)
+    configure_regional_client(client, transport_factory=factory, resolver=resolver)
+
+
+async def open_session(client, *args, **kwargs):
+    if kwargs.get('regional_transport_factory') is None:
+        kwargs['regional_transport_factory'] = simulated_regional_channel(client)[0]
+    if kwargs.get('regional_resolver') is None:
+        kwargs['regional_resolver'] = resolve_public_addresses_async
+    return await _open_session(client, *args, **kwargs)
 
 
 def login_data(assignment=REGIONAL_ORIGIN, *, token='synthetic-token'):
@@ -840,7 +866,7 @@ class RegionalReviewRegressionTests(unittest.IsolatedAsyncioTestCase):
         with regional_rule(), simulated_dns():
             async with httpx.AsyncClient(transport=transport, trust_env=False) as client:
                 with self.assertRaises(ApiError) as caught:
-                    await open_session(client, 'fixture@example.invalid', 'synthetic', provider='ubox')
+                    await _open_session(client, 'fixture@example.invalid', 'synthetic', provider='ubox')
                 self.assertEqual(client.cookies.get('login_state'), 'one')
                 self.assertIsNone(client.cookies.get('regional_state'))
         self.assertEqual((caught.exception.stage, caught.exception.diagnostic_kind),
