@@ -222,7 +222,7 @@ async def run(args, *, monitor=None):
                     return await open_session(client, account, password, provider=p)
 
                 async def refresh(session, p=prov):
-                    return await list_devices(client, session.headers, provider=p, origin=session.api_origin)
+                    return await list_devices(client, session, provider=p)
 
                 intakes[prov] = Intake(
                     db, [p.queue_key for p in by_provider[prov]],

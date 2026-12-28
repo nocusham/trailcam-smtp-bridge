@@ -80,6 +80,7 @@ def install_offline_hook():
     socket.socket.connect = socket.socket.connect_ex = socket.create_connection = socket.getaddrinfo = blocked
     socket.socket.sendto = blocked
     from trailcam_smtp_bridge import cloud_api, native_download
+    from trailcam_smtp_bridge.cloud_providers import UCON_PROVIDER
     from trailcam_smtp_bridge.camera import Recording, SDPage, Transfer
     from trailcam_smtp_bridge.camera.dl04_relay import CaptureMode
 
@@ -96,8 +97,11 @@ def install_offline_hook():
         session, devices = await open_session(_client, account, password, provider=provider)
         return session.headers, devices
 
-    async def list_devices(_client, _headers, *, provider='ucon', origin=None):
+    async def list_devices(_client, session, *, provider='ucon'):
         assert provider == 'ucon'
+        assert isinstance(session, cloud_api.ProviderSession)
+        assert session.provider == provider
+        assert session.api_origin == UCON_PROVIDER.login_origin
         return [{'device_uid': UID, 'device_pwd': 'synthetic-relay'}]
 
     async def events(_client, _headers, uid, begin, end):

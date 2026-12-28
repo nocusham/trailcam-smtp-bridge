@@ -34,7 +34,7 @@ class ApiError(Exception):
 async def post_json(client, path, headers, body, stage, *, origin=None):
     base = protocol.ORIGIN if origin is None else origin
     try:
-        response = await client.post(base + path, headers=headers, json=body)
+        response = await client.post(base + path, headers=headers, json=body, follow_redirects=False)
     except httpx.HTTPError as exc:
         raise ApiError(f'{stage}: transport failure ({error_kind(exc)})', stage=stage,
                        diagnostic_kind=error_kind(exc)) from None
@@ -93,7 +93,7 @@ async def open_session(client, account, password, *, provider=DEFAULT_PROVIDER) 
     except DisallowedApiHostError:
         raise ApiError('login: disallowed API host', stage='login', diagnostic_kind='disallowed_host') from None
     session = ProviderSession(spec.name, spec.headers(session_uuid, token), api_origin)
-    devices = await list_devices(client, session.headers, provider=spec.name, origin=session.api_origin)
+    devices = await list_devices(client, session, provider=spec.name)
     return session, devices
 
 
@@ -107,14 +107,24 @@ async def list_devices(client, headers, *, provider=None, origin=None):
         if provider is not None and headers.provider != provider:
             raise ApiError('device discovery: provider mismatch', stage='device discovery',
                            diagnostic_kind='disallowed_host')
-        spec = get_provider(headers.provider)
-        target_origin = headers.api_origin if origin is None else origin
+        try:
+            spec = get_provider(headers.provider)
+        except ValueError:
+            raise ApiError('device discovery: disallowed API host', stage='device discovery',
+                           diagnostic_kind='disallowed_host') from None
+        target_origin = headers.api_origin
+        if type(target_origin) is not str or target_origin not in spec.allowed_origins:
+            raise ApiError('device discovery: disallowed API host', stage='device discovery',
+                           diagnostic_kind='disallowed_host')
+        if origin is not None and (type(origin) is not str or origin != target_origin):
+            raise ApiError('device discovery: disallowed API host', stage='device discovery',
+                           diagnostic_kind='disallowed_host')
         auth_headers = headers.headers
     else:
         spec = get_provider(DEFAULT_PROVIDER if provider is None else provider)
         target_origin = spec.login_origin if origin is None else origin
         auth_headers = headers
-    if target_origin not in spec.allowed_origins:
+    if type(target_origin) is not str or target_origin not in spec.allowed_origins:
         raise ApiError('device discovery: disallowed API host', stage='device discovery',
                        diagnostic_kind='disallowed_host')
     return (await _post_provider(client, spec.devices_path, auth_headers, {},

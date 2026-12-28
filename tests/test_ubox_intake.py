@@ -192,11 +192,14 @@ class WorkerTests(unittest.TestCase):
         origin = UBOX_ASSIGNED_ORIGIN if provider == 'ubox' else UCON_ORIGIN
         return cloud_api.ProviderSession(provider, {'scope': provider}, origin), [device(self.active)]
 
-    async def list_devices(self, client, headers, *, provider, origin):
+    async def list_devices(self, client, session, *, provider):
         if self.fail_refresh:
             raise cloud_api.ApiError('unavailable', stage='device discovery')
-        if provider == 'ubox':
-            self.assertEqual((headers, origin), ({'scope': 'ubox'}, UBOX_ASSIGNED_ORIGIN))
+        self.assertIsInstance(session, cloud_api.ProviderSession)
+        self.assertEqual(session.provider, provider)
+        self.assertEqual(session.headers, {'scope': provider})
+        expected_origin = UBOX_ASSIGNED_ORIGIN if provider == 'ubox' else UCON_ORIGIN
+        self.assertEqual(session.api_origin, expected_origin)
         return [device(self.post if self.post is not None else self.active)]
 
     async def advance(self, seconds):
