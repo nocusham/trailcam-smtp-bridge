@@ -497,7 +497,7 @@ class CheckModesCliTests(unittest.TestCase):
 
         for provider, login, expected_recommendation in (
             ('ucon', login_ok(), '# Recommended media_mode: "photo"'),
-            ('ubox', ubox_login_ok(), None),
+            ('ubox', ubox_login_ok(), '# Recommended media_mode: "photo"'),
         ):
             with self.subTest(provider=provider):
                 self.events.clear()

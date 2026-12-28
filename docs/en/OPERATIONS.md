@@ -70,6 +70,10 @@ With [PIR video configured](CONFIGURATION.md#ubox-pir-clips), pending activity s
 
 A derived JPEG can go out in the same cycle. Automatic SMTP retries use the stored base JPEG without another camera session. After the last clip or an empty scan, the worker tries to refresh the activity baseline.
 
+### Automatic UBox original photos
+
+With [`media_mode = "photo"`](CONFIGURATION.md#ubox-original-photos), the same passive hint and bounded session fetch a verified type-3 SD original instead of a clip. The trigger, 30-second session gap, 15-minute overlap, restart durability and per-second deduplication match the clip path; at most one original is stored per camera and cycle. The path is offline-verified but not live-verified on the reference devices, and it can wake the camera and consume battery and mobile data. A mode change can defer the previous mode's remaining work until a sufficiently new hint; the overlapping window and durable evidence recover it exactly once. Only a fully validated, stored original confirms photo capability; an empty scan, a companion JPEG or a failed transfer confirms nothing.
+
 ### SMTP receipts
 
 Due alerts take priority. Image delivery rotates through eligible camera and route pairs, with at most one attempt per destination per round. Each route retains its own receipts and retry timing. A definite setup failure delays the route for five minutes, doubling up to an hour. A smaller server `SIZE` can split groups and be remembered for up to 24 hours.

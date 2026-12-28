@@ -1,4 +1,4 @@
-"""One read-only UBox binding, one SD inventory and at most one verified MP4."""
+"""One read-only UBox binding, one SD inventory and at most one verified transfer."""
 import hashlib
 import secrets
 import struct
@@ -6,17 +6,23 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address
 from socket import AF_INET, SOCK_DGRAM, socket
 from time import monotonic
+from zoneinfo import ZoneInfo
 
+from ..cloud_image import MAX_ORIGINAL_BYTES
 from ..h4_compat import matches_requested_conv
 from ..video_jpeg import MAX_CLIP_BYTES
 from . import _p4p as wire
-from . import dl04_sd, p4p_relay
-from .contracts import CameraError, Reason, Recording, SDPage, Stage
+from . import dl04, dl04_original, dl04_sd, p4p_relay
+from .contracts import CameraError, Original, Reason, Recording, SDPage, Stage, Transfer
 from .dl04_relay import CaptureMode, _frames, parse_capture_mode
 
 UBOX_WAKE_ROUNDS = 30
 _BLOCK = 1200
 _VIDEO = 1
+_PHOTO = 3
+_PHOTO_LENGTH = 65535
+_PHOTO_EVENT = 4
+_PHOTO_STATUS = 1
 
 
 @dataclass
@@ -136,6 +142,79 @@ class ClipTransfer:
                             hashlib.sha256(data).hexdigest(), data[8:12].decode('ascii', errors='replace'))
 
 
+@dataclass(frozen=True, repr=False)
+class PhotoOffer:
+    size: int
+    digest: bytes
+    filename: str
+
+
+def parse_photo_offer(body: bytes) -> PhotoOffer:
+    """Decode a 261 original offer with the original size bound and a safe name."""
+    if len(body) < 28 or not 1 <= body[6] <= len(body) - 28 or body[7] != 0:
+        raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+    size = int.from_bytes(body[8:12], 'little')
+    digest = body[12:28]
+    name = body[28:28 + body[6]]
+    if (not 0 < size <= MAX_ORIGINAL_BYTES or not any(digest) or not name.strip(b' .')
+            or any(c < 32 or c > 126 for c in name) or any(t in name for t in (b'/', b'\\', b'..', b':'))):
+        raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+    return PhotoOffer(size, digest, name.decode('ascii'))
+
+
+class PhotoTransfer:
+    """Strict type-3 reassembly ported from dl04_original.OriginalBlocks.
+
+    The camera may repeat or reorder full blocks and zero-pad the final block.
+    Conflicting repeats, foreign seconds, wrong file types and bad coverage fail.
+    """
+
+    def __init__(self, recording: Recording, offer: PhotoOffer):
+        self.recording = recording
+        self.offer = offer
+        self.count = (offer.size + _BLOCK - 1) // _BLOCK
+        self.blocks: dict[int, bytes] = {}
+        self.duplicates = 0
+
+    @property
+    def complete(self) -> bool:
+        return len(self.blocks) == self.count
+
+    def add(self, body: bytes) -> None:
+        if len(body) < 24:
+            raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+        stamp, = struct.unpack_from('<I', body, 4)
+        if stamp != self.recording.start_time:
+            raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+        if body[10] != _PHOTO:
+            raise CameraError(Stage.DOWNLOAD, Reason.NOT_ORIGINAL)
+        count, number = struct.unpack_from('<HH', body, 12)
+        offset, length = struct.unpack_from('<II', body, 16)
+        if count != self.count or number >= count:
+            raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+        if offset != number * _BLOCK or length != min(_BLOCK, self.offer.size - offset):
+            raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+        payload = body[24:]
+        if len(payload) not in (length, _BLOCK) or any(payload[length:]):
+            raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+        chunk = payload[:length]
+        if number in self.blocks:
+            if self.blocks[number] != chunk:
+                raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+            self.duplicates += 1
+        else:
+            self.blocks[number] = chunk
+
+    def transfer(self) -> Transfer:
+        if not self.complete:
+            raise CameraError(Stage.DOWNLOAD, Reason.INCOMPLETE)
+        data = b''.join(self.blocks[number] for number in range(self.count))
+        if hashlib.md5(data, usedforsecurity=False).digest() != self.offer.digest:
+            raise CameraError(Stage.DOWNLOAD, Reason.CHECKSUM)
+        return Transfer(self.recording, _PHOTO, self.offer.filename, self.offer.size,
+                        self.offer.digest, tuple(self.blocks[number] for number in range(self.count)))
+
+
 class UBoxReader:
     """Construct without network I/O. Always close in a finally block.
 
@@ -146,8 +225,10 @@ class UBoxReader:
 
     def __init__(self, uid: str, password: str, *, relay: p4p_relay.RelayEndpoint,
                  alternatives: tuple[p4p_relay.RelayEndpoint, ...] = (),
-                 abort_requested=None):
+                 abort_requested=None, camera_zone: ZoneInfo | None = None):
         if abort_requested is not None and not callable(abort_requested):
+            raise CameraError(Stage.OPEN, Reason.INVALID)
+        if camera_zone is not None and not isinstance(camera_zone, ZoneInfo):
             raise CameraError(Stage.OPEN, Reason.INVALID)
         from kcp.extension import KCP
         self._protocol = KCP
@@ -160,6 +241,8 @@ class UBoxReader:
         self._partial = False
         self._window = None
         self.inventory: tuple[Recording, ...] = ()
+        self._photo_rows: tuple[Recording, ...] = ()
+        self._camera_zone = camera_zone
         self.evidence = UBoxSessionEvidence()
         self.capture_mode = CaptureMode.UNKNOWN
         self._mode_seen = False
@@ -312,7 +395,9 @@ class UBoxReader:
         pages = inventory.finish()
         self.evidence.pages = inventory.evidence.pages
         self._window = begin, end
-        self.inventory = unique_videos((r for page in pages for r in page.records), begin, end)
+        rows = tuple(r for page in pages for r in page.records)
+        self._photo_rows = rows
+        self.inventory = unique_videos(rows, begin, end)
         self.evidence.phase = 'listed'
         return pages
 
@@ -358,10 +443,68 @@ class UBoxReader:
         self.evidence.phase = 'transferred'
         return result
 
+    def _photo_offer(self, recording: Recording) -> PhotoOffer:
+        self.evidence.phase = 'metadata'
+        self._batch(struct.pack('<4I5xB2xIHBB', 3, 0, 16, 260, _PHOTO, *recording.key))
+        deadline = monotonic() + 15
+        while monotonic() < deadline:
+            offers = [parse_photo_offer(body) for k, code, _, body in self._poll(deadline)
+                      if (k, code) == (4, 0x0105)]
+            if offers:
+                if any(offer != offers[0] for offer in offers):
+                    raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+                return offers[0]
+        raise CameraError(Stage.DOWNLOAD, Reason.TIMEOUT)
+
+    def photo(self, recording: Recording) -> Original:
+        """One verified type-3 original; the one-time grant is consumed up front."""
+        if self.evidence.phase != 'listed' or self._window is None:
+            raise CameraError(Stage.DOWNLOAD, Reason.CLOSED)
+        if self._camera_zone is None:
+            raise CameraError(Stage.DOWNLOAD, Reason.UNAVAILABLE)
+        begin, end = self._window
+        # Consume the single read permission before any attempt or validation, so a
+        # failure never permits a second photo or clip retrieval from this listing.
+        self.evidence.phase = 'metadata'
+        # Strict PIR photo identity: exact raw source byte, no high-bit masking, and
+        # exactly one distinct raw row for this second in the complete inventory.
+        if (not recording.valid() or recording.length != _PHOTO_LENGTH
+                or recording.event_type != _PHOTO_EVENT or recording.src_event != _PHOTO_EVENT
+                or recording.src_status != _PHOTO_STATUS
+                or not begin <= recording.start_time < end
+                or {row for row in self._photo_rows
+                    if row.start_time == recording.start_time} != {recording}):
+            raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+        expected_second = dl04_original.motion_second(recording, self._camera_zone)
+        offer = self._photo_offer(recording)
+        if offer.filename[:15] != expected_second:
+            raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+        self.evidence.phase = 'data'
+        transfer = PhotoTransfer(recording, offer)
+        self._batch(struct.pack('<4I4xIBB1202xIII', 3, 0, 1224, 262, recording.start_time,
+                                0, _PHOTO, transfer.count, 0, offer.size))
+        deadline = monotonic() + 45
+        drain = None
+        while monotonic() < (drain or deadline):
+            for kind, code, _, body in self._poll(drain or deadline):
+                if (kind, code) == (4, 0x0105) and parse_photo_offer(body) != offer:
+                    raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+                if kind in (4, 0x1000004) and code == 0x0107:
+                    transfer.add(body)
+            if transfer.complete and drain is None:
+                drain = min(deadline, monotonic() + dl04_sd.DRAIN_SECONDS)
+        self.evidence.blocks = len(transfer.blocks)
+        self.evidence.duplicates = transfer.duplicates
+        original = dl04.verify_original(recording, transfer.transfer())
+        self.evidence.phase = 'transferred'
+        return original
+
     def close(self) -> None:
         self._password = b''
         self._abort_requested = None
         self.inventory = ()
+        self._photo_rows = ()
+        self._camera_zone = None
         self._window = self._kcp = None
         self._outgoing.clear()
         self._buffer.clear()

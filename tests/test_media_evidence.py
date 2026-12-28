@@ -309,7 +309,7 @@ class DownloadPathTests(unittest.TestCase):
                         profile = make_profile(provider, 'SYNTHETIC-A', mode, enabled=enabled)
                         path = download_path(profile, mode)
                         expected = (provider == 'ucon' and mode == 'photo') or (
-                            provider == 'ubox' and mode == 'video_jpeg'
+                            provider == 'ubox' and mode in ('photo', 'video_jpeg')
                         )
                         self.assertEqual(path.available, expected)
                         self.assertEqual(bool(missing_download_paths([profile])), enabled and not expected)

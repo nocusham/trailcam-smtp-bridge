@@ -107,7 +107,7 @@ Konfigurationssyntax und ausführbarer Transport sind getrennt:
 | Provider | `media_mode = "photo"` | `media_mode = "video_jpeg"` |
 | --- | --- | --- |
 | `ucon` | Implementiert: Cloud-Fotoereignis, eindeutige SD-Zuordnung, natives Original | Gültiger Wunsch, aber kein implementierter Bridge-Pfad; passiver Auslöser und dauerhafte Fortschrittsverwaltung bleiben offen |
-| `ubox` | Gültiger Wunsch, aber kein implementierter Bridge-Pfad; eigenständige Fotoauswahl, Originalübertragung und Fortschritt bleiben offen | Implementiert: passiver Aktivitätshinweis, vollständig verifizierter SD-Clip, JPEG nach Sitzungsende |
+| `ubox` | Implementiert und offline verifiziert: passiver Aktivitätshinweis, eigenständige SD-Auswahl, verifizierte Typ-3-Originalübertragung; **auf den Referenzgeräten nicht live verifiziert** | Implementiert: passiver Aktivitätshinweis, vollständig verifizierter SD-Clip, JPEG nach Sitzungsende |
 
 Bei einem aktivierten Profil ohne implementierten Pfad meldet der Worker `reason=path_not_implemented`, bevor Intake, Cursor oder Relay dieser Kamera zugreifen. Es entstehen keine unzustellbaren Aufträge und kein Cursorfortschritt für dieses Profil. Andere Profile laufen weiter, und bereits lokal verifizierte Medien können weiterhin zugestellt werden. Der Lauf meldet einen Fehler. Deaktivierte Profile dürfen jeden gültigen Wunsch enthalten. Die Offline-Konfigurationsprüfung weist ein aktiviertes Profil mit explizitem Wunsch ohne ausführbaren Pfad zurück.
 
@@ -152,6 +152,18 @@ Wähle bei XEGA XG-23 und WOLFANG WT08 die bewegungsgesteuerte PIR-Videoaufnahme
 Der erste Wert von `latest_active_utc` dient als Ausgangswert. Passive Abfragen und Neustarts ohne ausstehende Aufträge wecken die Kamera nicht. Mit `--download` kann neue Aktivität oder ein Rückstand eine begrenzte P4P-Sitzung für einen einzelnen Clip auslösen. Der Dienst schließt die Relay-Verbindung vor dem Start von FFmpeg und entfernt anschließend die temporäre MP4-Datei.
 
 `SELF_ACTIVITY_GRACE_S = 30` Sekunden filtert Meldungen, die durch die eigene Verbindung entstehen. Für Bewegungen in diesem Zeitfenster kann der nächste Auslöser nötig sein. In den [Praxistests](../development/TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26) kam beim Wechsel in den 4G-Ruhezustand nach etwa 80–110 s eine verspätete Meldung. Sie löste je Download höchstens eine zusätzliche begrenzte SD-Abfrage ohne Treffer aus. Die Kameras wurden nicht fortlaufend geweckt.
+
+### UBox-Originalfotos
+
+Mit `media_mode = "photo"` auf einer UBox-Kamera nutzt der Dienst denselben passiven `latest_active_utc`-Hinweis und dieselbe begrenzte Relay-Sitzung wie für Clips, wählt aber eigenständige SD-Fotokandidaten (Länge `65535`, Ereignistyp `4`, rohe Quelle `4`, Status `1`) und fordert das **Typ-3-Original** an statt eines Clips oder Begleit-JPEGs. Dieser Pfad ist **implementiert und offline verifiziert** (synthetische Vektoren, simulierte Gegenstellen); auf den Referenzgeräten XEGA XG-23 und WOLFANG WT08 ist er **nicht live verifiziert**, da diese nur Video können und eine Typ-3-Anfrage live ablehnten. Siehe [Entwicklungsnotiz](../development/UBOX_ORIGINAL_PHOTOS.md).
+
+Verhalten im Überblick:
+
+- **Batterie- und Datenkosten.** Ein fälliger Hinweis kann die Kamera für eine begrenzte Sitzung und höchstens ein Original je Kamera und Durchlauf wecken, genau wie beim Clip-Pfad. Reine Videogeräte finden keinen Fotokandidaten, verbrauchen den Hinweis und wecken erst bei neuer Aktivität erneut.
+- **Kein stiller Wechsel.** Bei fehlendem `media_mode` bleibt nur die bisherige fällige Legacy-Arbeit (UBox: der verifizierte Clip-Workflow). Die Bridge wechselt nie selbst zwischen Foto und Video.
+- **Moduswechsel.** Foto und Video teilen den kameraweiten Aktivitätshinweis und das Scanfenster. Ein Moduswechsel kann Restarbeit des vorherigen Modus bis zu einem ausreichend neuen Aktivitätshinweis zurückstellen; das überlappende Fenster und die dauerhaften Belege je Sekunde holen sie dann genau einmal nach, nie doppelt.
+- **Originale bleiben bytegleich.** Das archivierte Original ist das verifizierte JPEG; Footer werden nur auf der Kopie je Route gerendert, ohne Video-Header oder Video-Kennzeichnung. Zwei nachgewiesene Originale in benachbarten Sekunden (T und T+1) sperren einander nicht.
+- **Grenzen der Belege.** Eine SD-Zeile, ein Begleit-JPEG (Typ 2), ein Video oder ein abgelehnter Typ-3-Versuch ist kein positiver Nachweis für ein Foto. Erst ein vollständig validiertes, dauerhaft gespeichertes Original bestätigt die Fotofähigkeit für diese Kamera.
 
 ### JPEGs aus Videos
 

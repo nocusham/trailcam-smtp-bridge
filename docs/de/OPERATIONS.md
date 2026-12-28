@@ -70,6 +70,10 @@ Bei [eingestellter PIR-Aufnahme](CONFIGURATION.md#ubox-pir-clips) bleiben ausste
 
 Das erzeugte JPEG kann noch im selben Durchlauf versendet werden. Für automatische SMTP-Wiederholungen genügt das gespeicherte Basis-JPEG ohne neue Kameraverbindung. Nach dem letzten Clip oder einer Suche ohne Treffer versucht der Dienst, den Ausgangswert für die Aktivität zu aktualisieren.
 
+### Automatische UBox-Originalfotos
+
+Mit [`media_mode = "photo"`](CONFIGURATION.md#ubox-originalfotos) lädt dieselbe passive Meldung und dieselbe begrenzte Sitzung ein verifiziertes Typ-3-SD-Original statt eines Clips. Auslöser, 30-Sekunden-Sitzungsabstand, 15-Minuten-Überlappung, Neustartfestigkeit und Deduplizierung je Sekunde entsprechen dem Clip-Pfad; pro Kamera und Durchlauf wird höchstens ein Original gespeichert. Der Pfad ist offline verifiziert, auf den Referenzgeräten aber nicht live verifiziert, und kann die Kamera wecken sowie Batterie und mobiles Datenvolumen verbrauchen. Ein Moduswechsel kann Restarbeit des vorherigen Modus bis zu einem ausreichend neuen Hinweis zurückstellen; das überlappende Fenster und die dauerhaften Belege holen sie genau einmal nach. Nur ein vollständig validiertes, gespeichertes Original bestätigt die Fotofähigkeit; eine leere Suche, ein Begleit-JPEG oder eine fehlgeschlagene Übertragung bestätigt nichts.
+
 ### SMTP-Belege
 
 Fällige Warnungen haben Vorrang. Beim Bildversand wechseln sich die verfügbaren Kameras und Routen ab. Pro Runde gibt es höchstens einen Versuch je Ziel. Jede Route hat eigene Belege und Wartezeiten. Scheitert der Verbindungsaufbau eindeutig, pausiert die Route fünf Minuten. Die Wartezeit verdoppelt sich bis auf eine Stunde. Eine kleinere `SIZE`-Angabe des Servers kann Gruppen aufteilen und wird bis zu 24 Stunden berücksichtigt.

@@ -1449,7 +1449,10 @@ class MediaModeWorkerTests(unittest.TestCase):
         return 'timezone = "UTC"\n' + blocked + (working if include_working else '')
 
     def test_missing_path_isolated_per_camera_with_local_delivery_and_restart(self):
-        for provider in ('ucon', 'ubox'):
+        # Only ucon still has an unimplemented explicit path (video_jpeg); ubox now
+        # implements both photo and video_jpeg, so no valid enabled ubox profile is
+        # config-blocked. ubox photo dispatch/isolation is covered in test_ubox_photo.py.
+        for provider in ('ucon',):
             with self.subTest(provider=provider):
                 text = self._paired_camera_config(provider)
                 state = {}
@@ -1532,7 +1535,9 @@ class MediaModeWorkerTests(unittest.TestCase):
                     self.assertEqual(db.execute('SELECT COUNT(*) FROM deliveries').fetchone(), (1,))
 
     def test_no_executable_profile_never_logs_in_or_creates_intake_work(self):
-        for provider in ('ucon', 'ubox'):
+        # See test_missing_path_isolated_per_camera_with_local_delivery_and_restart:
+        # only ucon retains an unimplemented explicit path; ubox implements both.
+        for provider in ('ucon',):
             with self.subTest(provider=provider):
                 async def no_login(*args, **kwargs):
                     raise AssertionError('unexpected login')

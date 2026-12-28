@@ -13,6 +13,7 @@ from .sd_photo_selection import MAX_SD_TIME, _is_photo_candidate
 MAX_CLOUD_TIME = 4102444800
 CLOUD_TOLERANCE = 2
 UBOX_SD_ID = re.compile(r'ubox-sd-(0|[1-9][0-9]*)', re.ASCII)
+UBOX_PHOTO_ID = re.compile(r'ubox-photo-(0|[1-9][0-9]*)', re.ASCII)
 
 
 class EvidenceStatus(StrEnum):
@@ -51,9 +52,10 @@ def _valid_cloud_time(value: object) -> bool:
 
 
 def _ubox_time(itemid: object) -> int | None:
+    """Exact SD second for an automatic UBox clip or original-photo identity."""
     if type(itemid) is not str or len(itemid) > 512:
         return None
-    match = UBOX_SD_ID.fullmatch(itemid)
+    match = UBOX_SD_ID.fullmatch(itemid) or UBOX_PHOTO_ID.fullmatch(itemid)
     if match is None or len(match.group(1)) > 10:
         return None
     stamp = int(match.group(1))

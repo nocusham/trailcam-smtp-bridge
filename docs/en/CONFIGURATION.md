@@ -107,7 +107,7 @@ Configuration syntax and executable transport are separate:
 | Provider | `media_mode = "photo"` | `media_mode = "video_jpeg"` |
 | --- | --- | --- |
 | `ucon` | Implemented: cloud photo event, unique SD assignment, native original | Valid wish, but no implemented bridge path; passive trigger and durable progress remain open |
-| `ubox` | Valid wish, but no implemented bridge path; independent original-photo selection, transfer and progress remain open | Implemented: passive activity hint, complete verified SD clip, JPEG after session end |
+| `ubox` | Implemented and offline-verified: passive activity hint, independent SD selection, verified type-3 original transfer; **not live-verified on the reference devices** | Implemented: passive activity hint, complete verified SD clip, JPEG after session end |
 
 For an enabled profile with an unimplemented path, the worker reports `reason=path_not_implemented` before that camera's intake, cursor or relay access. It does not create undeliverable jobs or advance that camera's cursor. Other profiles continue, and already verified local media can still be delivered. The run reports a failure. Disabled profiles may retain either valid wish. The offline configuration check rejects an enabled profile whose explicit wish has no executable path.
 
@@ -152,6 +152,18 @@ On XEGA XG-23 and WOLFANG WT08 choose motion-triggered PIR video. Supported dura
 The first `latest_active_utc` sets a baseline. Passive polling and idle restarts with no backlog never wake the camera. With `--download`, new activity or a backlog can trigger a bounded, single-clip P4P session. The worker closes the relay before running FFmpeg and removes the temporary MP4 afterward.
 
 `SELF_ACTIVITY_GRACE_S = 30` seconds filters activity echoes after logout. Motion in this window may wait for a later trigger. In [live checks](../development/TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26), a delayed 4G sleep update about 80–110 s later triggered at most one extra bounded empty SD scan per download, without a wake loop.
+
+### UBox original photos
+
+With `media_mode = "photo"` on a UBox camera, the worker uses the same passive `latest_active_utc` hint and the same bounded relay session as for clips, but selects independent SD photo candidates (length `65535`, event type `4`, raw source `4`, status `1`) and requests the **type-3 original** instead of a clip or companion JPEG. This path is **implemented and offline-verified** with synthetic vectors and simulated counterparts; it is **not live-verified** on the XEGA XG-23 or WOLFANG WT08 reference devices, which are video-only and rejected a type-3 request live. See [the development note](../development/UBOX_ORIGINAL_PHOTOS.md).
+
+Behavior notes:
+
+- **Battery and data cost.** A due hint can wake the camera for one bounded session and at most one original per camera and cycle, exactly like the clip path. Video-only devices find no photo candidate, absorb the hint and do not wake again until new activity.
+- **No silent switching.** An unset `media_mode` keeps only due legacy work (UBox: the verified clip workflow). The bridge never switches between photo and video on its own.
+- **Mode changes.** Photo and video share the camera-level activity hint and scan window. Switching modes can defer the previous mode's remaining work until a sufficiently new activity hint; the overlapping window and durable per-second evidence then recover it exactly once, never duplicated.
+- **Originals stay byte-identical.** The archived original is the verified JPEG; footers render only on the per-route copy, and no video header or video marking is applied. Two proven originals at adjacent seconds (T and T+1) do not block each other.
+- **Evidence limits.** A listed SD row, a companion JPEG (type 2), a video, or a rejected type-3 attempt is not positive photo evidence. Only a fully validated, durably stored original confirms photo capability for that camera.
 
 ### Video-derived JPEGs
 

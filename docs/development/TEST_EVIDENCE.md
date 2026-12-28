@@ -280,6 +280,17 @@ All eight UBox clips produced two-panel 2304 × 2596 base JPEGs (1,066,053–1,4
 | Delayed 4G sleep updates | Three bounded post-download scans returned `downloaded=0`. The final standby-to-sleep `latest_active_utc` updates arrived 81 s after P4P logout on the WT08 and 102 s after logout on the XG-23. No sustained wake loop occurred. [Activity and SD scans](../en/CONFIGURATION.md#ubox-pir-clips) |
 | SQLite schema 4 and recovery | `quick_check`, `integrity_check` and `foreign_key_check` passed. `create_installation_backup`, `verify_backup`, `check_backup_schema` and `rehearse` all passed with 12 sent events. |
 
+## UBox original photos and passive intake (#85.6b, offline)
+
+This slice passed offline verification on Linux x86-64 with CPython 3.12.16 and the unchanged reference pins (KCP 0.1.6, Pillow 13.0.0, HTTPX 0.28.1). All cloud, relay and SMTP counterparts were synthetic; no provider login, camera, relay or real mail access occurred. The UBox original-photo transfer and the passive photo trigger are **not** positively live-verified on the XEGA XG-23 or WOLFANG WT08 reference devices, which are video-only and rejected a type-3 request live. This is a documented evidence limit, not a hardware claim.
+
+| Check | Result |
+| --- | --- |
+| [Type-3 reader](../../tests/test_ubox_relay.py) | Synthetic offer/block vectors exercised the 260/261 offer and 262/263 data sequence with media type 3, strict block count/number/offset/length/padding, identical repeats, valid reordering, conflicting-repeat and foreign-second rejection, MD5, full JPEG decode and the capture-second/camera-zone name check. Type-2 companion and type-1 video blocks were rejected as not original; wrong identity, invalid data and SIGINT closed the session without publishing. |
+| [Worker integration](../../tests/test_ubox_photo.py) | The real worker reached the type-3 path from a regular explicit UBox photo profile through unmodified path selection. One transfer and one storage produced one receipt per route with a byte-identical archived original. Series T/T+1/T+2 drained oldest-first exactly once across restarts; adjacent proven photos did not block each other. Empty and video-only inventories absorbed the hint without a wake loop. Backoff preserved pending work and recovered. A mode switch deferred then recovered the remaining original exactly once. |
+| [Evidence and dedup](../../tests/test_ubox_photo.py) | The `ubox-photo-{second}` identity is exact schema-4 evidence, survives metadata pruning, and blocks both the later photo and the later clip path for the same second; conflicting identities stay unclear and are never released. |
+| State and limits | Schema 4 is unchanged (the update/rollback system keeps current state). Photo and video share the camera-level activity hint and scan window; mode-switch deferral and the activity-signal limits are documented in [UBOX_ORIGINAL_PHOTOS.md](UBOX_ORIGINAL_PHOTOS.md). |
+
 ## Reference runs L1-L3
 
 | Historical checkpoint | Recorded evidence |

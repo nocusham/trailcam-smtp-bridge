@@ -283,6 +283,12 @@ async def run(args, *, monitor=None):
                         db, args, profile, devices, policy, settings, automatic_days=retention.automatic_days,
                         refresh_devices=intakes[profile.provider].refresh_now, evidence=evidence)
                 if mode == 'photo':
+                    if profile.provider == 'ubox':
+                        from trailcam_smtp_bridge.ubox_download import download_ubox_photo_one
+                        return await download_ubox_photo_one(
+                            db, args, profile, devices, policy, settings,
+                            automatic_days=retention.automatic_days,
+                            refresh_devices=intakes[profile.provider].refresh_now, evidence=evidence)
                     return await download_one(db, args, profile, devices, policy, settings,
                                               automatic_days=retention.automatic_days,
                                               evidence=evidence, **measurements)
@@ -364,7 +370,7 @@ def main(argv=None):
     parser.add_argument('--interval', type=int, default=60)
     parser.add_argument('--batch-limit', type=int, default=None,
                         help='Compatibility option (1–100). Read at most one item per camera per cycle.')
-    parser.add_argument('--download', action='store_true', help='Read DL04 originals or render UBox SD clips as JPEGs.')
+    parser.add_argument('--download', action='store_true', help='Read Ucon/UBox SD originals or render UBox SD clips as JPEGs.')
     parser.add_argument('--send', action='store_true')
     parser.add_argument('--send-alerts', action='store_true')
     parser.add_argument('--resume-login', action='append', choices=PROVIDERS, default=None,

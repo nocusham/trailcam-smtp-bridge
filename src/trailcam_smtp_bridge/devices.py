@@ -86,9 +86,11 @@ TOML_REVIEW_REMINDER = (
     'path automatically from device settings.'
 )
 UBOX_TOML_REMINDER = (
-    'Automatic UBox video-to-JPEG path is implemented; the UBox original-photo path is not. '
-    'Check [cameras.video_jpeg] and [[cameras.smtp_routes]] before enabling. An explicit wish '
-    'does not prove hardware capability, and the bridge never changes camera settings.'
+    'Automatic UBox video-to-JPEG and original-photo paths are implemented and offline-verified; '
+    'the original-photo transfer and passive photo trigger are not live-verified on the reference '
+    'devices and can wake the camera and consume battery and mobile data. Check [cameras.video_jpeg] '
+    'and [[cameras.smtp_routes]] before enabling. An explicit wish does not prove hardware '
+    'capability, and the bridge never changes camera settings.'
 )
 CHECK_MODES_WARNING = (
     'WARNING: --check-modes opens one bounded read-only relay session per listed camera; this '

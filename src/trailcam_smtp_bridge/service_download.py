@@ -98,6 +98,15 @@ def exclusive_original(db, uid, ident, stamp, sd, extra=()):
     return not any(other != ident or value != stamp for other, value in known.items())
 
 
+def is_ubox_sd_photo(meta, uid, ident, stamp, sd):
+    """True only for a verified automatic UBox SD original photo identity."""
+    return (isinstance(meta, dict) and isinstance(uid, str) and uid.startswith('ubox:')
+            and type(stamp) is int and type(sd) is int and 0 <= stamp <= 0xffffffff
+            and stamp == sd and ident == f'ubox-photo-{stamp}'
+            and meta.get('itemid') == ident and meta.get('et_utc') == stamp
+            and meta.get('type') == 4 and meta.get('source_kind') is None)
+
+
 def delivery_hold(db, row):
     """A managed download needs a later successful poll before its first submission."""
     uid, ident, stamp, raw_meta, sd = row[:5]
@@ -112,6 +121,11 @@ def delivery_hold(db, row):
             and 'clip_path' not in meta['video_derived']):
         # These events originate on SD. An adjacent SD second is a distinct
         # clip, while a second identity at the same timestamp remains unsafe.
+        known = known_captures(db, uid, sd, sd + 1)
+        return None if known == {ident: stamp} else 'ambiguous'
+    if is_ubox_sd_photo(meta, uid, ident, stamp, sd):
+        # A verified UBox SD original uses its exact second: an adjacent second is a
+        # distinct capture, while a second identity at the same second stays unsafe.
         known = known_captures(db, uid, sd, sd + 1)
         return None if known == {ident: stamp} else 'ambiguous'
     if not exclusive_original(db, uid, ident, stamp, sd):
