@@ -1,17 +1,22 @@
 """Account-scoped UBIA REST API (Ucon and UBox), shared by intake and CLI tools."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
+import sys
 from uuid import uuid4
 
 import httpx
 from trailcam_smtp_bridge.camera import ucon_protocol as protocol
+from trailcam_smtp_bridge import cloud_transport
 from trailcam_smtp_bridge.cloud_providers import (
     DEFAULT_PROVIDER,
+    ApiOriginDecision,
     DisallowedApiHostError,
+    _resolve_api_decision,
     get_provider,
+    match_regional_api_rule,
     resolve_api_origin,
 )
-from trailcam_smtp_bridge.safe_diagnostics import error_kind
+from trailcam_smtp_bridge.safe_diagnostics import UNVERIFIED_REGIONAL_API_WARNING, error_kind
 from trailcam_smtp_bridge.camera_selection import SelectionError, select_device
 
 
@@ -20,6 +25,8 @@ class ProviderSession:
     provider: str
     headers: dict[str, str]
     api_origin: str
+    origin_decision: ApiOriginDecision | None = field(default=None, repr=False, compare=False)
+    regional_transport_factory: object = field(default=None, repr=False, compare=False)
 
 
 class ApiError(Exception):
@@ -31,13 +38,78 @@ class ApiError(Exception):
         self.diagnostic_kind = diagnostic_kind
 
 
-async def post_json(client, path, headers, body, stage, *, origin=None):
-    base = protocol.ORIGIN if origin is None else origin
+def _disallowed(stage):
+    return ApiError(f'{stage}: disallowed API host', stage=stage, diagnostic_kind='disallowed_host')
+
+
+def _transport_error(stage, kind):
+    return ApiError(f'{stage}: transport failure ({kind})', stage=stage, diagnostic_kind=kind)
+
+
+def _warn_regional():
+    sys.stderr.write(UNVERIFIED_REGIONAL_API_WARNING + '\n')
+    sys.stderr.flush()
+
+
+async def _post_regional(client, path, headers, body, stage, *, origin, decision, transport_factory):
+    if (not isinstance(decision, ApiOriginDecision) or not decision.is_regional
+            or decision.provider != 'ubox' or decision.origin != origin):
+        raise _disallowed(stage)
+    logical_url = httpx.URL(origin + path)
+    host = logical_url.raw_host.decode('ascii')
     try:
-        response = await client.post(base + path, headers=headers, json=body, follow_redirects=False)
+        addresses = await cloud_transport.resolve_public_addresses_async(host, 443)
+    except cloud_transport.RegionalTargetError:
+        raise _disallowed(stage) from None
+    except cloud_transport.RegionalResolutionError as exc:
+        raise _transport_error(stage, exc.diagnostic_kind) from None
+    except TimeoutError:
+        raise _transport_error(stage, 'timeout') from None
+    except OSError:
+        raise _transport_error(stage, 'connect_error') from None
+    if not addresses:
+        raise _disallowed(stage)
+    try:
+        target = logical_url.copy_with(host=str(addresses[0]))
+    except (ValueError, TypeError, httpx.InvalidURL):
+        raise _disallowed(stage) from None
+    request_headers = {key: value for key, value in headers.items() if key.lower() != 'cookie'}
+    request_headers['Host'] = host
+    request_headers['Connection'] = 'close'
+    request = httpx.Request(
+        'POST', target, headers=request_headers, json=body,
+        extensions={'sni_hostname': host},
+    )
+    factory = transport_factory
+    if factory is None and not isinstance(getattr(client, '_transport', None), httpx.AsyncHTTPTransport):
+        _warn_regional()
+        return await client.send(request, auth=None, follow_redirects=False)
+    if factory is None:
+        factory = cloud_transport.default_regional_transport_factory
+    async with httpx.AsyncClient(
+            transport=factory(), timeout=client.timeout,
+            trust_env=False, follow_redirects=False) as regional_client:
+        _warn_regional()
+        return await regional_client.send(request, auth=None, follow_redirects=False)
+
+
+async def post_json(client, path, headers, body, stage, *, origin=None, decision=None,
+                    regional_transport_factory=None):
+    base = protocol.ORIGIN if origin is None else origin
+    if decision is not None and not isinstance(decision, ApiOriginDecision):
+        raise _disallowed(stage)
+    try:
+        if decision is not None and decision.is_regional:
+            response = await _post_regional(
+                client, path, headers, body, stage, origin=base, decision=decision,
+                transport_factory=regional_transport_factory,
+            )
+        else:
+            response = await client.post(base + path, headers=headers, json=body, follow_redirects=False)
     except httpx.HTTPError as exc:
-        raise ApiError(f'{stage}: transport failure ({error_kind(exc)})', stage=stage,
-                       diagnostic_kind=error_kind(exc)) from None
+        raise _transport_error(stage, error_kind(exc)) from None
+    except OSError as exc:
+        raise _transport_error(stage, error_kind(exc)) from None
     if response.status_code != 200:
         raise ApiError(f'{stage}: HTTP {response.status_code}', stage=stage, http_status=response.status_code)
     try:
@@ -57,10 +129,16 @@ async def post_json(client, path, headers, body, stage, *, origin=None):
     return data
 
 
-def _post_provider(client, path, headers, body, stage, *, origin):
-    if origin == protocol.ORIGIN:
-        return post_json(client, path, headers, body, stage)
-    return post_json(client, path, headers, body, stage, origin=origin)
+def _post_provider(client, path, headers, body, stage, *, origin, decision=None,
+                   regional_transport_factory=None):
+    if decision is None or not decision.is_regional:
+        if origin == protocol.ORIGIN:
+            return post_json(client, path, headers, body, stage)
+        return post_json(client, path, headers, body, stage, origin=origin)
+    return post_json(
+        client, path, headers, body, stage, origin=origin, decision=decision,
+        regional_transport_factory=regional_transport_factory,
+    )
 
 
 def _extract_session(login, fallback_uuid):
@@ -76,7 +154,8 @@ def _extract_session(login, fallback_uuid):
     return token, session_uuid
 
 
-async def open_session(client, account, password, *, provider=DEFAULT_PROVIDER) -> tuple[ProviderSession, list]:
+async def open_session(client, account, password, *, provider=DEFAULT_PROVIDER,
+                       regional_transport_factory=None) -> tuple[ProviderSession, list]:
     spec = get_provider(provider)
     app_uuid = str(uuid4())
     login = await _post_provider(
@@ -89,11 +168,21 @@ async def open_session(client, account, password, *, provider=DEFAULT_PROVIDER) 
     )
     token, session_uuid = _extract_session(login, app_uuid)
     try:
-        api_origin = resolve_api_origin(spec, login)
+        decision = _resolve_api_decision(spec, login)
     except DisallowedApiHostError:
-        raise ApiError('login: disallowed API host', stage='login', diagnostic_kind='disallowed_host') from None
-    session = ProviderSession(spec.name, spec.headers(session_uuid, token), api_origin)
-    devices = await list_devices(client, session, provider=spec.name)
+        raise _disallowed('login') from None
+    session = ProviderSession(
+        spec.name, spec.headers(session_uuid, token), decision.origin,
+        origin_decision=decision,
+        regional_transport_factory=regional_transport_factory,
+    )
+    try:
+        devices = await list_devices(client, session, provider=spec.name)
+    except ApiError as exc:
+        if (decision.is_regional and exc.stage == 'device discovery'
+                and exc.diagnostic_kind == 'disallowed_host'):
+            raise _disallowed('login') from None
+        raise
     return session, devices
 
 
@@ -103,6 +192,8 @@ async def discover_devices(client, account, password, *, provider=DEFAULT_PROVID
 
 
 async def list_devices(client, headers, *, provider=None, origin=None):
+    decision = None
+    transport_factory = None
     if isinstance(headers, ProviderSession):
         if provider is not None and headers.provider != provider:
             raise ApiError('device discovery: provider mismatch', stage='device discovery',
@@ -110,25 +201,46 @@ async def list_devices(client, headers, *, provider=None, origin=None):
         try:
             spec = get_provider(headers.provider)
         except ValueError:
-            raise ApiError('device discovery: disallowed API host', stage='device discovery',
-                           diagnostic_kind='disallowed_host') from None
+            raise _disallowed('device discovery') from None
         target_origin = headers.api_origin
-        if type(target_origin) is not str or target_origin not in spec.allowed_origins:
-            raise ApiError('device discovery: disallowed API host', stage='device discovery',
-                           diagnostic_kind='disallowed_host')
-        if origin is not None and (type(origin) is not str or origin != target_origin):
-            raise ApiError('device discovery: disallowed API host', stage='device discovery',
-                           diagnostic_kind='disallowed_host')
+        decision = headers.origin_decision
+        transport_factory = headers.regional_transport_factory
+        if type(target_origin) is not str:
+            raise _disallowed('device discovery')
+        if decision is None:
+            if target_origin not in spec.allowed_origins:
+                raise _disallowed('device discovery')
+        elif not isinstance(decision, ApiOriginDecision):
+            raise _disallowed('device discovery')
+        elif decision.provider != spec.name or decision.origin != target_origin:
+            raise _disallowed('device discovery')
+        elif decision.is_regional:
+            if spec.name != 'ubox' or decision.rule is None or not target_origin.startswith('https://'):
+                raise _disallowed('device discovery')
+            try:
+                matched = match_regional_api_rule(spec.name, target_origin[len('https://'):])
+            except DisallowedApiHostError:
+                raise _disallowed('device discovery') from None
+            if matched != decision.rule:
+                raise _disallowed('device discovery')
+        elif target_origin not in spec.allowed_origins:
+            raise _disallowed('device discovery')
         auth_headers = headers.headers
     else:
         spec = get_provider(DEFAULT_PROVIDER if provider is None else provider)
         target_origin = spec.login_origin if origin is None else origin
         auth_headers = headers
-    if type(target_origin) is not str or target_origin not in spec.allowed_origins:
-        raise ApiError('device discovery: disallowed API host', stage='device discovery',
-                       diagnostic_kind='disallowed_host')
-    return (await _post_provider(client, spec.devices_path, auth_headers, {},
-                                 'device discovery', origin=target_origin)).get('infos')
+        if type(target_origin) is not str or target_origin not in spec.allowed_origins:
+            raise _disallowed('device discovery')
+    if origin is not None and (type(origin) is not str or origin != target_origin):
+        raise _disallowed('device discovery')
+    if type(target_origin) is not str or (decision is None and target_origin not in spec.allowed_origins):
+        raise _disallowed('device discovery')
+    return (await _post_provider(
+        client, spec.devices_path, auth_headers, {}, 'device discovery',
+        origin=target_origin, decision=decision,
+        regional_transport_factory=transport_factory,
+    )).get('infos')
 
 
 async def authenticate(client, account, password, index, *, camera_uid=None):

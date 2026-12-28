@@ -16,6 +16,8 @@ from trailcam_smtp_bridge import devices as devices_mod
 from trailcam_smtp_bridge import trailcam_service
 from trailcam_smtp_bridge.camera import ucon_protocol as protocol
 from trailcam_smtp_bridge.camera_smtp import load_profiles
+from trailcam_smtp_bridge.safe_diagnostics import UNVERIFIED_REGIONAL_API_WARNING
+from tests.test_regional_api import REGIONAL_HOST, REGIONAL_ORIGIN, regional_rule, simulated_dns
 
 
 SECRET_ACCOUNT = 'private-account@example.invalid'
@@ -863,6 +865,28 @@ class DevicesCliTests(unittest.TestCase):
                         self.assertNotIn(bad_host, stderr)
                         self.assertNotIn(bad_host, stdout)
                     self.assert_no_secrets(stdout, stderr)
+
+    def test_ubox_regional_warning_keeps_toml_stdout_clean(self):
+        secrets = self.write_ubox_secrets()
+        infos = [{'device_uid': 'SYNTHETIC-REGIONAL-01', 'device_name': 'Synthetic camera'}]
+        with regional_rule(), simulated_dns():
+            code, stdout, stderr = self.run_cli(
+                ['--provider', 'ubox', '--secrets-file', str(secrets), '--toml'],
+                transport=mock_ucon_transport([
+                    ubox_login_ok(api_dn=REGIONAL_ORIGIN),
+                    devices_ok(infos),
+                ]),
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr.splitlines().count(UNVERIFIED_REGIONAL_API_WARNING), 1)
+        self.assertNotIn(UNVERIFIED_REGIONAL_API_WARNING, stdout)
+        warning_line = next(line for line in stderr.splitlines() if line.startswith('WARNING '))
+        self.assertNotIn(REGIONAL_HOST, warning_line)
+        self.assertNotIn('192.0.2.10', warning_line)
+        self.assert_no_secrets(stdout, stderr)
+        parsed = tomllib.loads(stdout)
+        self.assertEqual(parsed['cameras'][0]['uid'], 'SYNTHETIC-REGIONAL-01')
+        self.assertIs(parsed['cameras'][0]['enabled'], False)
 
     def test_cross_provider_credentials_never_leak_or_fallback(self):
         # Only UCON_* present -> --provider ubox must fail without any HTTP request.

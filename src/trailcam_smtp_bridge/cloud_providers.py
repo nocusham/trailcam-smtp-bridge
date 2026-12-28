@@ -1,6 +1,6 @@
 """Explicit UBIA cloud provider specifications (Ucon and UBox) without cross-portal fallback."""
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import ipaddress
 import re
 import unicodedata
@@ -40,6 +40,40 @@ class DisallowedApiHostError(ValueError):
 
     def __init__(self):
         super().__init__('Disallowed cloud API host')
+
+
+@dataclass(frozen=True)
+class RegionalApiRule:
+    provider: str
+    domain_family: str
+    label_count: int
+    host_pattern: str
+    excluded_hosts: frozenset[str] = frozenset()
+
+
+REGIONAL_API_RULES: frozenset[RegionalApiRule] = frozenset()
+
+_DECISION_KEY = object()
+
+
+@dataclass(frozen=True)
+class ApiOriginDecision:
+    provider: str
+    origin: str
+    rule: RegionalApiRule | None = None
+    _key: object = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self):
+        if self._key is not _DECISION_KEY:
+            raise ValueError('Invalid API origin decision')
+
+    @classmethod
+    def _create(cls, provider, origin, rule=None):
+        return cls(provider, origin, rule, _DECISION_KEY)
+
+    @property
+    def is_regional(self):
+        return self.rule is not None
 
 
 def ubox_headers(uuid: str, token: str | None = None) -> dict[str, str]:
@@ -153,10 +187,11 @@ def resolve_media_mode(provider: str, value: object = None) -> str:
     return value
 
 
-def validate_api_host(host: object, allowed_hosts: frozenset[str]) -> str:
-    """Validate a bare ASCII hostname against a fixed allowlist; fail closed on any other value."""
+def normalize_api_host(host: object) -> str:
+    """Validate one bare ASCII DNS name and normalize only its letter case."""
     if (type(host) is not str or not host or len(host) > 253
             or not host.isascii() or host != host.strip()
+            or any(ord(char) < 33 or ord(char) == 127 for char in host)
             or not _HOSTNAME_RE.fullmatch(host)):
         raise DisallowedApiHostError()
     try:
@@ -165,29 +200,70 @@ def validate_api_host(host: object, allowed_hosts: frozenset[str]) -> str:
         pass
     else:
         raise DisallowedApiHostError()
-    normalized = host.lower()
+    if all(re.fullmatch(r'(?:[0-9]+|0[xX][0-9A-Fa-f]+)', label)
+           for label in host.split('.')):
+        raise DisallowedApiHostError()
+    return host.lower()
+
+
+def validate_api_host(host: object, allowed_hosts: frozenset[str]) -> str:
+    """Validate a bare ASCII hostname against a fixed allowlist; fail closed on any other value."""
+    normalized = normalize_api_host(host)
     if normalized not in allowed_hosts:
         raise DisallowedApiHostError()
     return normalized
 
 
-def validate_api_origin(value: object, allowed_hosts: frozenset[str]) -> str:
-    """Validate an assigned HTTPS origin or bare ASCII hostname against a fixed allowlist.
-
-    Live UBox logins return `svcloc.api_dn` with an `https://` prefix (for example
-    `https://portal-uni-acc.ubiam.com`). Only exact `https://<host>` or bare `<host>`
-    values with no port, path, query, fragment, userinfo, whitespace or IP literal are
-    accepted; plaintext `http://` and all other origins fail closed.
-    """
+def normalize_api_origin(value: object) -> str:
+    """Return a canonical HTTPS origin after strict assigned-host syntax validation."""
     if type(value) is not str or not value or value != value.strip():
         raise DisallowedApiHostError()
     candidate = value[len('https://'):] if value.startswith('https://') else value
-    host = validate_api_host(candidate, allowed_hosts)
-    return f'https://{host}'
+    return f'https://{normalize_api_host(candidate)}'
+
+
+def validate_api_origin(value: object, allowed_hosts: frozenset[str]) -> str:
+    """Validate an assigned HTTPS origin or bare ASCII hostname against a fixed allowlist."""
+    origin = normalize_api_origin(value)
+    if origin[len('https://'):] not in allowed_hosts:
+        raise DisallowedApiHostError()
+    return origin
+
+
+def match_regional_api_rule(provider: str, host: object, *, rules=None):
+    """Match all family labels, the exact label count, exclusions and the full host pattern."""
+    normalized = normalize_api_host(host)
+    active_rules = REGIONAL_API_RULES if rules is None else rules
+    for rule in active_rules:
+        try:
+            if (not isinstance(rule, RegionalApiRule) or rule.provider != provider
+                    or type(rule.label_count) is not int
+                    or type(rule.host_pattern) is not str
+                    or not isinstance(rule.excluded_hosts, frozenset)):
+                continue
+            family = normalize_api_host(rule.domain_family)
+            excluded_hosts = frozenset(normalize_api_host(value) for value in rule.excluded_hosts)
+            if excluded_hosts != rule.excluded_hosts:
+                continue
+        except (DisallowedApiHostError, TypeError, ValueError):
+            continue
+        labels = normalized.split('.')
+        family_labels = family.split('.')
+        if (rule.label_count != len(labels) or len(labels) <= len(family_labels)
+                or labels[-len(family_labels):] != family_labels
+                or normalized in excluded_hosts):
+            continue
+        try:
+            matched = re.fullmatch(rule.host_pattern, normalized, flags=re.ASCII)
+        except (re.error, TypeError):
+            continue
+        if matched is not None:
+            return rule
+    return None
 
 
 def resolve_api_origin(provider: CloudProvider, login_data: Mapping[str, object]) -> str:
-    """Return a validated HTTPS API origin for post-login calls without cross-portal fallback."""
+    """Return an exact validated HTTPS API origin without regional approval."""
     if not provider.allows_assigned_host:
         return provider.login_origin
     if 'svcloc' not in login_data:
@@ -198,6 +274,24 @@ def resolve_api_origin(provider: CloudProvider, login_data: Mapping[str, object]
     if 'api_dn' not in svcloc:
         return provider.login_origin
     return validate_api_origin(svcloc['api_dn'], provider.allowed_api_hosts)
+
+
+def _resolve_api_decision(provider: CloudProvider, login_data: Mapping[str, object]) -> ApiOriginDecision:
+    if not provider.allows_assigned_host or 'svcloc' not in login_data:
+        return ApiOriginDecision._create(provider.name, provider.login_origin)
+    svcloc = login_data['svcloc']
+    if not isinstance(svcloc, dict):
+        raise DisallowedApiHostError()
+    if 'api_dn' not in svcloc:
+        return ApiOriginDecision._create(provider.name, provider.login_origin)
+    origin = normalize_api_origin(svcloc['api_dn'])
+    host = origin[len('https://'):]
+    if host in provider.allowed_api_hosts:
+        return ApiOriginDecision._create(provider.name, origin)
+    rule = match_regional_api_rule(provider.name, host)
+    if rule is None:
+        raise DisallowedApiHostError()
+    return ApiOriginDecision._create(provider.name, origin, rule)
 
 
 def _valid_raw_uid(uid: object) -> str:

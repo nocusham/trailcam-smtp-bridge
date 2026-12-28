@@ -72,6 +72,10 @@ Trage nur die benötigten [Zugangsdaten](CONFIGURATION.md#zugangsdaten) ein. Sto
 
 `devices` meldet sich an und liest ausschließlich die Geräteliste aus der Cloud. Der Befehl braucht weder TOML-Datei noch Warteschlange, öffnet keine Relay-Verbindung, weckt keine Kamera und versendet keine E-Mails. `--tz` bestimmt die Zeitzone für die Anzeige der letzten Aktivität. Ergänze einen der Befehle um `--toml`, um private `[[cameras]]`-Blöcke mit `enabled = false` zu erhalten. Prüfe vor dem Aktivieren UID, Alias, Kamerazeitzone und Routen mit Platzhaltern. Halte die gesamte Ausgabe einschließlich der erzeugten TOML-Blöcke privat.
 
+Diese Version aktiviert keine zusätzliche regionale UBox-API-Domainfamilie; akzeptiert werden weiterhin nur die vorhandenen exakt verifizierten Hosts. Die implementierte sitzungsgebundene Richtlinie bleibt failsicher gesperrt, solange Nachweise zur Namensraumkontrolle und zum API-Zweck fehlen. Ungültige, fremde oder nicht öffentliche Zuweisungen werden vor einer authentifizierten Geräteanfrage abgelehnt, ohne Ausweichziel oder Login-Umgehung.
+
+Eine künftig gesondert geprüfte Aktivierung würde vor jedem regionalen Gerätelisten-POST einschließlich Refreshs `WARNING provider=ubox category=unverified_regional_api_host verification=domain_only` auf `stderr` ausgeben. Diese feste Warnung bedeutet nur eine Prüfung der Domainrichtlinie, keine unabhängige Verifizierung des Hosts und kein Versprechen regionaler oder Hardware-Unterstützung. Sie erscheint niemals auf stdout; die `--toml`-Ausgabe bleibt daher sauber. Das optionale lokale Dienstprotokoll zeichnet nur diese feste Warnung auf, jedoch keine Ziele, Adressen, Zugangsdaten oder Sitzungsdaten.
+
 Die auskommentierte zweite Route zeigt, wie du ein weiteres Postfach oder ein [Bildportal eines Drittanbieters](CONFIGURATION.md#bildportale-von-drittanbietern) einbindest. Ersetze den Beispielserver und die Adressen und trage das Passwort unter `SMTP_PORTAL_PASSWORD` in `config/.env` ein.
 
 ## Debian und Proxmox LXC

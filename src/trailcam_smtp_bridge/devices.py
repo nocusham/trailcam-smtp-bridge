@@ -8,6 +8,7 @@ import re
 import sys
 import time
 import unicodedata
+from contextlib import redirect_stderr
 from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -401,8 +402,9 @@ async def run(args, *, out=None, err=None, now=None, discover=None, interactive=
         )
         return 1
     try:
-        devices = await (fetch_devices(account, password, provider=spec.name) if discover is None
-                         else discover(account, password))
+        with redirect_stderr(err):
+            devices = await (fetch_devices(account, password, provider=spec.name) if discover is None
+                             else discover(account, password))
         current = int(time.time()) if now is None else now
         records = parse_devices(devices, now=current)
     except ApiError as exc:

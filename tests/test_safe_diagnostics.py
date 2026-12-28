@@ -6,11 +6,24 @@ from unittest.mock import patch
 
 import httpx
 
-from trailcam_smtp_bridge.safe_diagnostics import cloud_fields, error_fields, error_kind
+from trailcam_smtp_bridge.safe_diagnostics import (
+    UNVERIFIED_REGIONAL_API_WARNING,
+    cloud_fields,
+    error_fields,
+    error_kind,
+)
 from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure, smtp_failure_fields, transmit
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_regional_warning_is_fixed_and_sanitized(self):
+        self.assertEqual(
+            UNVERIFIED_REGIONAL_API_WARNING,
+            'WARNING provider=ubox category=unverified_regional_api_host verification=domain_only',
+        )
+        for marker in ('example.invalid', '192.0.2.', 'token', 'account', 'device_uid'):
+            self.assertNotIn(marker, UNVERIFIED_REGIONAL_API_WARNING)
+
     def test_http_and_api_numeric_fields(self):
         self.assertEqual(cloud_fields(SimpleNamespace(stage='cloud event list', http_status=503)),
                          'stage=cloud_event_list category=http_status http_status=503')

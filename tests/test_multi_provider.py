@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 import tomllib
 import unittest
-from contextlib import closing, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -20,6 +20,8 @@ import httpx
 
 from deploy import config_compatibility, schema_compatibility, state_backup
 from tests.test_video_jpeg import _base_frame, _encode_mp4, _fast_codec, _with_blob
+from tests.test_regional_api import REGIONAL_HOST, REGIONAL_ORIGIN, regional_rule, simulated_dns
+from trailcam_smtp_bridge.safe_diagnostics import UNVERIFIED_REGIONAL_API_WARNING
 from trailcam_smtp_bridge import (
     automatic_receipts,
     camera_smtp,
@@ -935,6 +937,103 @@ class MultiProviderSessionAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(caught.exception.diagnostic_kind, 'disallowed_host')
                     self.assertIn('provider mismatch', str(caught.exception))
         self.assertEqual(requests, [])
+
+    async def test_regional_session_warns_on_schedule_and_refresh_now(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            if request.url.path == UBOX_LOGIN_PATH:
+                return httpx.Response(200, json={
+                    'code': 0,
+                    'data': {
+                        'Token': 'tok-ubox-regional',
+                        'uuid': 'sess-regional',
+                        'svcloc': {'api_dn': REGIONAL_ORIGIN},
+                    },
+                })
+            if request.url.path == UBOX_DEVICES_PATH:
+                return httpx.Response(200, json={
+                    'code': 0,
+                    'data': {'infos': [{
+                        'device_uid': SHARED_UID,
+                        'dynamic_info': {'online_state': 2, 'latest_active_utc': BASE_NOW},
+                    }]},
+                })
+            raise AssertionError('unexpected request path')
+
+        warning = io.StringIO()
+        with closing(sqlite3.connect(':memory:')) as db, regional_rule(), simulated_dns(), \
+                redirect_stderr(warning):
+            queue_schema.initialize(db)
+            init_intake(db, [UBOX_KEY], BASE_NOW)
+            init_telemetry(db)
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler),
+                                         follow_redirects=True, trust_env=False) as client:
+                intake = Intake(
+                    db, [UBOX_KEY], provider='ubox',
+                    discover=lambda: cloud_api.open_session(
+                        client, 'b@example.invalid', 'pw', provider='ubox'),
+                    refresh_devices=lambda sess: cloud_api.list_devices(client, sess, provider='ubox'),
+                    on_devices=lambda devs, now, _: record_snapshot(db, UBOX_KEY, devs[0], now),
+                    api_error=cloud_api.ApiError,
+                    query=None,
+                    store=None,
+                    emit=lambda _: None,
+                )
+                self.assertEqual(await intake.cycle(BASE_NOW + 10), 'ok')
+                self.assertEqual(await intake.cycle(BASE_NOW + 10 + REFRESH_SECONDS), 'ok')
+                with patch('time.time', return_value=BASE_NOW + 20):
+                    self.assertEqual(len(await intake.refresh_now()), 1)
+        self.assertEqual([request.url.path for request in requests], [
+            UBOX_LOGIN_PATH, UBOX_DEVICES_PATH, UBOX_DEVICES_PATH, UBOX_DEVICES_PATH,
+        ])
+        for request in requests[1:]:
+            self.assertEqual(request.url.host, '192.0.2.10')
+            self.assertEqual(request.headers['Host'], REGIONAL_HOST)
+            self.assertEqual(request.extensions['sni_hostname'], REGIONAL_HOST)
+            self.assertEqual(request.headers['X-Ubia-Auth-UserToken'], 'tok-ubox-regional')
+        self.assertEqual(warning.getvalue().splitlines(), [UNVERIFIED_REGIONAL_API_WARNING] * 3)
+
+    async def test_regional_ubox_and_ucon_with_shared_uid_stay_isolated(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            if request.url.path == UBOX_LOGIN_PATH:
+                return httpx.Response(200, json={'code': 0, 'data': {
+                    'Token': 'tok-ubox-regional', 'uuid': 'sess-ubox',
+                    'svcloc': {'api_dn': REGIONAL_ORIGIN},
+                }})
+            if request.url.path == '/api/v3/login':
+                return httpx.Response(200, json={'code': 0, 'data': {
+                    'Token': 'tok-ucon-fixed', 'uuid': 'sess-ucon',
+                    'svcloc': {'api_dn': REGIONAL_ORIGIN},
+                }})
+            return httpx.Response(200, json={'code': 0, 'data': {
+                'infos': [{'device_uid': SHARED_UID}],
+            }})
+
+        warning = io.StringIO()
+        with regional_rule(), simulated_dns(), redirect_stderr(warning):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                ubox, _ = await cloud_api.open_session(
+                    client, 'b@example.invalid', 'pw', provider='ubox')
+                ucon, _ = await cloud_api.open_session(
+                    client, 'a@example.invalid', 'pw', provider='ucon')
+                await cloud_api.list_devices(client, ucon, provider='ucon')
+                await cloud_api.list_devices(client, ubox, provider='ubox')
+        self.assertEqual(ucon.api_origin, UCON_ORIGIN)
+        self.assertEqual(ubox.api_origin, REGIONAL_ORIGIN)
+        self.assertEqual([request.headers.get('X-Ubia-Auth-UserToken') for request in requests], [
+            None, 'tok-ubox-regional', None, 'tok-ucon-fixed', 'tok-ucon-fixed',
+            'tok-ubox-regional',
+        ])
+        self.assertEqual(str(requests[3].url), UCON_ORIGIN + '/api/v2/user/device_list')
+        self.assertEqual(str(requests[4].url), UCON_ORIGIN + '/api/v2/user/device_list')
+        self.assertEqual(requests[5].url.host, '192.0.2.10')
+        self.assertEqual(requests[5].headers['Host'], REGIONAL_HOST)
+        self.assertEqual(warning.getvalue().splitlines(), [UNVERIFIED_REGIONAL_API_WARNING] * 2)
 
     def test_numeric_online_state_validation_in_telemetry(self):
         with closing(sqlite3.connect(':memory:')) as db:
