@@ -82,7 +82,7 @@ Stop the worker first. Keep command output, exports, filenames and identifiers p
 
 ### Camera discovery
 
-Use [`devices --provider ucon` or `devices --provider ubox`](INSTALLATION.md#account-camera-discovery) for cloud-only discovery. `--toml` prints disabled profiles.
+Use [`devices --provider ucon` or `devices --provider ubox`](INSTALLATION.md#account-camera-discovery) for cloud-only discovery. `--toml` prints disabled profiles. The optional [`--check-modes`](INSTALLATION.md#optional-read-only-camera-inspection) flag additionally inspects each camera read-only over one bounded serial session; it can wake cameras and consume battery and mobile data, so stop the worker and close the provider app first. Reachable results survive per-camera failures, a technical partial failure exits non-zero with a sanitized `stderr` summary, and `--toml` stdout stays parseable. Sessions only start while a conservative 120-second per-session bound fits into the remaining 30-minute deadline; an operator interrupt is honored at phase boundaries, at the reader's send boundary before the inventory request and immediately before the regular output, exits 130 after cleanup and outputs no regular results. Keep all output private.
 
 ### Historical delivery
 

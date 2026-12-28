@@ -285,17 +285,18 @@ class MediaEvidenceTests(unittest.TestCase):
                 table = devices.format_table(records, provider='ucon', timezone='UTC')
                 first_row = next(line for line in table.splitlines() if 'SYNTHETIC-A' in line)
                 second_row = next(line for line in table.splitlines() if 'SYNTHETIC-B' in line)
-                self.assertEqual(first_row.split()[-3:], ['confirmed', 'unknown', 'video'])
-                self.assertEqual(second_row.split()[-3:], ['unknown', 'confirmed', 'photo'])
+                self.assertEqual(first_row.split()[-3:], ['yes', 'unknown', 'video'])
+                self.assertEqual(second_row.split()[-3:], ['unknown', 'yes', 'photo'])
                 rendered = devices.format_toml(records, provider='ucon')
                 parsed = tomllib.loads(rendered)
                 self.assertTrue(all('media_mode' not in camera for camera in parsed['cameras']))
                 self.assertTrue(all(camera['enabled'] is False for camera in parsed['cameras']))
+                self.assertNotIn('Recommended media_mode', rendered)
                 blocks = rendered.split('[[cameras]]')[1:]
                 by_uid = {block.split('uid = "', 1)[1].split('"', 1)[0]: block for block in blocks}
-                self.assertIn('Photo capability: confirmed; video capability: unknown; current mode: video.',
+                self.assertIn('Photo capability: yes; video capability: unknown; current mode: video.',
                               by_uid['SYNTHETIC-A'])
-                self.assertIn('Photo capability: unknown; video capability: confirmed; current mode: photo.',
+                self.assertIn('Photo capability: unknown; video capability: yes; current mode: photo.',
                               by_uid['SYNTHETIC-B'])
 
 

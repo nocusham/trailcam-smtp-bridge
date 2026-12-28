@@ -137,10 +137,18 @@ class ClipTransfer:
 
 
 class UBoxReader:
-    """Construct without network I/O. Always close in a finally block."""
+    """Construct without network I/O. Always close in a finally block.
+
+    An optional abort_requested callback is checked at the inventory send
+    boundary; a pending operator abort raises KeyboardInterrupt so it is never
+    converted into an ordinary camera error. Cleanup and logout still run.
+    """
 
     def __init__(self, uid: str, password: str, *, relay: p4p_relay.RelayEndpoint,
-                 alternatives: tuple[p4p_relay.RelayEndpoint, ...] = ()):
+                 alternatives: tuple[p4p_relay.RelayEndpoint, ...] = (),
+                 abort_requested=None):
+        if abort_requested is not None and not callable(abort_requested):
+            raise CameraError(Stage.OPEN, Reason.INVALID)
         from kcp.extension import KCP
         self._protocol = KCP
         self._peers = p4p_relay.normalize_endpoints(relay, alternatives)
@@ -155,6 +163,7 @@ class UBoxReader:
         self.evidence = UBoxSessionEvidence()
         self.capture_mode = CaptureMode.UNKNOWN
         self._mode_seen = False
+        self._abort_requested = abort_requested
 
     def _send(self, packet):
         self._udp.settimeout(0.1)
@@ -289,6 +298,8 @@ class UBoxReader:
         self._batch(dl04_sd.STOP_LIVE)
         self._settle(0.03)
         self.evidence.phase = 'listing'
+        if self._abort_requested is not None and self._abort_requested():
+            raise KeyboardInterrupt
         self._batch(request, dl04_sd.SETTINGS)
         deadline = monotonic() + 20
         drain = None
@@ -349,6 +360,7 @@ class UBoxReader:
 
     def close(self) -> None:
         self._password = b''
+        self._abort_requested = None
         self.inventory = ()
         self._window = self._kcp = None
         self._outgoing.clear()

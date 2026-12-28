@@ -126,6 +126,8 @@ Only an integrity-checked independent original photo or a complete verified clip
 
 Both readers' existing read-only access-reply mode observations are retained. Unknown, incomplete, conflicting and stale mode reports do not select another processing path. Evidence is kept separately per camera for the current worker run. A restart starts at `unknown` unless a future separately reviewed source provides durable provenance; this change adds no database or schema state. Detection adds no login, API, relay, SD or probe request and never wakes a camera.
 
+The optional [`devices --check-modes`](INSTALLATION.md#optional-read-only-camera-inspection) inspection can inform your choice outside the worker: it observes the current capture mode read-only and prints `PHOTO`/`VIDEO` as `yes`/`no`/`unknown`, the output labels for the internal `confirmed`/`excluded`/`unknown` states. In this version it obtains no media evidence, so both capabilities stay `unknown` and no recommendation is generated. Generated TOML adds a commented `media_mode` recommendation only when capability evidence is unambiguous (exactly one capability confirmed and the other excluded) and the path matrix above shows an implemented path for that provider. The provider, account type or current mode alone never select a mode, ambiguous or missing evidence leaves both options commented, and an explicit operator wish is never reinterpreted.
+
 The following synthetic example shows two cameras in the same Ucon account; it is not a device discovery or hardware approval:
 
 | Camera | Photo capability | Video capability | Current mode | Requested processing | Executable bridge path |

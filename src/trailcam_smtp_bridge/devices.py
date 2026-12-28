@@ -1,22 +1,44 @@
-"""List Ucon or UBox account cameras and stable UIDs for initial setup; no relay or SMTP."""
+"""List Ucon or UBox account cameras and stable UIDs for initial setup.
+
+Passive by default: one cloud login and the authenticated device list only; no
+relay, no camera wake and no SMTP. With --check-modes, optionally inspect each
+listed camera read-only over one bounded serial relay session, which can wake
+cameras and consume battery and mobile data; it never changes settings,
+requests media or writes to any queue.
+"""
 import argparse
 import asyncio
+import contextlib
 import datetime as dt
+import io
 import json
 import logging
 import re
 import sys
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from trailcam_smtp_bridge.camera_smtp import named_zone
 from trailcam_smtp_bridge.camera_telemetry import device_info, flag, integer
-from trailcam_smtp_bridge.cloud_providers import DEFAULT_PROVIDER, PROVIDERS, get_provider
+from trailcam_smtp_bridge.cloud_providers import (
+    DEFAULT_PROVIDER,
+    MEDIA_MODE_PHOTO,
+    MEDIA_MODE_VIDEO_JPEG,
+    PROVIDERS,
+    get_provider,
+)
 from trailcam_smtp_bridge.local_credentials import CredentialError
-from trailcam_smtp_bridge.media_evidence import CAPABILITY_STATES, CAPTURE_MODES, UNKNOWN
+from trailcam_smtp_bridge.media_evidence import (
+    CAPABILITY_STATES,
+    CAPTURE_MODES,
+    CONFIRMED,
+    EXCLUDED,
+    UNKNOWN,
+)
 from trailcam_smtp_bridge.mail_subject import DEFAULT_TIMEZONE
 from trailcam_smtp_bridge.safe_diagnostics import cloud_fields, error_fields
 
@@ -68,6 +90,33 @@ UBOX_TOML_REMINDER = (
     'Check [cameras.video_jpeg] and [[cameras.smtp_routes]] before enabling. An explicit wish '
     'does not prove hardware capability, and the bridge never changes camera settings.'
 )
+CHECK_MODES_WARNING = (
+    'WARNING: --check-modes opens one bounded read-only relay session per listed camera; this '
+    'can wake cameras and consume battery and mobile data. Stop any running worker and close '
+    'the {label} app first (strictly one active client per {label} account). No settings are '
+    'changed, no media is downloaded and no queue is written. This command has no worker '
+    'database and cannot check or clear worker state; stop the worker yourself.'
+)
+INSPECTION_LIMIT_NOTE = (
+    'Inspection note: CAPTURE_MODE is a fresh read-only observation of the current setting. '
+    'PHOTO and VIDEO reflect only separately validated capability evidence and stay unknown '
+    'without it; SD rows, companion images, empty cards and read errors prove neither a '
+    'capability nor its absence.'
+)
+INSPECTION_CLOSE_NOTE = (
+    'Note: DL04 sessions closed their local socket; the remote release remains unconfirmed '
+    '(known protocol limit).'
+)
+INSPECTION_INTERRUPTED = (
+    'Devices stopped: interrupted during camera inspection; cleanup was attempted and the '
+    'local close state may be unconfirmed. No regular results were output.'
+)
+_CAPABILITY_LABELS = {CONFIRMED: 'yes', EXCLUDED: 'no', UNKNOWN: 'unknown'}
+
+
+def capability_label(state):
+    """Map internal evidence states to output labels only at this boundary."""
+    return _CAPABILITY_LABELS.get(state, UNKNOWN)
 
 
 class DeviceListError(ValueError):
@@ -219,7 +268,7 @@ def format_battery(record):
     return value
 
 
-def format_table(records, *, timezone=DEFAULT_TIMEZONE, provider=DEFAULT_PROVIDER):
+def format_table(records, *, timezone=DEFAULT_TIMEZONE, provider=DEFAULT_PROVIDER, inspected=False):
     label = get_provider(provider).display_name
     lines = [f'{label} account cameras ({len(records)} found; tz={timezone}):']
     if not records:
@@ -235,8 +284,8 @@ def format_table(records, *, timezone=DEFAULT_TIMEZONE, provider=DEFAULT_PROVIDE
                 format_battery(record),
                 str(record.signal) if record.signal is not None else '-',
                 format_timestamp(record.latest_active_utc, timezone),
-                record.photo_capability,
-                record.video_capability,
+                capability_label(record.photo_capability),
+                capability_label(record.video_capability),
                 record.capture_mode,
             )
             for record in records
@@ -249,6 +298,8 @@ def format_table(records, *, timezone=DEFAULT_TIMEZONE, provider=DEFAULT_PROVIDE
             lines.append('  '.join(row[col].ljust(widths[col]) if col < len(row) - 1 else row[col]
                                    for col in range(len(row))))
     lines.extend(('', single_client_reminder(provider), PRIVACY_REMINDER))
+    if inspected:
+        lines.append(INSPECTION_LIMIT_NOTE)
     if records:
         lines.append('Tip: Pass --toml to print schema-4 [[cameras]] templates with enabled = false.')
     return '\n'.join(lines) + '\n'
@@ -256,6 +307,30 @@ def format_table(records, *, timezone=DEFAULT_TIMEZONE, provider=DEFAULT_PROVIDE
 
 def _toml_string(value):
     return json.dumps(value, ensure_ascii=False)
+
+
+def _recommend_media_mode(record, provider):
+    """Recommend only unambiguous capability evidence with an implemented bridge path.
+
+    The candidate uses the generated profile shape (native reader, default camera
+    zone, disabled); the shared #99 path logic decides availability. Current
+    capture mode, provider and account type never select a mode automatically.
+    """
+    from trailcam_smtp_bridge.media_paths import download_path
+
+    if record.photo_capability == CONFIRMED and record.video_capability == EXCLUDED:
+        mode = MEDIA_MODE_PHOTO
+    elif record.video_capability == CONFIRMED and record.photo_capability == EXCLUDED:
+        mode = MEDIA_MODE_VIDEO_JPEG
+    else:
+        return None
+    candidate = SimpleNamespace(
+        provider=provider, reader='native', camera_timezone=DEFAULT_TIMEZONE,
+        enabled=False, selected=lambda: [],
+    )
+    if not download_path(candidate, mode).available:
+        return None
+    return mode
 
 
 def format_toml(records, *, provider=DEFAULT_PROVIDER):
@@ -266,12 +341,14 @@ def format_toml(records, *, provider=DEFAULT_PROVIDER):
     aliases = unique_aliases(records)
     blocks = []
     for record, alias in zip(records, aliases):
+        recommendation = _recommend_media_mode(record, spec.name)
         header_lines = [
             '[[cameras]]',
             f'# {spec.display_name} device name: {record.display_name}',
         ]
         header_lines.extend((
-            f'# Photo capability: {record.photo_capability}; video capability: {record.video_capability}; '
+            f'# Photo capability: {capability_label(record.photo_capability)}; '
+            f'video capability: {capability_label(record.video_capability)}; '
             f'current mode: {record.capture_mode}.',
             '# Capability and mode are unknown unless separately evidenced for this camera.',
         ))
@@ -279,6 +356,9 @@ def format_toml(records, *, provider=DEFAULT_PROVIDER):
             *header_lines,
             f'name = {_toml_string(alias)}',
             f'provider = {_toml_string(spec.name)}',
+            *([f'# Recommended media_mode: {_toml_string(recommendation)} '
+               '(unambiguous capability evidence with an implemented bridge path; verify before enabling).']
+              if recommendation else []),
             '# media_mode = "photo"',
             '# media_mode = "video_jpeg"',
             f'uid = {_toml_string(record.uid)}',
@@ -324,12 +404,14 @@ def format_toml(records, *, provider=DEFAULT_PROVIDER):
     return '\n\n'.join(blocks) + '\n'
 
 
-def toml_notices(count, *, provider=DEFAULT_PROVIDER):
+def toml_notices(count, *, provider=DEFAULT_PROVIDER, inspected=False):
     spec = get_provider(provider)
     lines = []
     if count == 0:
         lines.append(f'No cameras found in this {spec.display_name} account.')
     lines.extend((single_client_reminder(provider), PRIVACY_REMINDER))
+    if inspected:
+        lines.append(INSPECTION_LIMIT_NOTE)
     if count > 0:
         lines.append(TOML_REVIEW_REMINDER)
         if spec.name == 'ubox':
@@ -391,8 +473,23 @@ async def fetch_devices(account, password, *, provider=DEFAULT_PROVIDER, transpo
         return devices
 
 
+def _inspection_summary(outcomes):
+    """Sanitized partial-failure summary using running numbers and fixed labels only."""
+    parts = []
+    for outcome in outcomes:
+        if outcome.status == 'failed':
+            parts.append(f'camera #{outcome.index} failed ({outcome.error})')
+        elif outcome.status == 'deferred':
+            parts.append(f'camera #{outcome.index} not inspected ({outcome.error})')
+    if not parts:
+        return ''
+    return ('Devices finished with partial results: ' + '; '.join(parts)
+            + '. Results for reached cameras are included; resolve the cause and rerun.')
+
+
 async def run(args, *, out=None, err=None, now=None, discover=None, interactive=None,
-              regional_transport_factory=None, regional_resolver=None):
+              regional_transport_factory=None, regional_resolver=None,
+              wall_time=None, monotonic_clock=None, sleep=None):
     from trailcam_smtp_bridge.cloud_api import ApiError, regional_diagnostics
 
     out = sys.stdout if out is None else out
@@ -447,13 +544,66 @@ async def run(args, *, out=None, err=None, now=None, discover=None, interactive=
     except Exception as exc:
         err.write(f'Devices stopped: {error_fields(exc)}.\n')
         return 1
+    outcomes = ()
+    if getattr(args, 'check_modes', False) and records:
+        from trailcam_smtp_bridge import device_inspection
+        from trailcam_smtp_bridge.media_evidence import MediaEvidence
+
+        err.write(CHECK_MODES_WARNING.format(label=spec.display_name) + '\n')
+        identities = tuple(
+            device_inspection.CameraIdentity.create(spec.name, record.uid) for record in records
+        )
+        evidence = MediaEvidence()
+        wall = wall_time if wall_time is not None else time.time
+        sink = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+                outcomes = await device_inspection.run_inspection(
+                    identities, devices, evidence, provider=spec.name, now_utc=wall,
+                    clock=monotonic_clock if monotonic_clock is not None else time.monotonic,
+                    sleep=sleep if sleep is not None else asyncio.sleep,
+                )
+        except KeyboardInterrupt:
+            err.write(INSPECTION_INTERRUPTED + '\n')
+            return 130
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None and hasattr(task, 'uncancel'):
+                task.uncancel()
+            err.write(INSPECTION_INTERRUPTED + '\n')
+            return 130
+        except Exception as exc:
+            err.write(f'Devices stopped during camera inspection: {error_fields(exc)}.\n')
+            return 1
+        output_now = int(wall())
+        records = tuple(
+            replace(
+                record,
+                photo_capability=snapshot.photo,
+                video_capability=snapshot.video,
+                capture_mode=snapshot.capture_mode,
+            )
+            for record, identity in zip(records, identities)
+            for snapshot in (evidence.snapshot(identity, output_now),)
+        )
+    if outcomes and device_inspection.default_abort_requested():
+        err.write(INSPECTION_INTERRUPTED + '\n')
+        return 130
     if args.toml:
         content = format_toml(records, provider=spec.name)
         if content:
             out.write(content)
-        err.write(toml_notices(len(records), provider=spec.name))
+        err.write(toml_notices(len(records), provider=spec.name, inspected=bool(outcomes)))
     else:
-        out.write(format_table(records, timezone=args.tz, provider=spec.name))
+        out.write(format_table(records, timezone=args.tz, provider=spec.name,
+                               inspected=bool(outcomes)))
+    if outcomes:
+        if any(outcome.close_unconfirmed for outcome in outcomes):
+            err.write(INSPECTION_CLOSE_NOTE + '\n')
+        summary = _inspection_summary(outcomes)
+        if summary:
+            err.write(summary + '\n')
+            return 1
     return 0
 
 
@@ -461,7 +611,10 @@ def build_parser():
     parser = argparse.ArgumentParser(
         description=__doc__,
         allow_abbrev=False,
-        epilog='Stop any running worker and close the matching provider app (Ucon or UBox) before running; keep output private.',
+        epilog=('Stop any running worker and close the matching provider app (Ucon or UBox) before '
+                'running; keep output private. --check-modes additionally opens one read-only relay '
+                'session per camera, which can wake cameras and consume battery and mobile data; it '
+                'never changes settings or downloads media.'),
     )
     parser.add_argument(
         '--provider', choices=PROVIDERS, default=DEFAULT_PROVIDER,
@@ -478,6 +631,14 @@ def build_parser():
     parser.add_argument(
         '--tz', default=DEFAULT_TIMEZONE,
         help='IANA time zone for last_active display (default: Europe/Berlin)',
+    )
+    parser.add_argument(
+        '--check-modes', action='store_true',
+        help=('Inspect each listed camera read-only over one bounded relay session; this can wake '
+              'cameras and consume battery and mobile data, so stop the worker and close the '
+              'provider app first (one active client per account). Reads the current capture mode '
+              'and one narrow SD inventory window; never changes settings, downloads media or '
+              'writes to the queue. Without this flag, discovery stays cloud-only and passive.'),
     )
     return parser
 
