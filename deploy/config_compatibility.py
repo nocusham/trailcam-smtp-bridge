@@ -14,10 +14,13 @@ def check_config(config, secrets):
     from trailcam_smtp_bridge.cloud_providers import get_provider
     from trailcam_smtp_bridge.health_alerts import load_alerts
     from trailcam_smtp_bridge.local_credentials import read_secret_values
+    from trailcam_smtp_bridge.media_paths import require_download_paths
     from trailcam_smtp_bridge.smtp_transport import require_secure_authentication
 
     # The shared parser also validates optional image_footer settings on disabled profiles.
-    profiles = [profile for profile in load_profiles(config) if profile.enabled]
+    configured = load_profiles(config)
+    require_download_paths(configured)
+    profiles = [profile for profile in configured if profile.enabled]
     if not profiles:
         raise ValueError('No enabled cameras')
     alerts = load_alerts(config)
@@ -46,8 +49,12 @@ def main():
     if os.geteuid() == 0:
         parser.error('Configuration check must not run as root')
     from trailcam_smtp_bridge.safe_diagnostics import DownloadMigrationError
+    from trailcam_smtp_bridge.media_paths import MissingDownloadPathError
     try:
         result = check_config(args.config, args.secrets)
+    except MissingDownloadPathError as exc:
+        print(f'Configuration check failed ({exc}).', file=sys.stderr)
+        return 1
     except DownloadMigrationError:
         print(DownloadMigrationError.guidance, file=sys.stderr)
         return 1

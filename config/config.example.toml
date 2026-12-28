@@ -72,11 +72,11 @@ password_env = "SMTP_PASSWORD"
 mode = "single"
 limit = 3
 
-# Example 2: Ucon dual-route archive + image portal (disabled template)
+# Example 2: same-account Ucon camera with a disabled, not-yet-implemented video wish
 [[cameras]]
 name = "ucon-camera-2"
 provider = "ucon"
-media_mode = "photo"
+media_mode = "video_jpeg"
 uid = "REPLACE_WITH_SECOND_UCON_UID"
 enabled = false
 inactivity_warning = true
@@ -233,24 +233,34 @@ image_footer = { enabled = true }
 #
 # [[cameras]] (every block is validated, including enabled = false):
 # - name: globally unique alias, 1-64 ASCII chars [A-Za-z0-9_-].
-# - provider: mandatory "ucon" or "ubox" (no silent default).
-#   Use "ucon" for Ucon DL04 photo cameras (requires UCON_ACCOUNT/UCON_PASSWORD).
-#   Use "ubox" for UBox cameras (requires UBOX_ACCOUNT/UBOX_PASSWORD when enabled).
-#   UBox checks device activity every cycle. With --download the worker reads
-#   a due SD clip and renders a JPEG using system FFmpeg and [cameras.video_jpeg].
-# - media_mode: optional automatic processing path, validated together with
-#   provider before any cloud, relay or SMTP access. "ucon" allows "photo"
-#   (default when the field is omitted): cloud photo events, unique SD
-#   assignment, native original. "ubox" allows "video_jpeg" (default when
-#   omitted): passive activity hint, due SD clip, JPEG after session end.
-#   Any other value or provider combination is rejected, even for disabled
-#   cameras and offline checks. Verify the camera setting before enabling:
-#   the bridge selects the processing path from this configuration, never
-#   changes camera settings and does not wake the camera to detect the mode.
-#   During a scheduled photo download the native DL04 reader can read the
-#   capture mode and warn if the camera is set to video (see [cameras.download]).
-#   New configurations with an explicit media_mode need a program version
-#   that knows this field; configurations without it work unchanged.
+# - provider: mandatory "ucon" or "ubox" (no silent default). It determines
+#   account, login, session, API, transport and the canonical camera key, never
+#   a camera's photo or video capability. Ucon uses UCON_ACCOUNT/UCON_PASSWORD;
+#   UBox uses UBOX_ACCOUNT/UBOX_PASSWORD when enabled. Cameras in one account
+#   can have different abilities and different currently observed modes.
+# - media_mode: optional explicit processing wish, exactly "photo" or
+#   "video_jpeg" for either provider, including disabled and offline profiles.
+#   An explicit wish does not confirm hardware capability. A missing field stays
+#   undetermined: legacy profiles use only actually due, previously supported
+#   work (Ucon cloud photo event to native original; UBox passive activity to
+#   verified clip and JPEG). There is no provider default and no automatic
+#   choice between contradictory possibilities.
+#   Executable automatic paths are currently Ucon "photo" and UBox
+#   "video_jpeg". Ucon "video_jpeg" and UBox "photo" are valid wishes but have
+#   no implemented bridge path. For an enabled profile the bridge reports
+#   path_not_implemented before intake, cursor or relay access, isolates that
+#   camera and continues other profiles and already verified local deliveries.
+#   Disabled profiles may retain either wish. Empty values, other spellings,
+#   "auto", wrong types and misplaced fields remain errors.
+#   Synthetic two-camera example for one account: camera 1 has confirmed photo
+#   capability, currently observes video mode, requests "photo" and has a working
+#   path; camera 2 has confirmed video capability, unknown photo capability,
+#   currently observes photo mode, requests Ucon "video_jpeg" and has no path.
+#   These illustrations are not device discoveries or hardware approval.
+#   Read-only mode observations are temporary and never erase confirmed
+#   capabilities. Only an integrity-checked original photo or complete verified
+#   clip confirms the corresponding ability for that canonical camera key.
+#   `devices --toml` comments out both choices and keeps enabled = false.
 # - uid: stable raw device UID from `devices`; unique per (provider, uid).
 #   The same raw UID is allowed under ucon and ubox with distinct name aliases.
 # - enabled: boolean (default true); disabled templates stay validated on load.
@@ -259,7 +269,7 @@ image_footer = { enabled = true }
 # - inactivity_days: integer 1-365 (default 7).
 #
 # [cameras.download]:
-# - reader: "native" required for enabled Ucon DL04 and UBox cameras.
+# - reader: "native" required for enabled automatic download profiles.
 # - camera_timezone: valid IANA time zone name matching the camera clock.
 # - batch_limit: optional integer 1-100 overriding global [download].batch_limit.
 #

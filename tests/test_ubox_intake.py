@@ -10,6 +10,7 @@ from contextlib import closing, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from ipaddress import IPv4Address
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from trailcam_smtp_bridge import cloud_api, route_state, trailcam_service, ubox_download as intake
@@ -20,6 +21,7 @@ from trailcam_smtp_bridge.cloud_intake import init_intake
 from trailcam_smtp_bridge.download_retry import RetryPolicy
 from trailcam_smtp_bridge.event_queue import open_queue
 from trailcam_smtp_bridge.health_alerts import AlertSettings, due_notices
+from trailcam_smtp_bridge.media_evidence import CONFIRMED, UNKNOWN, MediaEvidence
 from trailcam_smtp_bridge.media_retention import cleanup, parse_retention
 from trailcam_smtp_bridge.queue_download import batch_lock, store_download
 from trailcam_smtp_bridge.safe_diagnostics import DownloadMigrationError, VideoDecodeError
@@ -131,6 +133,47 @@ class ActivityTests(unittest.TestCase):
         for table in ('events', 'event_routes', 'downloads', 'smtp_route_bindings'):
             self.assertEqual(self.db.execute(f'SELECT count(*) FROM {table}').fetchone(), (0,))
         self.assertEqual(self.db.execute('SELECT count(*) FROM download_attempts').fetchone(), (1,))
+
+
+class EvidenceWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_verified_clip_updates_real_reader_evidence_without_rendering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            queue = root / 'queue.sqlite3'
+            config = _private_file(root / 'config.toml', CONFIG)
+            profile = load_profiles(config)[1]
+            evidence = MediaEvidence()
+            clock = Clock()
+            peer = ClipRelay(clock)
+            peer.pages = [page(1, video(T).key)]
+            args = SimpleNamespace(queue_db=str(queue), output_dir=root / 'media')
+            with closing(open_queue(queue)) as db:
+                init_intake(db, [UCON_KEY, UBOX_KEY], T - 60)
+                with db:
+                    db.execute('UPDATE ubox_intake SET pending_active_utc=? WHERE camera_uid=?',
+                               (T + 10, UBOX_KEY))
+                with (
+                    patch('time.time', return_value=T + 120),
+                    patch.object(intake.p4p_relay, 'discover_relay_endpoints',
+                                 new=AsyncMock(return_value=(FIRST, SECOND))),
+                    patch.object(ubox_relay, 'socket', return_value=peer),
+                    patch.object(ubox_relay, 'monotonic', clock),
+                    patch.object(IPv4Address, 'is_global', True),
+                    patch.object(intake, '_store_clip', new=Mock()) as store,
+                ):
+                    result = await intake.download_ubox_one(
+                        db, args, profile, [{'device_uid': 'other'}, device(T - 60)],
+                        RetryPolicy(), AlertSettings(), evidence=evidence,
+                    )
+            self.assertEqual(result, 0)
+            store.assert_called_once()
+            snapshot = evidence.snapshot(profile, T + 120)
+            self.assertEqual((snapshot.photo, snapshot.video, snapshot.capture_mode),
+                             (UNKNOWN, CONFIRMED, 'video'))
+            self.assertEqual(snapshot.video_source, 'ubox_verified_clip')
+            restarted = MediaEvidence().snapshot(profile, T + 120)
+            self.assertEqual((restarted.photo, restarted.video, restarted.capture_mode),
+                             (UNKNOWN, UNKNOWN, UNKNOWN))
 
 
 @unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg required for video delivery')

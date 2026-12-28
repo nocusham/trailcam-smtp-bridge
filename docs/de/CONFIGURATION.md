@@ -67,7 +67,7 @@ Unter `[retention]` gilt standardmäßig `enabled = true`. Die Bereinigung von B
 
 ## Kameraprofile
 
-Beginne mit [`devices --toml`](INSTALLATION.md#kameras-und-uids-ermitteln). Setze in jedem `[[cameras]]`-Block ausdrücklich `name`, `provider`, `uid` und `enabled`. Auch bei deaktivierten Profilen sind nur `provider = "ucon"` und `provider = "ubox"` zulässig. Der Alias muss eindeutig sein (1–64 ASCII-Buchstaben, Ziffern, `_` oder `-`). Die UID muss je Anbieter eindeutig sein. Ohne Angabe gilt `enabled = true`. Der Dienst benötigt mindestens eine aktive Kamera. Das optionale `media_mode` wählt den automatischen Verarbeitungspfad; siehe [Automatischer Medienmodus](#automatischer-medienmodus).
+Beginne mit [`devices --toml`](INSTALLATION.md#kameras-und-uids-ermitteln). Setze in jedem `[[cameras]]`-Block ausdrücklich `name`, `provider`, `uid` und `enabled`. Auch bei deaktivierten Profilen sind nur `provider = "ucon"` und `provider = "ubox"` zulässig. Der Alias muss eindeutig sein (1–64 ASCII-Buchstaben, Ziffern, `_` oder `-`). Die UID muss je Anbieter eindeutig sein. Ohne Angabe gilt `enabled = true`. Der Dienst benötigt mindestens eine aktive Kamera. Das optionale `media_mode` nennt die gewünschte automatische Verarbeitung, getrennt von Kamerafähigkeit und Pfadverfügbarkeit; siehe [Automatischer Medienmodus](#automatischer-medienmodus).
 
 Dieses Beispiel bleibt deaktiviert, bis du die Platzhalter ersetzt, die Uhr geprüft und die Kamera aktiviert hast. Bearbeite bestehende Tabellen direkt.
 
@@ -100,20 +100,42 @@ Jede aktive Kamera braucht unter `[cameras.download]` den Eintrag `reader = "nat
 
 ### Automatischer Medienmodus
 
-`media_mode` legt fest, wie der automatische Dienst aus einer Aufnahme ein Bild für den Versand erzeugt. Das Feld ist optional und wird zusammen mit `provider` vor jedem Cloud-, Relay- oder SMTP-Zugriff validiert, auch bei deaktivierten Kameras und Offline-Prüfungen:
+`media_mode` bezeichnet die **gewünschte Verarbeitung**, nicht die Hardwarefähigkeit. Für beide Provider sind ausschließlich `photo` und `video_jpeg` zulässig, auch bei deaktivierten Profilen und Offline-Prüfungen. Leere Werte, umschließende Leerzeichen, andere Schreibweisen, `auto`, unbekannte Modi, Zahlen, boolesche Werte, Listen und Tabellen sind ungültig. Auch ein falsch platziertes Feld (etwa in `[cameras.download]`, `[cameras.video_jpeg]` oder einer Route) wird abgelehnt.
 
-| `provider` | Zulässiges `media_mode` (Vorgabe bei fehlendem Feld) | Automatischer Pfad |
+Konfigurationssyntax und ausführbarer Transport sind getrennt:
+
+| Provider | `media_mode = "photo"` | `media_mode = "video_jpeg"` |
 | --- | --- | --- |
-| `ucon` | `photo` | Cloud-Fotoereignis, eindeutige SD-Zuordnung, natives Original |
-| `ubox` | `video_jpeg` | Passiver Aktivitätshinweis, fälliger SD-Clip, JPEG nach Sitzungsende |
+| `ucon` | Implementiert: Cloud-Fotoereignis, eindeutige SD-Zuordnung, natives Original | Gültiger Wunsch, aber kein implementierter Bridge-Pfad; passiver Auslöser und dauerhafte Fortschrittsverwaltung bleiben offen |
+| `ubox` | Gültiger Wunsch, aber kein implementierter Bridge-Pfad; eigenständige Fotoauswahl, Originalübertragung und Fortschritt bleiben offen | Implementiert: passiver Aktivitätshinweis, vollständig verifizierter SD-Clip, JPEG nach Sitzungsende |
 
-Dies sind die einzigen unterstützten Paare. `ucon` mit `video_jpeg` und `ubox` mit `photo` werden als nicht unterstützte Kombination abgelehnt. Leere Werte, umschließende Leerzeichen, andere Schreibweisen, `auto`, unbekannte Modi, Zahlen, boolesche Werte, Listen und Tabellen werden als ungültig abgelehnt; auch ein falsch platziertes `media_mode` (etwa in `[cameras.download]`, `[cameras.video_jpeg]` oder einer Route) wird abgelehnt. Nur ein fehlendes Feld aktiviert die Vorgabe.
+Bei einem aktivierten Profil ohne implementierten Pfad meldet der Worker `reason=path_not_implemented`, bevor Intake, Cursor oder Relay dieser Kamera zugreifen. Es entstehen keine unzustellbaren Aufträge und kein Cursorfortschritt für dieses Profil. Andere Profile laufen weiter, und bereits lokal verifizierte Medien können weiterhin zugestellt werden. Der Lauf meldet einen Fehler. Deaktivierte Profile dürfen jeden gültigen Wunsch enthalten. Die Offline-Konfigurationsprüfung weist ein aktiviertes Profil mit explizitem Wunsch ohne ausführbaren Pfad zurück.
 
-Bestehende Konfigurationen ohne das Feld funktionieren unverändert weiter und behalten die Anbieter-Vorgabe. Neue Konfigurationen mit explizitem `media_mode` benötigen eine Programmversion, die dieses Feld kennt; ältere Versionen weisen es als unbekannte Kameraoption zurück.
+Ein fehlendes Feld bleibt unbestimmt; es gibt keine Provider-Vorgabe. Bestehende Profile behalten ihr bisheriges Verhalten nur über tatsächlich fällige, bereits unterstützte Arbeit: Ein Ucon-Cloud-Fotoereignis kann die vorhandene Originalplanung nutzen, und fällige UBox-Aktivität den verifizierten Clip-Ablauf. Leerlaufzyklen wählen keinen Modus und wecken keine Kamera. Falls jemals mehrere widersprüchliche Kandidaten vorliegen, verweigert die Bridge die mehrdeutige Auswahl, statt stillschweigend eine zu treffen. Ein expliziter Wunsch wird nie überschrieben, und unbekannte Fähigkeit allein blockiert keinen bewährten Pfad.
 
-Der Modus wählt nur den automatischen Verarbeitungspfad. `provider` bestimmt weiterhin Konto, Portal, Sitzung, Telemetrie und Kameraidentität, und `media_mode` fügt keinen Bestandteil zu Queue-, Routen-, Empfänger- oder Ereignisschlüsseln hinzu. Gespeicherte Aufträge behalten daher ihre Identität, wenn du die explizite Vorgabe ergänzt. `[cameras.video_jpeg]` enthält nur Renderparameter; das Vorhandensein dieser Tabelle wählt niemals einen Modus. `[cameras.download].reader`, das SMTP-Routenfeld `mode`, `mail_language`, Zeitregeln und Footer bleiben unabhängig. Der manuelle `video-jpeg`-Betrieb, `history` und lokale Werkzeuge behalten ihre bisherige Funktion; der automatische Modus ist kein zusätzlicher Filter für manuelle Eingaben oder bestehende Zustellungen.
+#### Kameranachweise und Verarbeitung sind vier verschiedene Sachverhalte
 
-Die Bridge wählt den Verarbeitungspfad anhand der Konfiguration. Sie ändert keine Kameraeinstellungen und weckt die Kamera nicht zur Moduserkennung. Bei einem ohnehin fälligen Fotoabruf kann der native DL04-Leser den Aufnahmemodus auslesen und bei Videomodus warnen. Prüfe vor dem Setzen von `enabled = true`, dass `media_mode` zur Kamerakonfiguration passt. Ucon-Video und UBox-Originalfotos werden noch nicht unterstützt: Passive Auslösung, eindeutige Identität und dauerhafte Fortschrittsverwaltung für diese Pfade bleiben offene Entwicklungspunkte.
+| Sachverhalt | Bedeutung und Quelle |
+| --- | --- |
+| Konto und Verbindung | `provider` bestimmt Anmeldung, Sitzung, API, Transporte und den kanonischen Kameraschlüssel `{provider}:{raw_uid}`. Dieselbe rohe UID bleibt unter Ucon und UBox vollständig getrennt. |
+| Aufnahmefähigkeiten | Foto und Video werden je kanonischem Kameraschlüssel unabhängig als `confirmed`, `excluded` oder `unknown` geführt. Keine Vererbung über Konto, Modell, Marke, Firmware, Alias oder Listenposition. |
+| Aktueller Aufnahmemodus | Zeitlich begrenzte schreibgeschützte Beobachtung wie `photo`, `video` oder `unknown`. Ein Moduswechsel löscht keine bestätigte Fähigkeit. |
+| Verarbeitung durch die Bridge | `media_mode` nennt den gewünschten Weg. Der ausführbare Pfad benötigt zusätzlich die passende Ereignisquelle, einen sicheren Leser, Queue, Provider-Sitzung und Refresh. |
+
+Nur ein integritätsgeprüftes eigenständiges Originalfoto oder ein vollständig verifizierter Clip aus einem ohnehin fälligen Abruf bestätigt die entsprechende Fähigkeit genau für diese Kamera. Die Bestätigung erfolgt erst nach den bestehenden Integritätsprüfungen. Ein gelisteter SD-Kandidat, fehlender Eintrag, fehlgeschlagener Abruf, nicht implementierter Leser, manueller Import, SMTP-Beleg, gerendertes JPEG oder Video-Begleitbild reicht nicht. Kein gegenwärtiges Cloud- oder Relay-Feld ist für einen ausdrücklichen Fähigkeitsausschluss freigegeben; fehlende Informationen bleiben daher `unknown` und werden nicht als `excluded` interpretiert.
+
+Die vorhandenen schreibgeschützten Modusbeobachtungen aus den Access-Antworten beider Reader bleiben erhalten. Unbekannte, unvollständige, widersprüchliche und veraltete Modusmeldungen wählen keinen anderen Verarbeitungspfad. Nachweise werden je Kamera getrennt für den aktuellen Worker-Lauf gehalten. Ein Neustart beginnt bei `unknown`, solange nicht eine spätere gesondert geprüfte Quelle eine dauerhafte Herkunft belegt; diese Änderung ergänzt keinen Datenbank- oder Schema-Zustand. Die Erkennung löst keine zusätzliche Anmeldung, API-, Relay-, SD- oder Probeabfrage aus und weckt niemals eine Kamera.
+
+Das folgende synthetische Beispiel zeigt zwei Kameras desselben Ucon-Kontos; es ist weder eine Geräteermittlung noch eine Hardwarefreigabe:
+
+| Kamera | Fotofähigkeit | Videofähigkeit | Aktueller Modus | Gewünschte Verarbeitung | Ausführbarer Bridge-Pfad |
+| --- | --- | --- | --- | --- | --- |
+| A | `confirmed` | `unknown` | `video` | `photo` | Vorhanden: natives Ucon-Original |
+| B | `unknown` | `confirmed` | `photo` | `video_jpeg` | Fehlt: meldet `path_not_implemented` |
+
+`provider` bestimmt weiterhin Konto, Portal, Sitzung, Telemetrie und Kameraidentität. `media_mode` fügt keinen Bestandteil zu Queue-, Routen-, Empfänger- oder Ereignisschlüsseln hinzu; gespeicherte Identitäten bleiben unverändert. `[cameras.video_jpeg]` enthält nur Renderparameter und wählt niemals einen Modus. `[cameras.download].reader`, das SMTP-Routenfeld `mode`, `mail_language`, Zeitregeln und Footer bleiben unabhängig. Manuelles `video-jpeg`, `history` und lokale Werkzeuge behalten ihre Funktion; die automatische Verarbeitung filtert manuelle Eingaben oder bestehende Zustellungen nicht zusätzlich.
+
+Die Bridge ändert niemals Kameraeinstellungen und weckt keine Kamera zur Moduserkennung. Bei einem ohnehin geplanten nativen Abruf kann jeder Reader den aktuellen Modus melden, ohne bestätigte Fähigkeiten zu ändern oder ein anderes Medium auszuwählen.
 
 ### Ucon-Fotos
 

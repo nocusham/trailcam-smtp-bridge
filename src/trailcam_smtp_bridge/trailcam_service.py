@@ -32,6 +32,13 @@ from trailcam_smtp_bridge.health_alerts import (
     smtp_sender,
 )
 from trailcam_smtp_bridge.maintenance_guard import MaintenanceBlocked, require_startable
+from trailcam_smtp_bridge.media_evidence import EXCLUDED, MediaEvidence, select_evidence_device
+from trailcam_smtp_bridge.media_paths import (
+    assess_download_path,
+    format_path_error,
+    legacy_download_mode,
+    missing_download_paths,
+)
 from trailcam_smtp_bridge.media_retention import (
     capture_cutoff,
     cleanup,
@@ -48,14 +55,13 @@ from trailcam_smtp_bridge.smtp_pacing import Pacer, parse_interval
 
 
 async def download_one(db, args, profile, devices, policy, settings, *, automatic_days=90,
-                       meter=None, directory=None):
-    from trailcam_smtp_bridge.camera_selection import relay_credentials, select_device
+                       meter=None, directory=None, evidence=None):
+    from trailcam_smtp_bridge.camera_selection import relay_credentials
 
     if profile.provider != 'ucon':
         raise ValueError('The DL04 reader requires a Ucon camera')
     now = int(time.time())
     key = profile.queue_key
-    raw_uid = profile.uid
     active = [r.route_name for r in profile.selected()]
     threshold = settings.threshold('camera')
     sync_download_health(db, key, now, threshold, active=active)
@@ -65,7 +71,7 @@ async def download_one(db, args, profile, devices, policy, settings, *, automati
         print(f'Camera {profile.name}: no due originals; no relay.')
         return 0
     begin, _, ids = plan
-    device = select_device(devices, uid=raw_uid)
+    device = select_evidence_device(profile, devices)
     relay_credentials(device)  # Reject missing credentials before reserving a retry.
     started = time.monotonic()
     reserve(db, key, ids, int(time.time()), policy, active=active)
@@ -80,7 +86,7 @@ async def download_one(db, args, profile, devices, policy, settings, *, automati
 
         ident, = ids
         return await download_pending(db, args, profile, device, ident, begin, failed,
-                                      meter=meter, directory=directory)
+                                      meter=meter, directory=directory, evidence=evidence)
     finally:
         # The relay context has exited, even on timeout or another exception.
         # Never replay identifiers or exception text.
@@ -121,6 +127,12 @@ async def run(args, *, monitor=None):
     if not profiles:
         raise ValueError('No enabled cameras')
     warn_plaintext(profiles)
+    blocked = missing_download_paths(profiles)
+    blocked_keys = {profile.queue_key for profile, _ in blocked}
+    download_profiles = [p for p in profiles if p.queue_key not in blocked_keys]
+    evidence = MediaEvidence()
+    for profile, path in blocked:
+        print(format_path_error(profile, path))
     settings = load_alerts(args.config)
     with args.config.open('rb') as source:
         raw = tomllib.load(source)
@@ -130,8 +142,8 @@ async def run(args, *, monitor=None):
     if args.cleanup and not retention.enabled:
         raise ValueError('--cleanup conflicts with legacy retention.enabled=false')
     cleanup_enabled = retention.enabled and (args.send or args.cleanup)
-    active_providers = tuple(prov for prov in PROVIDERS if any(p.provider == prov for p in profiles))
-    by_provider = {prov: [p for p in profiles if p.provider == prov] for prov in active_providers}
+    active_providers = tuple(prov for prov in PROVIDERS if any(p.provider == prov for p in download_profiles))
+    by_provider = {prov: [p for p in download_profiles if p.provider == prov] for prov in active_providers}
     with batch_lock(args.queue_db, create=True), ExitStack() as stack:
         require_startable(args.config, args.queue_db)
         db = stack.enter_context(closing(open_queue(args.queue_db)))
@@ -139,7 +151,8 @@ async def run(args, *, monitor=None):
         check_bindings(db, configured)
         warn_paused(db, configured, retention.automatic_days, int(time.time()))
         routes = {p.queue_key: p.selected() for p in profiles}
-        init_intake(db, [p.queue_key for p in profiles], int(time.time()))
+        if download_profiles:
+            init_intake(db, [p.queue_key for p in download_profiles], int(time.time()))
         init_telemetry(db)
         init_retry(db)
         for prov in dict.fromkeys(args.resume_login or ()):
@@ -151,12 +164,12 @@ async def run(args, *, monitor=None):
             group = by_provider[prov]
             group_keys = {p.queue_key for p in group}
             def on_devices(devices, now, covered):
-                selected = {device['device_uid']: device for device in devices}
                 for stale_key in group_keys:
                     observations.pop(stale_key, None)
                 for p in group:
-                    device = selected.get(p.uid)
-                    if device is None:
+                    try:
+                        device = select_evidence_device(p, devices)
+                    except ValueError:
                         continue
                     observations[p.queue_key] = camera_observation(device, now)
                     photo = None
@@ -243,18 +256,37 @@ async def run(args, *, monitor=None):
                 )
 
             async def download(profile, devices):
-                if profile.media_mode == 'video_jpeg':
+                now = int(time.time())
+                mode = profile.media_mode
+                if mode is None:
+                    mode = legacy_download_mode(
+                        db, profile, now, automatic_days=retention.automatic_days,
+                    )
+                    if mode is None:
+                        print(f'Camera {profile.name}: no due supported download; no relay.')
+                        return 0
+                path = assess_download_path(db, profile, mode, intakes[profile.provider])
+                if not path.available:
+                    print(format_path_error(profile, path))
+                    return 1
+                medium = 'photo' if mode == 'photo' else 'video'
+                if evidence.capability(profile, medium, now) == EXCLUDED:
+                    print(f'Camera {profile.name}: capability excluded; requested={mode}; no download.')
+                    return 1
+                if mode == 'video_jpeg':
                     from trailcam_smtp_bridge.ubox_download import download_ubox_one
                     return await download_ubox_one(
                         db, args, profile, devices, policy, settings, automatic_days=retention.automatic_days,
-                        refresh_devices=intakes['ubox'].refresh_now)
-                if profile.media_mode == 'photo':
+                        refresh_devices=intakes[profile.provider].refresh_now, evidence=evidence)
+                if mode == 'photo':
                     return await download_one(db, args, profile, devices, policy, settings,
-                                              automatic_days=retention.automatic_days, **measurements)
+                                              automatic_days=retention.automatic_days,
+                                              evidence=evidence, **measurements)
                 raise ValueError('Unsupported camera media mode')
 
             measurements = monitor.measurements() if monitor is not None else {}
-            cycle = failed = 0
+            cycle = 0
+            failed = int(bool(blocked))
             next_cleanup = 0
             next_history_cleanup = 0
             while args.loop or cycle < args.cycles:
@@ -282,13 +314,17 @@ async def run(args, *, monitor=None):
                         failed += 1
                     next_cleanup = time.monotonic() + 3600
                 download_enabled = args.download and (monitor is None or monitor.allow_download())
+                if download_enabled:
+                    for profile, path in blocked:
+                        print(format_path_error(profile, path))
                 failed += await run_provider_cycle(
-                    profiles,
+                    download_profiles,
                     clouds={prov: (lambda p=prov: intakes[p].cycle(int(time.time()))) for prov in active_providers},
                     devices=lambda prov: intakes[prov].session[1],
                     relay_keys=lambda prov: intakes[prov].ready_uids,
                     download=download,
                     deliver=deliver, alerts=alarms, download_enabled=download_enabled,
+                    delivery_profiles=profiles,
                 )
                 if monitor is not None:
                     monitor.end_cycle(db, cycle, failed)

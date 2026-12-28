@@ -55,7 +55,7 @@ async def run_cycle(profiles, *, cloud, devices, download, deliver, alerts,
 
 
 async def run_provider_cycle(profiles, *, clouds, devices, download, deliver, alerts,
-                             download_enabled, relay_keys=None, emit=print):
+                             download_enabled, relay_keys=None, delivery_profiles=None, emit=print):
     """Gate downloads on each provider independently, then dispatch alarms and images."""
     active_providers = tuple(prov for prov in PROVIDERS if any(p.provider == prov for p in profiles))
     statuses = {}
@@ -97,7 +97,7 @@ async def run_provider_cycle(profiles, *, clouds, devices, download, deliver, al
         emit(f'Alarm dispatch stopped; stage=alarm_dispatch {error_fields(exc)}.')
         failed = True
     try:
-        failed |= bool(deliver(profiles))
+        failed |= bool(deliver(profiles if delivery_profiles is None else delivery_profiles))
     except sqlite3.Error:
         raise
     except Exception as exc:

@@ -15,7 +15,6 @@ MEDIA_MODE_PHOTO = 'photo'
 MEDIA_MODE_VIDEO_JPEG = 'video_jpeg'
 MEDIA_MODES = (MEDIA_MODE_PHOTO, MEDIA_MODE_VIDEO_JPEG)
 INVALID_MEDIA_MODE_MESSAGE = 'Invalid camera media mode'
-UNSUPPORTED_MEDIA_MODE_MESSAGE = 'Unsupported camera media mode for provider'
 
 UBOX_LOGIN_ORIGIN = 'https://portal-uni.ubianet.com'
 UBOX_LOGIN_PATH = '/api/pub/account/login/v3'
@@ -112,7 +111,6 @@ class CloudProvider:
     devices_path: str
     allowed_api_hosts: frozenset[str]
     allows_assigned_host: bool
-    default_media_mode: str
     headers_builder: Callable[[str, str | None], dict[str, str]]
     login_body_builder: Callable[[str, str], dict[str, object]]
 
@@ -137,7 +135,6 @@ UCON_PROVIDER = CloudProvider(
     devices_path=ucon_protocol.DEVICES,
     allowed_api_hosts=frozenset(('portal-uni-acc.ubiam.com',)),
     allows_assigned_host=False,
-    default_media_mode=MEDIA_MODE_PHOTO,
     headers_builder=ucon_protocol.headers,
     login_body_builder=ucon_protocol.login_body,
 )
@@ -152,7 +149,6 @@ UBOX_PROVIDER = CloudProvider(
     devices_path=UBOX_DEVICES_PATH,
     allowed_api_hosts=UBOX_ALLOWED_API_HOSTS,
     allows_assigned_host=True,
-    default_media_mode=MEDIA_MODE_VIDEO_JPEG,
     headers_builder=ubox_headers,
     login_body_builder=ubox_login_body,
 )
@@ -175,21 +171,18 @@ def is_exact_api_origin(value: object) -> bool:
     )
 
 
-def resolve_media_mode(provider: str, value: object = None) -> str:
-    """Resolve the automatic media mode shared by config parsing and template output.
+def resolve_media_mode(provider: str, value: object = None) -> str | None:
+    """Validate an explicit processing wish without inferring hardware capability.
 
-    A missing value selects the provider default, which is currently also the only
-    supported explicit value per provider. Any other type, spelling or unknown mode
-    is invalid; a known mode the provider does not support yet is an unsupported
-    combination. Both failures raise fixed messages without echoing input values.
+    A missing value remains undetermined for the legacy due-work workflow. Both
+    documented wishes are syntactically valid for either provider; executable path
+    availability is assessed separately before dispatch.
     """
-    spec = get_provider(provider)
+    get_provider(provider)
     if value is None:
-        return spec.default_media_mode
+        return None
     if type(value) is not str or value not in MEDIA_MODES:
         raise ValueError(INVALID_MEDIA_MODE_MESSAGE)
-    if value != spec.default_media_mode:
-        raise ValueError(UNSUPPORTED_MEDIA_MODE_MESSAGE)
     return value
 
 

@@ -1171,6 +1171,23 @@ The offline review found two directories with this program and revision. Only on
 
 The successful run verifies automatic RAW capture and cloud polling around the worker on an idle queue. It cannot verify event visibility, automatic receipt creation during a live poll, delivery, alarms or sustained operation. Those remain separate step 9 questions.
 
+## Per-camera photo and video evidence (2026-12-28)
+
+The #85 change was developed from merged #98 baseline [`7a895ddd2b526a1b7c972c42e361635faa054a25`](https://github.com/nocusham/trailcam-smtp-bridge/commit/7a895ddd2b526a1b7c972c42e361635faa054a25) on Linux x86-64 with CPython 3.12.14 and the unchanged pinned runtime dependencies. All inputs were synthetic, with isolated readers, mocked or blocked external boundaries and temporary schema-4 SQLite queues. No credentials, live account, camera, regional endpoint or SMTP service was used.
+
+| Check | Result | Limit |
+| --- | ---: | --- |
+| Focused application modules, including `tests.test_media_evidence` | 264 tests, 13 skips | All skips require unavailable system FFmpeg. |
+| Full active application discovery | 1,063 tests, 14 skips | All skips require unavailable system FFmpeg; no other skip category occurred. |
+| Separate archived research discovery | 25 tests, 0 skips | Archived synthetic research suite only. |
+| Relative Markdown targets and local anchors | 1,076 checks in 42 files, 0 failures | Local targets and anchors, not external availability. |
+
+The tests cover two cameras per provider in one account with opposite observations, reversed device order, identical raw UIDs across providers, independent photo/video confirmation in both orders, and unknown, conflicting and stale mode reports. Real worker entry points verify that an enabled explicit wish without a path creates no intake row changes or new jobs, does not log in when no usable profile remains, and does not prevent another profile or already verified local delivery from continuing across restart. The UBox dispatch receives the refresh bound to its own provider intake. Legacy profiles are exercised with and without due work.
+
+The native integration confirms photo only after the existing original storage and validation path. A separate UBox integration uses the real synthetic relay through complete block coverage, MD5 and MP4 validation, then isolates only JPEG rendering so it runs without FFmpeg. Common evaluation-point cases for unimplemented Ucon video and UBox original-photo transports are explicitly synthetic and establish no transport or hardware support. Companion images, bad checksums, incomplete data, missing metadata, empty inventories, unavailable cameras and idle activity produce no positive capability evidence. A fresh evidence object after restart remains unknown.
+
+This is offline software evidence only. It grants no additional hardware, regional API or production approval. Automatic UBox original photos, Ucon video retrieval and the provider-independent #85.6a SD photo selection remain separate follow-up work. #98 remains merged with an empty regional production rule register.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/trailcam-smtp-bridge/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/trailcam-smtp-bridge/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/trailcam-smtp-bridge/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/trailcam-smtp-bridge/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

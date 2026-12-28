@@ -14,10 +14,9 @@ from zoneinfo import ZoneInfo
 
 from trailcam_smtp_bridge.camera_smtp import named_zone
 from trailcam_smtp_bridge.camera_telemetry import device_info, flag, integer
-from trailcam_smtp_bridge.cloud_providers import (
-    DEFAULT_PROVIDER, PROVIDERS, get_provider, resolve_media_mode,
-)
+from trailcam_smtp_bridge.cloud_providers import DEFAULT_PROVIDER, PROVIDERS, get_provider
 from trailcam_smtp_bridge.local_credentials import CredentialError
+from trailcam_smtp_bridge.media_evidence import CAPABILITY_STATES, CAPTURE_MODES, UNKNOWN
 from trailcam_smtp_bridge.mail_subject import DEFAULT_TIMEZONE
 from trailcam_smtp_bridge.safe_diagnostics import cloud_fields, error_fields
 
@@ -58,14 +57,16 @@ PRIVACY_REMINDER = (
 )
 TOML_REVIEW_REMINDER = (
     'Review aliases, camera_timezone, media_mode and [[cameras.smtp_routes]] placeholders '
-    'before setting enabled = true. Verify the camera setting before enabling. '
-    'The bridge does not change it or select the processing path automatically from device settings.'
+    'before setting enabled = true. Verify the camera setting before enabling. Both media_mode '
+    'values are commented suggestions, not capability evidence. Uncomment at most one explicit '
+    'processing wish. Missing values use only due legacy work; unavailable paths are reported '
+    'without changing camera capability. The bridge does not change it or select the processing '
+    'path automatically from device settings.'
 )
 UBOX_TOML_REMINDER = (
-    'Automatic UBox video-to-JPEG is supported. Before setting enabled = true, check the alias, '
-    'camera_timezone, media_mode, [cameras.video_jpeg] and [[cameras.smtp_routes]]. '
-    'Verify the camera setting before enabling. The bridge does not change it or select the '
-    'processing path automatically from device settings.'
+    'Automatic UBox video-to-JPEG path is implemented; the UBox original-photo path is not. '
+    'Check [cameras.video_jpeg] and [[cameras.smtp_routes]] before enabling. An explicit wish '
+    'does not prove hardware capability, and the bridge never changes camera settings.'
 )
 
 
@@ -92,6 +93,15 @@ class DeviceRecord:
     charging: int | None = None
     low_power: int | None = None
     latest_active_utc: int | None = None
+    photo_capability: str = UNKNOWN
+    video_capability: str = UNKNOWN
+    capture_mode: str = UNKNOWN
+
+    def __post_init__(self):
+        if (self.photo_capability not in CAPABILITY_STATES
+                or self.video_capability not in CAPABILITY_STATES
+                or self.capture_mode not in CAPTURE_MODES):
+            raise ValueError('Invalid device media evidence')
 
 
 def _is_forbidden_char(char):
@@ -215,7 +225,8 @@ def format_table(records, *, timezone=DEFAULT_TIMEZONE, provider=DEFAULT_PROVIDE
     if not records:
         lines.append(f'No cameras found in this {label} account.')
     else:
-        headers = ('NAME', 'UID', 'ONLINE', 'BATTERY', 'SIGNAL', 'LAST_ACTIVE')
+        headers = ('NAME', 'UID', 'ONLINE', 'BATTERY', 'SIGNAL', 'LAST_ACTIVE',
+                   'PHOTO', 'VIDEO', 'CAPTURE_MODE')
         rows = [
             (
                 record.display_name,
@@ -224,6 +235,9 @@ def format_table(records, *, timezone=DEFAULT_TIMEZONE, provider=DEFAULT_PROVIDE
                 format_battery(record),
                 str(record.signal) if record.signal is not None else '-',
                 format_timestamp(record.latest_active_utc, timezone),
+                record.photo_capability,
+                record.video_capability,
+                record.capture_mode,
             )
             for record in records
         ]
@@ -256,13 +270,17 @@ def format_toml(records, *, provider=DEFAULT_PROVIDER):
             '[[cameras]]',
             f'# {spec.display_name} device name: {record.display_name}',
         ]
-        if spec.name == 'ubox':
-            header_lines.append('# ' + UBOX_TOML_REMINDER)
+        header_lines.extend((
+            f'# Photo capability: {record.photo_capability}; video capability: {record.video_capability}; '
+            f'current mode: {record.capture_mode}.',
+            '# Capability and mode are unknown unless separately evidenced for this camera.',
+        ))
         blocks.append('\n'.join((
             *header_lines,
             f'name = {_toml_string(alias)}',
             f'provider = {_toml_string(spec.name)}',
-            f'media_mode = {_toml_string(resolve_media_mode(spec.name))}',
+            '# media_mode = "photo"',
+            '# media_mode = "video_jpeg"',
             f'uid = {_toml_string(record.uid)}',
             'enabled = false',
             '',

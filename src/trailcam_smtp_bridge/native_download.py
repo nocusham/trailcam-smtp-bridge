@@ -1,5 +1,6 @@
 """One DL04 original from the service's already authorized Ucon device snapshot."""
 import os
+import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -17,7 +18,8 @@ from .smtp_retry import table_exists
 
 
 async def read_native(profile, device, stamp: int, others: list[int], claimed: set[int], *,
-                      meter: Meter | None = None, directory: DirectoryEvidence | None = None) -> Original:
+                      meter: Meter | None = None, directory: DirectoryEvidence | None = None,
+                      evidence=None) -> Original:
     uid, password, _ = relay_credentials(device)
     if uid != profile.uid or profile.reader != 'native' or not profile.camera_timezone:
         raise CameraError(Stage.SELECT, Reason.IDENTITY)
@@ -37,11 +39,12 @@ async def read_native(profile, device, stamp: int, others: list[int], claimed: s
         meter.check()
         reader.meter = meter
     original = None
+    session_id = evidence.begin_session(profile) if evidence is not None else None
     try:
         with ReadSession(Device(uid, lambda: reader)) as session:
             if reader.capture_mode == CaptureMode.VIDEO:
                 print(f'Camera {profile.name}: WARNING capture_mode=video; '
-                      'original photo delivery requires picture mode in Ucon.')
+                      'current mode does not change verified photo capability.')
             session.list_events(max(0, stamp - TOLERANCE), stamp + TOLERANCE + 1)
             if meter:
                 meter.start('list_validated')
@@ -57,6 +60,12 @@ async def read_native(profile, device, stamp: int, others: list[int], claimed: s
                 or original is None or reader.evidence.local_closed is not True):
             raise
         print('DL04 original verified in memory. Local socket closed. Remote release unconfirmed.')
+    finally:
+        if evidence is not None:
+            evidence.observe_mode(
+                profile, device, reader.capture_mode, source='dl04_access_reply',
+                observed_utc=int(time.time()), session=session_id,
+            )
     if original is None or reader.evidence.local_closed is not True:
         raise CameraError(Stage.CLOSE, Reason.FAILED)
     if meter and meter.guard:
@@ -103,7 +112,8 @@ def retry_reason(error: CameraError) -> str | None:
     return None
 
 
-async def download_pending(db, args, profile, device, ident, stamp, failed, *, meter=None, directory=None):
+async def download_pending(db, args, profile, device, ident, stamp, failed, *, meter=None, directory=None,
+                           evidence=None):
     """The caller holds the queue lock and has reserved precisely this pending identity."""
     key = profile.queue_key
     stamps = known_captures(db, key, stamp - 4, stamp + 5)
@@ -115,7 +125,7 @@ async def download_pending(db, args, profile, device, ident, stamp, failed, *, m
                                            'AND sd_time BETWEEN ? AND ?', (key, stamp - 2, stamp + 2))}
     try:
         original = await read_native(profile, device, stamp, list(stamps.values()), claimed,
-                                     meter=meter, directory=directory)
+                                     meter=meter, directory=directory, evidence=evidence)
     except CameraError as error:
         if reason := retry_reason(error):
             failed(ident, reason)
@@ -123,4 +133,8 @@ async def download_pending(db, args, profile, device, ident, stamp, failed, *, m
         return 1
     store_download(args.queue_db, key, ident, stamp, original.recording.start_time, args.output_dir,
                    lambda folder: write_native(original, folder), validate_original, expected=receipt(original))
+    if evidence is not None:
+        evidence.observe_original(
+            profile, device, original, source='native_original', observed_utc=int(time.time()),
+        )
     return 0
