@@ -91,6 +91,12 @@ class EvidenceTests(unittest.TestCase):
         self.addCleanup(db.close)
         return db
 
+    def reset(self):
+        def operation(db):
+            for table in TABLES:
+                db.execute(f'DELETE FROM {table}')
+        self.write(operation)
+
     def assess(self, db, key, *stamps):
         candidates = [photo(stamp) for stamp in stamps]
         decisions = assess_photo_candidates(db, key, candidates)
@@ -129,6 +135,88 @@ class EvidenceTests(unittest.TestCase):
         for key in (self.ucon, self.ubox):
             with self.subTest(key=key.split(':', 1)[0]):
                 self.assertEqual(self.assess(db, key, T, T + 1), [KNOWN, NEW])
+
+    def test_manual_download_conflicts_with_retained_capture(self):
+        ident = 'manual-custom'
+        def operation(db):
+            add_download(db, self.ubox, ident, T + 30)
+            add_event(db, self.ubox, ident, T, metadata(ident, T, kind=4))
+            add_mark(db, self.ubox, ident, T)
+        self.write(operation)
+        db = self.read()
+        candidates = [photo(T), photo(T + 1), photo(T + 30)]
+        self.assertEqual(self.assess(db, self.ubox, T, T + 1, T + 30),
+                         [UNCLEAR, NEW, UNCLEAR])
+        self.assertEqual(new_photo_candidates(db, self.ubox, candidates),
+                         (candidates[1],))
+
+    def test_manual_download_conflict_variants(self):
+        cases = ('event_only', 'mark_only', 'multiple_marks', 'consistent',
+                 'standalone', 'foreign_event', 'foreign_event_alone', 'invalid_metadata')
+        for label, ident in (('default', f'video-{T}-0123456789abcdef'),
+                             ('custom', 'manual-custom')):
+            for case in cases:
+                with self.subTest(label=label, case=case):
+                    self.reset()
+                    def operation(db):
+                        if case != 'foreign_event_alone':
+                            add_download(db, self.ubox, ident,
+                                         T if case == 'consistent' else T + 30)
+                        if case in ('event_only', 'multiple_marks', 'consistent'):
+                            add_event(db, self.ubox, ident, T, metadata(ident, T, kind=4))
+                        elif case == 'foreign_event':
+                            add_event(db, self.ubox, ident, T, metadata(ident, T, kind=1))
+                        elif case == 'foreign_event_alone':
+                            add_event(db, self.ubox, ident, T, metadata(ident, T, kind=1))
+                        elif case == 'invalid_metadata':
+                            add_event(db, self.ubox, ident, T, metadata(ident, T + 1, kind=4))
+                        if case == 'mark_only':
+                            add_mark(db, self.ubox, ident, T)
+                        elif case == 'multiple_marks':
+                            add_mark(db, self.ubox, ident, T, 'one@example.invalid')
+                            add_mark(db, self.ubox, ident, T + 40, 'two@example.invalid')
+                        elif case == 'consistent':
+                            add_mark(db, self.ubox, ident, T, 'one@example.invalid')
+                            add_mark(db, self.ubox, ident, T, 'two@example.invalid')
+                    self.write(operation)
+                    stamps = (T, T + 1, T + 30, T + 40) if case == 'multiple_marks' else (T, T + 1, T + 30)
+                    expected = {
+                        'event_only': [UNCLEAR, NEW, UNCLEAR],
+                        'mark_only': [UNCLEAR, NEW, UNCLEAR],
+                        'multiple_marks': [UNCLEAR, NEW, UNCLEAR, UNCLEAR],
+                        'consistent': [KNOWN, NEW, NEW],
+                        'standalone': [NEW, NEW, KNOWN],
+                        'foreign_event': [NEW, NEW, KNOWN],
+                        'foreign_event_alone': [NEW, NEW, NEW],
+                        'invalid_metadata': [UNCLEAR, NEW, UNCLEAR],
+                    }[case]
+                    candidates = [photo(stamp) for stamp in stamps]
+                    db = self.read()
+                    self.assertEqual(self.assess(db, self.ubox, *stamps), expected)
+                    db.close()
+                    reopened = self.read()
+                    self.assertEqual(self.assess(reopened, self.ubox, *stamps), expected)
+                    self.assertEqual(new_photo_candidates(reopened, self.ubox, candidates),
+                                     tuple(candidate for candidate, status in zip(candidates, expected)
+                                           if status is NEW))
+
+    def test_manual_download_conflict_preserves_provider_and_camera_scope(self):
+        ident = 'manual-custom'
+        def operation(db):
+            add_download(db, self.ubox, ident, T + 2)
+            add_event(db, self.ubox, ident, T, metadata(ident, T, kind=4))
+            add_mark(db, self.ubox, ident, T)
+            add_download(db, self.ucon, ident, T + 2)
+            add_event(db, self.ucon, ident, T, metadata(ident, T, kind=1))
+            add_mark(db, self.ucon, ident, T)
+        self.write(operation)
+        db = self.read()
+        self.assertEqual(self.assess(db, self.ubox, T, T + 1, T + 2),
+                         [UNCLEAR, NEW, UNCLEAR])
+        self.assertEqual(self.assess(db, self.ucon, T, T + 1, T + 2),
+                         [NEW, NEW, KNOWN])
+        self.assertEqual(self.assess(db, self.other_ubox, T, T + 1, T + 2),
+                         [NEW, NEW, NEW])
 
     def test_ucon_cloud_event_only_derives_the_existing_pm2_range(self):
         self.write(lambda db: add_event(db, self.ucon, 'cloud-event', T))

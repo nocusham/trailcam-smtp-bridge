@@ -141,6 +141,18 @@ def _residual_times(group: _IdentityEvidence) -> set[int]:
     return marks | events
 
 
+def _manual_residual_times(group: _IdentityEvidence) -> tuple[set[int], bool]:
+    times = {value for value in group.mark_times if _valid_sd_time(value)}
+    invalid_metadata = False
+    for stamp, raw in group.event_records:
+        kind = _event_kind(group.itemid, stamp, raw)
+        if kind == 'invalid':
+            invalid_metadata = True
+        if kind in ('manual', 'invalid') and _valid_sd_time(stamp):
+            times.add(stamp)
+    return times, invalid_metadata
+
+
 def _block_cloud_ranges(unclear: set[int], cloud_times: set[int]) -> None:
     for cloud in cloud_times:
         for offset in range(-CLOUD_TOLERANCE, CLOUD_TOLERANCE + 1):
@@ -158,18 +170,18 @@ def _evidence_times(groups: list[_IdentityEvidence], provider: str) -> tuple[set
         invalid_cleanup = any(not _valid_cleanup(value) for value in group.cleanups)
         if provider == 'ubox':
             if group.ubox_time is None:
+                manual_times, invalid_metadata = _manual_residual_times(group)
                 if downloads:
-                    if invalid_download or invalid_cleanup or len(downloads) != 1:
+                    conflict = (invalid_download or invalid_cleanup or invalid_metadata
+                                or len(downloads) != 1
+                                or any(stamp not in downloads for stamp in manual_times))
+                    if conflict:
                         unclear.update(downloads)
+                        unclear.update(manual_times)
                     else:
                         evidenced.update(downloads)
                     continue
-                possible = {value for value in group.mark_times if _valid_sd_time(value)}
-                for stamp, raw in group.event_records:
-                    if (_valid_sd_time(stamp)
-                            and _event_kind(group.itemid, stamp, raw) in ('manual', 'invalid')):
-                        possible.add(stamp)
-                unclear.update(possible)
+                unclear.update(manual_times)
                 continue
             if not downloads and not group.event_records and not group.mark_times:
                 unclear.add(group.ubox_time)
