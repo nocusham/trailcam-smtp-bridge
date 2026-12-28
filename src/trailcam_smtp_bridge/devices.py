@@ -14,7 +14,9 @@ from zoneinfo import ZoneInfo
 
 from trailcam_smtp_bridge.camera_smtp import named_zone
 from trailcam_smtp_bridge.camera_telemetry import device_info, flag, integer
-from trailcam_smtp_bridge.cloud_providers import DEFAULT_PROVIDER, PROVIDERS, get_provider
+from trailcam_smtp_bridge.cloud_providers import (
+    DEFAULT_PROVIDER, PROVIDERS, get_provider, resolve_media_mode,
+)
 from trailcam_smtp_bridge.local_credentials import CredentialError
 from trailcam_smtp_bridge.mail_subject import DEFAULT_TIMEZONE
 from trailcam_smtp_bridge.safe_diagnostics import cloud_fields, error_fields
@@ -55,12 +57,15 @@ PRIVACY_REMINDER = (
     'account-specific and must not be published.'
 )
 TOML_REVIEW_REMINDER = (
-    'Review aliases, camera_timezone and [[cameras.smtp_routes]] placeholders '
-    'before setting enabled = true.'
+    'Review aliases, camera_timezone, media_mode and [[cameras.smtp_routes]] placeholders '
+    'before setting enabled = true. Verify the camera setting before enabling. '
+    'The bridge does not change it or select the processing path automatically from device settings.'
 )
 UBOX_TOML_REMINDER = (
     'Automatic UBox video-to-JPEG is supported. Before setting enabled = true, check the alias, '
-    'camera_timezone, [cameras.video_jpeg] and [[cameras.smtp_routes]].'
+    'camera_timezone, media_mode, [cameras.video_jpeg] and [[cameras.smtp_routes]]. '
+    'Verify the camera setting before enabling. The bridge does not change it or select the '
+    'processing path automatically from device settings.'
 )
 
 
@@ -257,6 +262,7 @@ def format_toml(records, *, provider=DEFAULT_PROVIDER):
             *header_lines,
             f'name = {_toml_string(alias)}',
             f'provider = {_toml_string(spec.name)}',
+            f'media_mode = {_toml_string(resolve_media_mode(spec.name))}',
             f'uid = {_toml_string(record.uid)}',
             'enabled = false',
             '',

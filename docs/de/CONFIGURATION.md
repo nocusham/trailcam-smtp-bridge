@@ -67,7 +67,7 @@ Unter `[retention]` gilt standardmäßig `enabled = true`. Die Bereinigung von B
 
 ## Kameraprofile
 
-Beginne mit [`devices --toml`](INSTALLATION.md#kameras-und-uids-ermitteln). Setze in jedem `[[cameras]]`-Block ausdrücklich `name`, `provider`, `uid` und `enabled`. Auch bei deaktivierten Profilen sind nur `provider = "ucon"` und `provider = "ubox"` zulässig. Der Alias muss eindeutig sein (1–64 ASCII-Buchstaben, Ziffern, `_` oder `-`). Die UID muss je Anbieter eindeutig sein. Ohne Angabe gilt `enabled = true`. Der Dienst benötigt mindestens eine aktive Kamera.
+Beginne mit [`devices --toml`](INSTALLATION.md#kameras-und-uids-ermitteln). Setze in jedem `[[cameras]]`-Block ausdrücklich `name`, `provider`, `uid` und `enabled`. Auch bei deaktivierten Profilen sind nur `provider = "ucon"` und `provider = "ubox"` zulässig. Der Alias muss eindeutig sein (1–64 ASCII-Buchstaben, Ziffern, `_` oder `-`). Die UID muss je Anbieter eindeutig sein. Ohne Angabe gilt `enabled = true`. Der Dienst benötigt mindestens eine aktive Kamera. Das optionale `media_mode` wählt den automatischen Verarbeitungspfad; siehe [Automatischer Medienmodus](#automatischer-medienmodus).
 
 Dieses Beispiel bleibt deaktiviert, bis du die Platzhalter ersetzt, die Uhr geprüft und die Kamera aktiviert hast. Bearbeite bestehende Tabellen direkt.
 
@@ -75,6 +75,7 @@ Dieses Beispiel bleibt deaktiviert, bis du die Platzhalter ersetzt, die Uhr gepr
 [[cameras]]
 name = "REPLACE_WITH_ALIAS"
 provider = "ucon"
+media_mode = "photo"
 uid = "REPLACE_WITH_CAMERA_UID"
 enabled = false
 
@@ -96,6 +97,23 @@ max_message_bytes = 10485760
 ```
 
 Jede aktive Kamera braucht unter `[cameras.download]` den Eintrag `reader = "native"` und die **tatsächliche IANA-Zeitzone der Kamerauhr**. Prüfe diese gesondert. Die Zeitzone der Fotomails und `history --tz` ersetzen sie nicht. Ändere alte SDK-Einstellungen von Hand.
+
+### Automatischer Medienmodus
+
+`media_mode` legt fest, wie der automatische Dienst aus einer Aufnahme ein Bild für den Versand erzeugt. Das Feld ist optional und wird zusammen mit `provider` vor jedem Cloud-, Relay- oder SMTP-Zugriff validiert, auch bei deaktivierten Kameras und Offline-Prüfungen:
+
+| `provider` | Zulässiges `media_mode` (Vorgabe bei fehlendem Feld) | Automatischer Pfad |
+| --- | --- | --- |
+| `ucon` | `photo` | Cloud-Fotoereignis, eindeutige SD-Zuordnung, natives Original |
+| `ubox` | `video_jpeg` | Passiver Aktivitätshinweis, fälliger SD-Clip, JPEG nach Sitzungsende |
+
+Dies sind die einzigen unterstützten Paare. `ucon` mit `video_jpeg` und `ubox` mit `photo` werden als nicht unterstützte Kombination abgelehnt. Leere Werte, umschließende Leerzeichen, andere Schreibweisen, `auto`, unbekannte Modi, Zahlen, boolesche Werte, Listen und Tabellen werden als ungültig abgelehnt; auch ein falsch platziertes `media_mode` (etwa in `[cameras.download]`, `[cameras.video_jpeg]` oder einer Route) wird abgelehnt. Nur ein fehlendes Feld aktiviert die Vorgabe.
+
+Bestehende Konfigurationen ohne das Feld funktionieren unverändert weiter und behalten die Anbieter-Vorgabe. Neue Konfigurationen mit explizitem `media_mode` benötigen eine Programmversion, die dieses Feld kennt; ältere Versionen weisen es als unbekannte Kameraoption zurück.
+
+Der Modus wählt nur den automatischen Verarbeitungspfad. `provider` bestimmt weiterhin Konto, Portal, Sitzung, Telemetrie und Kameraidentität, und `media_mode` fügt keinen Bestandteil zu Queue-, Routen-, Empfänger- oder Ereignisschlüsseln hinzu. Gespeicherte Aufträge behalten daher ihre Identität, wenn du die explizite Vorgabe ergänzt. `[cameras.video_jpeg]` enthält nur Renderparameter; das Vorhandensein dieser Tabelle wählt niemals einen Modus. `[cameras.download].reader`, das SMTP-Routenfeld `mode`, `mail_language`, Zeitregeln und Footer bleiben unabhängig. Der manuelle `video-jpeg`-Betrieb, `history` und lokale Werkzeuge behalten ihre bisherige Funktion; der automatische Modus ist kein zusätzlicher Filter für manuelle Eingaben oder bestehende Zustellungen.
+
+Die Bridge wählt den Verarbeitungspfad anhand der Konfiguration. Sie ändert keine Kameraeinstellungen und weckt die Kamera nicht zur Moduserkennung. Bei einem ohnehin fälligen Fotoabruf kann der native DL04-Leser den Aufnahmemodus auslesen und bei Videomodus warnen. Prüfe vor dem Setzen von `enabled = true`, dass `media_mode` zur Kamerakonfiguration passt. Ucon-Video und UBox-Originalfotos werden noch nicht unterstützt: Passive Auslösung, eindeutige Identität und dauerhafte Fortschrittsverwaltung für diese Pfade bleiben offene Entwicklungspunkte.
 
 ### Ucon-Fotos
 

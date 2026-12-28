@@ -67,7 +67,7 @@ To validate the alert settings locally, run `"$INSTALL/.venv/bin/python" -m trai
 
 ## Camera profiles
 
-Start with [`devices --toml`](INSTALLATION.md#account-camera-discovery). Set `name`, `provider`, `uid` and `enabled` explicitly in each `[[cameras]]` block. Only `provider = "ucon"` and `provider = "ubox"` are valid, even for disabled profiles. Each alias must be unique (1–64 ASCII letters, digits, `_` or `-`). The raw UID must be unique within its provider. `enabled` defaults to `true` if omitted. The worker needs at least one enabled camera.
+Start with [`devices --toml`](INSTALLATION.md#account-camera-discovery). Set `name`, `provider`, `uid` and `enabled` explicitly in each `[[cameras]]` block. Only `provider = "ucon"` and `provider = "ubox"` are valid, even for disabled profiles. Each alias must be unique (1–64 ASCII letters, digits, `_` or `-`). The raw UID must be unique within its provider. `enabled` defaults to `true` if omitted. The worker needs at least one enabled camera. The optional `media_mode` selects the automatic processing path; see [Automatic media mode](#automatic-media-mode).
 
 This example stays disabled until you replace the placeholders, verify the clock and enable it. Edit existing tables in place.
 
@@ -75,6 +75,7 @@ This example stays disabled until you replace the placeholders, verify the clock
 [[cameras]]
 name = "REPLACE_WITH_ALIAS"
 provider = "ucon"
+media_mode = "photo"
 uid = "REPLACE_WITH_CAMERA_UID"
 enabled = false
 
@@ -96,6 +97,23 @@ max_message_bytes = 10485760
 ```
 
 Every enabled camera needs `reader = "native"` and the **actual IANA zone of its clock** in `[cameras.download]`. Check the zone independently. The mail zone and `history --tz` cannot supply it. Replace any previous SDK setting manually.
+
+### Automatic media mode
+
+`media_mode` determines how the automatic service produces an image from a recording for delivery. The field is optional and is validated together with `provider` before any cloud, relay or SMTP access, even for disabled cameras and offline checks:
+
+| `provider` | Allowed `media_mode` (default when omitted) | Automatic path |
+| --- | --- | --- |
+| `ucon` | `photo` | Cloud photo event, unique SD assignment, native original |
+| `ubox` | `video_jpeg` | Passive activity hint, due SD clip, JPEG after session end |
+
+These are the only supported pairs. `ucon` with `video_jpeg` and `ubox` with `photo` are rejected as unsupported combinations. Empty values, surrounding whitespace, other spellings, `auto`, unknown modes, numbers, booleans, lists and tables are rejected as invalid, and a misplaced `media_mode` (for example inside `[cameras.download]`, `[cameras.video_jpeg]` or a route) is rejected too. Only a missing field activates the default.
+
+Existing configurations without the field keep working unchanged and keep their provider default. New configurations with an explicit `media_mode` need a program version that knows this field; older versions reject it as an unknown camera option.
+
+The mode selects only the automatic processing path. `provider` still determines account, portal, session, telemetry and camera identity, and `media_mode` adds no component to queue, route, recipient or event keys, so stored jobs keep their identity when you add the explicit default. `[cameras.video_jpeg]` contains render parameters only; the presence of that table never selects a mode. `[cameras.download].reader`, the SMTP route field `mode`, `mail_language`, time rules and footers remain independent. Manual `video-jpeg` operation, `history` and local tools keep their previous function; the automatic mode is not an additional filter for manual inputs or existing deliveries.
+
+The bridge selects the processing path from the configuration. It never changes camera settings or wakes the camera to detect the mode. During a scheduled photo download, the native DL04 reader can read the capture mode and warn if the camera is set to video. Verify that `media_mode` matches the camera configuration before setting `enabled = true`. Ucon video and UBox original photos are not supported yet: passive triggering, unique identity and durable progress management for those paths remain open development items.
 
 ### Ucon photos
 

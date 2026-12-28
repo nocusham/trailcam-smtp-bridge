@@ -99,6 +99,30 @@ class ConfigCompatibilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'video_jpeg'):
             check_config(self.config, self.secrets)
 
+    def test_media_mode_uses_the_same_strict_parser_during_updates(self):
+        explicit = CONFIG.replace('provider = "ucon"', 'provider = "ucon"\nmedia_mode = "photo"')
+        self.config.write_text(explicit)
+        self.assertEqual(check_config(self.config, self.secrets)['enabled_cameras'], 1)
+        for line, message in (('media_mode = "video_jpeg"', 'Unsupported camera media mode for provider'),
+                              ('media_mode = "auto"', 'Invalid camera media mode'),
+                              ('media_mode = ""', 'Invalid camera media mode'),
+                              ('media_mode = " photo"', 'Invalid camera media mode'),
+                              ('media_mode = 1', 'Invalid camera media mode'),
+                              ('media_mode = true', 'Invalid camera media mode')):
+            raw = CONFIG.replace('provider = "ucon"', f'provider = "ucon"\n{line}')
+            self.config.write_text(raw)
+            with self.subTest(line=line):
+                with self.assertRaisesRegex(DeliveryError, message):
+                    check_config(self.config, self.secrets)
+                self.assertEqual(self.config.read_text(), raw)
+                self.assertEqual(self.secrets.read_text(), SECRETS)
+        # Disabled cameras are validated before the enabled filter, too.
+        raw = CONFIG.replace('enabled = true', 'enabled = false')
+        raw = raw.replace('provider = "ucon"', 'provider = "ucon"\nmedia_mode = "video_jpeg"')
+        self.config.write_text(raw)
+        with self.assertRaisesRegex(DeliveryError, 'Unsupported camera media mode for provider'):
+            check_config(self.config, self.secrets)
+
     def test_old_profile_requires_explicit_migration_without_changing_files(self):
         for options in ('', 'reader="sdk"', 'camera_timezone="UTC"', 'reader="native"',
                         'reader="native"\ncamera_timezone="bad/zone"'):

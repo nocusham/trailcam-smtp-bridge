@@ -236,13 +236,15 @@ async def run(args, *, monitor=None):
                 )
 
             async def download(profile, devices):
-                if profile.provider == 'ubox':
+                if profile.media_mode == 'video_jpeg':
                     from trailcam_smtp_bridge.ubox_download import download_ubox_one
                     return await download_ubox_one(
                         db, args, profile, devices, policy, settings, automatic_days=retention.automatic_days,
                         refresh_devices=intakes['ubox'].refresh_now)
-                return await download_one(db, args, profile, devices, policy, settings,
-                                          automatic_days=retention.automatic_days, **measurements)
+                if profile.media_mode == 'photo':
+                    return await download_one(db, args, profile, devices, policy, settings,
+                                              automatic_days=retention.automatic_days, **measurements)
+                raise ValueError('Unsupported camera media mode')
 
             measurements = monitor.measurements() if monitor is not None else {}
             cycle = failed = 0

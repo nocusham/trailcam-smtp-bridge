@@ -11,7 +11,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from trailcam_smtp_bridge import queue_schema, route_state
-from trailcam_smtp_bridge.cloud_providers import DEFAULT_PROVIDER, camera_key, get_provider
+from trailcam_smtp_bridge.cloud_providers import (
+    DEFAULT_PROVIDER, camera_key, get_provider, resolve_media_mode,
+)
 from trailcam_smtp_bridge.history_receipts import camera_uncertain
 from trailcam_smtp_bridge.local_credentials import read_secret_values
 from trailcam_smtp_bridge.mail_i18n import (
@@ -120,6 +122,14 @@ class Camera:
     video_jpeg: VideoJpegSettings = VideoJpegSettings()
     provider: str = DEFAULT_PROVIDER
     mail_language: str = DEFAULT_MAIL_LANGUAGE
+    media_mode: str | None = None
+
+    def __post_init__(self):
+        try:
+            resolved = resolve_media_mode(self.provider, self.media_mode)
+        except ValueError as exc:
+            raise DeliveryError(str(exc)) from None
+        object.__setattr__(self, 'media_mode', resolved)
 
     @property
     def queue_key(self) -> str:
@@ -227,14 +237,19 @@ def load_profiles(path, *, offline=False):
     profiles = []
     names, camera_keys = set(), set()
     for entry in data['cameras']:
-        if not isinstance(entry, dict) or set(entry) - {'name', 'provider', 'uid', 'enabled', 'smtp_routes', 'inactivity_warning',
-                                                       'inactivity_days', 'download', 'image_footer', 'video_jpeg'}:
+        if not isinstance(entry, dict) or set(entry) - {'name', 'provider', 'media_mode', 'uid', 'enabled', 'smtp_routes',
+                                                       'inactivity_warning', 'inactivity_days', 'download', 'image_footer',
+                                                       'video_jpeg'}:
             raise DeliveryError('Unknown camera option')
         raw_provider = entry.get('provider')
         try:
             provider = get_provider(raw_provider).name
         except ValueError:
             raise DeliveryError('Invalid or missing camera provider') from None
+        try:
+            media_mode = resolve_media_mode(provider, entry.get('media_mode'))
+        except ValueError as exc:
+            raise DeliveryError(str(exc)) from None
         name, uid = string(entry, 'name'), string(entry, 'uid')
         try:
             key = camera_key(provider, uid)
@@ -316,7 +331,7 @@ def load_profiles(path, *, offline=False):
             raise DeliveryError('Enabled camera requires an enabled SMTP route')
         profiles.append(Camera(name, uid, enabled, tuple(routes), inactivity_warning, inactivity_days,
                                download_limit, timezone, reader, camera_zone, footer, video_jpeg,
-                               provider=provider, mail_language=mail_language))
+                               provider=provider, mail_language=mail_language, media_mode=media_mode))
     return profiles
 
 
