@@ -103,6 +103,7 @@ async def run(args, *, monitor=None):
     )
     from trailcam_smtp_bridge.cloud_api import (
         ApiError,
+        configure_regional_client,
         list_cloud_events,
         list_devices,
         open_session,
@@ -212,6 +213,12 @@ async def run(args, *, monitor=None):
             return int(bool(failed))
         client_options = monitor.client_options() if monitor is not None else {}
         async with httpx.AsyncClient(timeout=30, follow_redirects=False, **client_options) as client:
+            configure_regional_client(
+                client,
+                transport_factory=getattr(args, 'regional_transport_factory', None),
+                resolver=getattr(args, 'regional_resolver', None),
+                allow_default='transport' not in client_options,
+            )
             intakes = {}
             for prov in active_providers:
                 async def discover(p=prov):

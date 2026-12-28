@@ -14,7 +14,13 @@ from trailcam_smtp_bridge.cloud_api import (
     list_devices,
     open_session,
 )
-from trailcam_smtp_bridge.cloud_providers import UBOX_PROVIDER, UCON_PROVIDER
+from trailcam_smtp_bridge.cloud_providers import (
+    DisallowedApiHostError,
+    RegionalApiRule,
+    UBOX_PROVIDER,
+    UCON_PROVIDER,
+    resolve_api_origin,
+)
 from trailcam_smtp_bridge.safe_diagnostics import cloud_fields
 
 
@@ -501,3 +507,17 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(str(caught.exception), f'{stage}: HTTP {status}')
                         self.assertNotIn(location, str(caught.exception))
                         self.assertNotIn('private-fixture-response', str(caught.exception))
+
+    async def test_regional_rule_does_not_expand_legacy_direct_origin_helper(self):
+        rule = RegionalApiRule(
+            provider='ubox',
+            domain_family='example.invalid',
+            label_count=3,
+            host_pattern=r'api-[a-z0-9]+\.example\.invalid',
+        )
+        with patch('trailcam_smtp_bridge.cloud_providers.REGIONAL_API_RULES', (rule,)):
+            with self.assertRaises(DisallowedApiHostError):
+                resolve_api_origin(
+                    UBOX_PROVIDER,
+                    {'svcloc': {'api_dn': 'https://api-test.example.invalid'}},
+                )

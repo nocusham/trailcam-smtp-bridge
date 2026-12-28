@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from trailcam_smtp_bridge.local_logging import LocalLog, local_logging, parse_logging, LogSettings
+from trailcam_smtp_bridge.safe_diagnostics import UNVERIFIED_REGIONAL_API_WARNING
 from trailcam_smtp_bridge.trailcam_service import main
 
 
@@ -49,6 +50,19 @@ class LocalLogTests(unittest.TestCase):
         self.assertIn(' INFO partial\n',data)
         self.assertNotIn('secret',data)
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode),0o600)
+
+    def test_only_fixed_regional_warning_is_mirrored_from_stderr(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with local_logging(self.path):
+                print(UNVERIFIED_REGIONAL_API_WARNING, file=sys.stderr)
+                print('secret stderr', file=sys.stderr)
+        data = self.path.read_text()
+        self.assertEqual(out.getvalue(), '')
+        self.assertIn(UNVERIFIED_REGIONAL_API_WARNING, err.getvalue())
+        self.assertIn('secret stderr', err.getvalue())
+        self.assertIn(' WARNING ' + UNVERIFIED_REGIONAL_API_WARNING + '\n', data)
+        self.assertNotIn('secret stderr', data)
 
     def test_disabled_does_not_redirect_or_create_file(self):
         stdout = sys.stdout

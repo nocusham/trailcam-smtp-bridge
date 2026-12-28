@@ -1,9 +1,9 @@
 """Opt-in private local service log; library diagnostics stay suppressed.
 
-Only the existing service stdout is mirrored. No stderr, library debug,
-raw library output, credentials, or exception text is intentionally replayed.
+Only service stdout and one fixed sanitized regional-API warning are mirrored.
+Other stderr, library debug, raw output, credentials and exception text stay out.
 """
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import datetime as dt
 from dataclasses import dataclass
 import fcntl
@@ -12,6 +12,8 @@ from pathlib import Path
 import stat
 import sys
 import time
+
+from trailcam_smtp_bridge.safe_diagnostics import UNVERIFIED_REGIONAL_API_WARNING
 
 MAX_BYTES = 5 * 1024 * 1024
 BACKUPS = 5
@@ -172,6 +174,26 @@ class LineMirror:
             self.pending = ''
 
 
+class DiagnosticMirror(LineMirror):
+    def write(self, text):
+        self.pending += text
+        while '\n' in self.pending:
+            line, self.pending = self.pending.split('\n', 1)
+            if line == UNVERIFIED_REGIONAL_API_WARNING:
+                self.log.emit(line, 'WARNING')
+            self.console.write(line + '\n')
+            self.console.flush()
+        return len(text)
+
+    def finish(self):
+        if self.pending:
+            if self.pending == UNVERIFIED_REGIONAL_API_WARNING:
+                self.log.emit(self.pending, 'WARNING')
+            self.console.write(self.pending)
+            self.console.flush()
+            self.pending = ''
+
+
 @contextmanager
 def local_logging(path, level='INFO', *, settings=None):
     if path is None:
@@ -183,8 +205,10 @@ def local_logging(path, level='INFO', *, settings=None):
         if level == 'DEBUG':
             log.emit('Local file logging enabled; library diagnostics suppressed.','DEBUG')
         mirror = LineMirror(sys.stdout,log)
-        with redirect_stdout(mirror):
+        diagnostics = DiagnosticMirror(sys.stderr,log)
+        with redirect_stdout(mirror), redirect_stderr(diagnostics):
             try:
                 yield
             finally:
                 mirror.finish()
+                diagnostics.finish()

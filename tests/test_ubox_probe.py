@@ -16,6 +16,7 @@ import httpx
 from kcp.extension import KCP
 
 from tools import ubox_probe
+from tests.test_regional_api import REGIONAL_ORIGIN, regional_rule
 from trailcam_smtp_bridge.camera import _p4p as wire
 from trailcam_smtp_bridge.camera.contracts import CameraError, Reason, Recording, Stage
 
@@ -500,6 +501,32 @@ class UBoxProbeTests(unittest.TestCase):
         self.assertTrue(lines[3]['cameras']['cam[0]']['advanced'])
         self.assertEqual(lines[3]['cameras']['cam[0]']['delta_s'], 45)
         self.assert_no_secrets(out.getvalue())
+
+    def test_regional_assignment_does_not_unlock_direct_probe_or_notification_post(self):
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(200, json={
+                'code': 0,
+                'data': {
+                    'Token': SECRET_TOKEN,
+                    'uuid': 'ubox-push-uuid',
+                    'svcloc': {'api_dn': REGIONAL_ORIGIN},
+                },
+            })
+
+        with regional_rule(), patch('socket.getaddrinfo', side_effect=AssertionError('unexpected DNS')):
+            with self.assertRaises(ubox_probe.ApiError) as caught:
+                asyncio.run(ubox_probe.check_push_notifications(
+                    SECRET_ACCOUNT, SECRET_PASSWORD,
+                    zone=ZoneInfo('Europe/Berlin'),
+                    transport=httpx.MockTransport(handler),
+                    out=io.StringIO(),
+                ))
+        self.assertEqual((caught.exception.stage, caught.exception.diagnostic_kind),
+                         ('login', 'disallowed_host'))
+        self.assertEqual([request.url.path for request in calls], ['/api/pub/account/login/v3'])
 
     def test_check_push_notifications_runs_two_passes_and_redacts(self):
         push_calls = 0

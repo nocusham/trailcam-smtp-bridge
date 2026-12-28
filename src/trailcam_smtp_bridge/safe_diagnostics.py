@@ -6,6 +6,10 @@ import ssl
 import httpx
 
 
+UNVERIFIED_REGIONAL_API_WARNING = (
+    'WARNING provider=ubox category=unverified_regional_api_host verification=domain_only'
+)
+
 KINDS = (
     'http_status', 'api_code', 'invalid_json', 'invalid_schema', 'disallowed_host',
     'camera_selection', 'metadata_rejected', 'transport', 'connect_timeout',
