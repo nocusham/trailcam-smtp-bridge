@@ -1213,18 +1213,21 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
             ]
 
         sent_mail = Mock()
-        rc, out, _, dl_mock = self._run_service(
-            ['--download', '--send'], now=BASE_NOW + 120, open_session_fn=open_sess, send_fn=sent_mail,
-        )
-        self.assertEqual(rc, 1)
-        dl_mock.assert_not_awaited()
-        self.assertIn('Camera ubox_shared: no due UBox activity; no relay.', out)
-        self.assertNotIn(SHARED_UID, out)
-        self.assertEqual(sent_mail.call_count, 1)
-        self.assertEqual(sent_mail.call_args.args[0]['X-Trailcam-Source-Kind'], 'video-derived')
+        relay = AsyncMock()
+        with patch('trailcam_smtp_bridge.ubox_download.p4p_relay.discover_relay_endpoints', new=relay):
+            rc, out, _, dl_mock = self._run_service(
+                ['--download', '--send'], now=BASE_NOW + 120, open_session_fn=open_sess, send_fn=sent_mail,
+            )
+            self.assertEqual(rc, 1)
+            dl_mock.assert_not_awaited()
+            self.assertIn('Camera ubox_shared: no due supported download; no relay.', out)
+            self.assertNotIn(SHARED_UID, out)
+            self.assertEqual(sent_mail.call_count, 1)
+            self.assertEqual(sent_mail.call_args.args[0]['X-Trailcam-Source-Kind'], 'video-derived')
 
-        # Second cycle after login_minutes confirms both Ucon login and UBox inactivity alerts mature.
-        self._run_service(['--download'], now=BASE_NOW + 120 + REFRESH_SECONDS, open_session_fn=open_sess, send_fn=sent_mail)
+            # Second cycle after login_minutes confirms both Ucon login and UBox inactivity alerts mature.
+            self._run_service(['--download'], now=BASE_NOW + 120 + REFRESH_SECONDS, open_session_fn=open_sess, send_fn=sent_mail)
+        relay.assert_not_awaited()
         with closing(open_queue(self.queue)) as db:
             self.assertTrue(login_blocked(db, 'ucon'))
             self.assertFalse(login_blocked(db, 'ubox'))

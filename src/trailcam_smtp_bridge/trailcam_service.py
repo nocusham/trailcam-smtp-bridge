@@ -151,8 +151,7 @@ async def run(args, *, monitor=None):
         check_bindings(db, configured)
         warn_paused(db, configured, retention.automatic_days, int(time.time()))
         routes = {p.queue_key: p.selected() for p in profiles}
-        if download_profiles:
-            init_intake(db, [p.queue_key for p in download_profiles], int(time.time()))
+        init_intake(db, [p.queue_key for p in download_profiles], int(time.time()))
         init_telemetry(db)
         init_retry(db)
         for prov in dict.fromkeys(args.resume_login or ()):
@@ -263,6 +262,11 @@ async def run(args, *, monitor=None):
                         db, profile, now, automatic_days=retention.automatic_days,
                     )
                     if mode is None:
+                        if profile.provider == 'ucon':
+                            sync_download_health(
+                                db, profile.queue_key, now, settings.threshold('camera'),
+                                active=[route.route_name for route in profile.selected()],
+                            )
                         print(f'Camera {profile.name}: no due supported download; no relay.')
                         return 0
                 path = assess_download_path(db, profile, mode, intakes[profile.provider])

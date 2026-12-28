@@ -53,7 +53,7 @@ def make_profile(provider, uid, mode=None, *, name=None, enabled=True):
 
 
 def make_device(uid):
-    return {'device_uid': uid, 'device_pwd': 'synthetic-only', 'dynamic_info': {'device_uid': uid}}
+    return {'device_uid': uid, 'dynamic_info': {'device_uid': uid}}
 
 
 def make_original(stamp=T):

@@ -1177,16 +1177,25 @@ The #85 change was developed from merged #98 baseline [`7a895ddd2b526a1b7c972c42
 
 | Check | Result | Limit |
 | --- | ---: | --- |
-| Focused application modules, including `tests.test_media_evidence` | 264 tests, 13 skips | All skips require unavailable system FFmpeg. |
-| Full active application discovery | 1,063 tests, 14 skips | All skips require unavailable system FFmpeg; no other skip category occurred. |
+| Focused application modules, including `tests.test_media_evidence` and `tests.test_worker_regressions` | 290 tests, 12 skips | All skips require unavailable system FFmpeg. |
+| Full active application discovery | 1,069 tests, 14 skips | All skips require unavailable system FFmpeg; no other skip category occurred. |
 | Separate archived research discovery | 25 tests, 0 skips | Archived synthetic research suite only. |
 | Relative Markdown targets and local anchors | 1,076 checks in 42 files, 0 failures | Local targets and anchors, not external availability. |
+| SQLite schema and integrity | Two identical schema-4 DDLs, 24 tables each | Both in-memory databases reported `integrity_check = ok` and no foreign-key violations. |
+
+### Draft PR #99 worker corrections
+
+Against reviewed head [`65a07670a5c4`](https://github.com/nocusham/trailcam-smtp-bridge/commit/65a07670a5c47ee19da9ef4bb5e6a49bae156c20), the five new worker regression tests were run before the production corrections. Three failed as intended: a historical queue reached the SMTP double once, a diagnostic queue reached cleanup, and a legacy Ucon idle cycle left `recovered_at` unset. The managed-queue delivery and fresh-empty-queue controls passed. The same five tests passed after the corrections; the final module contains six tests and passes in full.
+
+The corrections always run the existing managed-queue guards before cleanup, alerts or delivery, including with an empty executable-profile list, and reconcile existing Ucon legacy download health once on the idle return without another reader or cloud request. Tests prove rejected queues have no delivery, status, cleanup or network side effects; blocked profiles create no provider, cursor or intake rows; ready local media still deliver exactly once across restart while holds remain; and resolved versus unresolved legacy alarms match explicit `photo` behavior.
+
+The FFmpeg-dependent multi-provider method now expects `no due supported download; no relay.` and explicitly asserts that UBox relay discovery is never awaited. FFmpeg is unavailable on this Devbox, so that method and its class did not execute here; a class-level skip is not evidence that the method passed. The independent no-FFmpeg UBox legacy-idle regression passed through the real worker with no relay discovery, native reader, event query, download, delivery or extra login. An independent rerun of the complete FFmpeg-dependent method and package check with FFmpeg 7.1.6 remains required.
 
 The tests cover two cameras per provider in one account with opposite observations, reversed device order, identical raw UIDs across providers, independent photo/video confirmation in both orders, and unknown, conflicting and stale mode reports. Real worker entry points verify that an enabled explicit wish without a path creates no intake row changes or new jobs, does not log in when no usable profile remains, and does not prevent another profile or already verified local delivery from continuing across restart. The UBox dispatch receives the refresh bound to its own provider intake. Legacy profiles are exercised with and without due work.
 
 The native integration confirms photo only after the existing original storage and validation path. A separate UBox integration uses the real synthetic relay through complete block coverage, MD5 and MP4 validation, then isolates only JPEG rendering so it runs without FFmpeg. Common evaluation-point cases for unimplemented Ucon video and UBox original-photo transports are explicitly synthetic and establish no transport or hardware support. Companion images, bad checksums, incomplete data, missing metadata, empty inventories, unavailable cameras and idle activity produce no positive capability evidence. A fresh evidence object after restart remains unknown.
 
-This is offline software evidence only. It grants no additional hardware, regional API or production approval. Automatic UBox original photos, Ucon video retrieval and the provider-independent #85.6a SD photo selection remain separate follow-up work. #98 remains merged with an empty regional production rule register.
+This is offline software evidence only. It grants no additional hardware, regional API or production approval. The separately evidenced optional device check follows this PR and is not implemented here; standard `devices` remains passive and its three evidence fields stay `unknown` without a reliable source. Automatic UBox original photos, Ucon video retrieval and the subsequent provider-independent #85.6a SD photo selection remain separate follow-up work. #98 remains merged with an empty regional production rule register.
 
 ## Decisions and original sources
 
