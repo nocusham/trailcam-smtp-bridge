@@ -504,7 +504,10 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.sql('SELECT reason FROM download_retries'), [(reason,)])
         failed_manifest, = self.exports.glob('*/manifest.jsonl')
         self.assertEqual(failed_manifest.read_text(), '')
-        self.assertEqual(list(failed_manifest.parent.glob('*.jpg')), [])
+        self.assertEqual(
+            {path for path in failed_manifest.parent.rglob('*') if path.is_file()},
+            {failed_manifest},
+        )
 
         peer = self.peer()
         self.invoke()

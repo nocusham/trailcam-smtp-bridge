@@ -134,9 +134,13 @@ class ReadSession:
         record = dl04.match_photo(*self._listing, capture_utc, other_captures)
         if record.start_time in claimed_seconds:
             raise CameraError(Stage.MATCH, Reason.AMBIGUOUS)
-        if any(other.start_time == record.start_time and other != record
-               for other in self._listing[2]):
-            raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
-        dl04._validate_photo(record)
+        try:
+            if any(other.start_time == record.start_time and other != record
+                   for other in self._listing[2]):
+                raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+            dl04._validate_photo(record)
+        except CameraError as error:
+            self._close(error)
+            raise
         with _operation(Stage.DOWNLOAD):
             return dl04.verify_original(record, self._reader.original(record))

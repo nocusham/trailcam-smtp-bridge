@@ -31,6 +31,11 @@ STAMP = T + 20
 ROW = (STAMP, 65535, 4, 1)
 RECORD = Recording(STAMP, 65535, 4, 4, 1)
 NAME = '20260101_000020_000_65535_PH.jpg'
+EARLY_BAD = STAMP - 10
+EARLY_REJECTIONS = (
+    ('wrong_status', ((EARLY_BAD, 65535, 4, 2),), Reason.NOT_ORIGINAL),
+    ('same_second', ((EARLY_BAD, 65535, 4, 1), (EARLY_BAD, 10, 3, 0)), Reason.IDENTITY),
+)
 
 
 def native_name(stamp=STAMP, milliseconds='000', extension='.jpg'):
@@ -283,6 +288,10 @@ class OriginalTests(unittest.TestCase):
             self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS, listing=True, **identity)
         self.device = Device(UID, lambda: self.reader)
 
+    def prepare_early_rejection(self, mode, rows):
+        self.reset(zone=ZoneInfo('UTC') if mode == 'service' else None)
+        self.peer.pages = [page(len(rows) + 1, *rows, ROW)]
+
     def attempt(self, reason, *, others=(), stage=Stage.DOWNLOAD):
         result = None
         with self.assertRaises(CameraError) as caught, ReadSession(self.device) as session:
@@ -411,6 +420,51 @@ class OriginalTests(unittest.TestCase):
         self.assertEqual(closed.exception.reason, Reason.UNCONFIRMED)
         self.assertNotIn(260, self.peer.operations)
         self.assertNotIn(262, self.peer.operations)
+
+    def test_early_session_rejection_closes_binding_before_a_second_read(self):
+        for mode in ('card', 'service'):
+            for name, rows, reason in EARLY_REJECTIONS:
+                with self.subTest(mode=mode, case=name):
+                    self.prepare_early_rejection(mode, rows)
+                    with ReadSession(self.device) as session:
+                        session.list_events(T, T + 40)
+                        with self.assertRaises(CameraError) as first:
+                            session.dl04_original(EARLY_BAD, other_captures=(STAMP,))
+                        self.assertEqual((first.exception.stage, first.exception.reason),
+                                         (Stage.DOWNLOAD, reason))
+                        self.assertEqual(self.peer.closed, 1)
+                        self.assertTrue(self.reader.evidence.local_closed)
+                        self.assertEqual(self.reader.inventory, ())
+                        with self.assertRaises(CameraError) as second:
+                            session.dl04_original(STAMP, other_captures=(EARLY_BAD,))
+                        self.assertEqual((second.exception.stage, second.exception.reason),
+                                         (Stage.DOWNLOAD, Reason.CLOSED))
+                    self.assertEqual((first.exception.stage, first.exception.reason),
+                                     (Stage.DOWNLOAD, reason))
+                    self.assertEqual(first.exception.__notes__,
+                                     ['Camera stage=close reason=unconfirmed'])
+                    self.assertEqual(self.peer.closed, 1)
+                    self.assertEqual((self.peer.operations.count(260),
+                                      self.peer.operations.count(262)), (0, 0))
+
+    def test_early_session_rejection_preserves_primary_error_on_context_exit(self):
+        for mode in ('card', 'service'):
+            for name, rows, reason in EARLY_REJECTIONS:
+                with self.subTest(mode=mode, case=name):
+                    self.prepare_early_rejection(mode, rows)
+                    with self.assertRaises(CameraError) as caught:
+                        with ReadSession(self.device) as session:
+                            session.list_events(T, T + 40)
+                            session.dl04_original(EARLY_BAD, other_captures=(STAMP,))
+                    self.assertEqual((caught.exception.stage, caught.exception.reason),
+                                     (Stage.DOWNLOAD, reason))
+                    self.assertEqual(caught.exception.__notes__,
+                                     ['Camera stage=close reason=unconfirmed'])
+                    self.assertTrue(self.reader.evidence.local_closed)
+                    self.assertEqual(self.peer.closed, 1)
+                    self.assertEqual(self.reader.inventory, ())
+                    self.assertEqual((self.peer.operations.count(260),
+                                      self.peer.operations.count(262)), (0, 0))
 
     def test_ambiguous_cloud_match_stops_before_metadata(self):
         self.attempt(Reason.AMBIGUOUS, others=(STAMP + 1,), stage=Stage.MATCH)

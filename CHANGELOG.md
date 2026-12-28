@@ -4,7 +4,7 @@
 
 ### Native PIR still eligibility ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 
-- Shared session and transfer checks now reject ineligible recording fields and same-second collisions before original retrieval, while preserving conservative ambiguity matching and strict identity checks. Generic and exact-card reads retain accepted raw source 132; the camera-zone service still requires raw source 4. Synthetic offline tests do not establish support for other triggers, statuses or camera models.
+- Shared session and transfer checks now reject ineligible recording fields and same-second collisions before original retrieval, while preserving conservative ambiguity matching and strict identity checks. Early session rejections consume the native single-read binding with the primary error preserved and exactly one physical close; later attempts stop as `DOWNLOAD / CLOSED` before requests `260` and `262`. Generic and exact-card reads retain accepted raw source 132; the camera-zone service still requires raw source 4. Synthetic offline tests do not establish support for other triggers, statuses or camera models.
 
 ### 60 MP SD photos and EXIF-correct footers ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 
