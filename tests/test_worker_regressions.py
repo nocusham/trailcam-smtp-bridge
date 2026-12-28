@@ -134,7 +134,7 @@ def run_worker(config, queue, media, now, *, init_check=None, healthy_cloud=Fals
         async def open_session(client, account, password, *, provider):
             return cloud_api.ProviderSession(
                 provider, {}, get_provider(provider).login_origin,
-            ), [{'device_uid': uid, 'device_pwd': 'synthetic-only'}]
+            ), [{'device_uid': uid}]
 
         open_mock = AsyncMock(side_effect=open_session)
         events_mock = AsyncMock(return_value={'items': []})
