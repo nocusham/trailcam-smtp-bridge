@@ -53,7 +53,7 @@ class ToolHelpTests(unittest.TestCase):
         self.assertIn('--config', service)
         self.assertIn('--queue-db', service)
         for command, module, options in (
-            ('devices', 'devices', ('--provider', '--secrets-file', '--toml', '--tz')),
+            ('devices', 'devices', ('--provider', '--secrets-file', '--toml', '--tz', '--check-modes')),
             ('video-jpeg', 'video_delivery', ('--clip', '--max-panels', '--separator-px',
                                               '--target-mime-bytes')),
         ):

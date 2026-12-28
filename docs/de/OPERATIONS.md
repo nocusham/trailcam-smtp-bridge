@@ -82,7 +82,7 @@ Stoppe zuerst den Dienst. Halte Ausgaben, Exporte, Dateinamen und Kennungen priv
 
 ### Kameras suchen
 
-[`devices --provider ucon` oder `devices --provider ubox`](INSTALLATION.md#kameras-und-uids-ermitteln) liest die Geräteliste ausschließlich aus der Cloud. `--toml` gibt deaktivierte Profile aus.
+[`devices --provider ucon` oder `devices --provider ubox`](INSTALLATION.md#kameras-und-uids-ermitteln) liest die Geräteliste ausschließlich aus der Cloud. `--toml` gibt deaktivierte Profile aus. Das optionale [`--check-modes`](INSTALLATION.md#optionale-read-only-kameraprüfung) prüft zusätzlich jede Kamera rein lesend über eine begrenzte serielle Sitzung; dabei können Kameras aufwachen und Batterie sowie Mobilfunkdaten verbrauchen, also stoppe vorher den Worker und schließe die Provider-App. Erreichbare Ergebnisse bleiben bei kameraindividuellen Fehlern erhalten, ein technischer Teilfehler endet mit einem Status ungleich null und einer bereinigten `stderr`-Zusammenfassung, und die `--toml`-Ausgabe auf stdout bleibt parsbar. Halte die gesamte Ausgabe privat.
 
 ### Ältere Aufnahmen exportieren und senden
 

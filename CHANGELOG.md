@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Optional read-only camera inspection ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
+
+- `devices --check-modes` optionally inspects each listed camera read-only over at most one bounded serial relay session per invocation: a battery/mobile-data cost warning precedes the first camera access, sessions keep a 30-second gap and a 30-minute total budget, and exactly one narrow SD inventory window is read. Default discovery stays passive and cloud-only, and the inspection module is imported only when the flag is present.
+- The table and generated TOML now map the internal evidence states to `yes`/`no`/`unknown` exclusively at the output boundary. `CAPTURE_MODE` is a fresh read-only observation of the current setting; this version retrieves no media, so `PHOTO` and `VIDEO` remain `unknown` and no capability is inferred from SD rows, companion images or read errors.
+- Per-camera failures are isolated with fixed sanitized labels and running numbers on `stderr`; a technical partial failure keeps the usable table or parseable TOML and exits non-zero. A commented `media_mode` recommendation appears only for unambiguous capability evidence with an implemented bridge path, never from the provider or current mode alone. Synthetic offline tests establish no hardware support.
+
 ### Native PIR still eligibility ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 
 - Shared session and transfer checks now reject ineligible recording fields and same-second collisions before original retrieval, while preserving conservative ambiguity matching and strict identity checks. Early session rejections consume the native single-read binding with the primary error preserved and exactly one physical close; later attempts stop as `DOWNLOAD / CLOSED` before requests `260` and `262`. Generic and exact-card reads retain accepted raw source 132; the camera-zone service still requires raw source 4. Synthetic offline tests do not establish support for other triggers, statuses or camera models.

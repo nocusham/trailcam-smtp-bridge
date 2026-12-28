@@ -18,7 +18,7 @@ Use a non-root account on Linux x86-64 with Python 3.12+ (`venv` and `pip`). Aut
 
 1. Clone the source with `git clone https://github.com/nocusham/trailcam-smtp-bridge trailcam-src` and run `cd trailcam-src`.
 2. Follow the [local build and installation steps](docs/en/INSTALLATION.md#private-source-installation). Build the ZIP, run `install.sh` and verify the stopped installation with `inspect-fresh`.
-3. Enter the matching account in `config/.env`. Use [`trailcam-smtp-bridge devices --provider ucon` or `--provider ubox`](docs/en/INSTALLATION.md#account-camera-discovery) to find camera UIDs privately.
+3. Enter the matching account in `config/.env`. Use [`trailcam-smtp-bridge devices --provider ucon` or `--provider ubox`](docs/en/INSTALLATION.md#account-camera-discovery) to find camera UIDs privately. An optional [`--check-modes`](docs/en/INSTALLATION.md#optional-read-only-camera-inspection) flag inspects each camera read-only; it can wake cameras and consume battery and mobile data.
 4. Set camera time zones and routes in `config/config.toml`, complete `config/.env` and [check both files offline](docs/en/CONFIGURATION.md#offline-preflight).
 5. [Run one foreground poll](docs/en/OPERATIONS.md#foreground-and-continuous-runs), then enable downloads and delivery when ready. Review the [systemd unit](docs/en/OPERATIONS.md#systemd) before starting it.
 
