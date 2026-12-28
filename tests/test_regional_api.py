@@ -15,6 +15,7 @@ import httpcore
 from trailcam_smtp_bridge.cloud_api import (
     ApiError,
     ProviderSession,
+    configure_regional_client,
     list_devices,
     open_session as _open_session,
     post_json,
@@ -676,6 +677,138 @@ class RegionalTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(warning.getvalue().splitlines(), [UNVERIFIED_REGIONAL_API_WARNING] * 2)
         for marker in (REGIONAL_HOST, SYNTHETIC_PUBLIC_IPV4, 'synthetic-token', 'synthetic-session'):
             self.assertNotIn(marker, warning.getvalue())
+
+
+class RegionalChannelSelectionTests(unittest.IsolatedAsyncioTestCase):
+    def channel_doubles(self, calls):
+        async def default_resolver(*args):
+            calls['default_resolver'].append(args)
+            raise AssertionError(f'unexpected default resolver call {len(calls["default_resolver"])}')
+
+        def default_factory():
+            calls['default_factory'].append(())
+            raise AssertionError(f'unexpected default transport factory call {len(calls["default_factory"])}')
+
+        async def test_resolver(*args):
+            calls['test_resolver'].append(args)
+            return (ipaddress.ip_address(SYNTHETIC_PUBLIC_IPV4),)
+
+        def test_factory():
+            calls['test_factory'].append(())
+            return httpx.MockTransport(handler_for(calls['requests']))
+
+        return {
+            'default_resolver': default_resolver,
+            'default_factory': default_factory,
+            'test_resolver': test_resolver,
+            'test_factory': test_factory,
+        }
+
+    def channel_calls(self):
+        return {
+            name: []
+            for name in ('default_resolver', 'default_factory', 'test_resolver', 'test_factory', 'requests')
+        }
+
+    def channel_patches(self, calls, doubles, warning):
+        return (
+            regional_rule(),
+            patch('trailcam_smtp_bridge.cloud_transport._is_public_address', return_value=True),
+            patch('trailcam_smtp_bridge.cloud_transport.resolve_public_addresses_async',
+                  doubles['default_resolver']),
+            patch('trailcam_smtp_bridge.cloud_transport.default_regional_transport_factory',
+                  doubles['default_factory']),
+            patch('trailcam_smtp_bridge.cloud_transport.socket.getaddrinfo',
+                  side_effect=AssertionError('unexpected real DNS')),
+            contextlib.redirect_stderr(warning),
+        )
+
+    async def assert_partial_pair_rejected(self, component):
+        calls = self.channel_calls()
+        doubles = self.channel_doubles(calls)
+        warning = io.StringIO()
+        kwargs = {
+            'regional_transport_factory' if component == 'factory' else 'regional_resolver':
+                doubles[f'test_{component}'],
+        }
+        patches = self.channel_patches(calls, doubles, warning)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            async with httpx.AsyncClient(
+                    transport=httpx.MockTransport(handler_for(calls['requests'])), trust_env=False) as client:
+                configure_regional_client(client, allow_default=True)
+                stored = (
+                    getattr(client, '_trailcam_regional_transport_factory'),
+                    getattr(client, '_trailcam_regional_resolver'),
+                )
+                with self.assertRaises(ApiError) as caught:
+                    await _open_session(
+                        client, 'fixture@example.invalid', 'synthetic', provider='ubox', **kwargs,
+                    )
+                self.assertEqual(stored, (
+                    getattr(client, '_trailcam_regional_transport_factory'),
+                    getattr(client, '_trailcam_regional_resolver'),
+                ))
+        self.assertEqual((caught.exception.stage, caught.exception.diagnostic_kind),
+                         ('login', 'disallowed_host'))
+        for name in ('default_resolver', 'default_factory', 'test_resolver', 'test_factory'):
+            self.assertEqual(calls[name], [], name)
+        self.assertEqual([request.url.path for request in calls['requests']], [UBOX_PROVIDER.login_path])
+        self.assertEqual(warning.getvalue(), '')
+
+    async def test_only_explicit_factory_does_not_complete_client_pair(self):
+        await self.assert_partial_pair_rejected('factory')
+
+    async def test_only_explicit_resolver_does_not_complete_client_pair(self):
+        await self.assert_partial_pair_rejected('resolver')
+
+    async def assert_complete_pair_accepted(self, *, from_client):
+        calls = self.channel_calls()
+        doubles = self.channel_doubles(calls)
+        warning = io.StringIO()
+        patches = self.channel_patches(calls, doubles, warning)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            async with httpx.AsyncClient(
+                    transport=httpx.MockTransport(handler_for(calls['requests'])), trust_env=False) as client:
+                if from_client:
+                    configure_regional_client(
+                        client,
+                        transport_factory=doubles['test_factory'],
+                        resolver=doubles['test_resolver'],
+                    )
+                    kwargs = {}
+                else:
+                    configure_regional_client(client, allow_default=True)
+                    kwargs = {
+                        'regional_transport_factory': doubles['test_factory'],
+                        'regional_resolver': doubles['test_resolver'],
+                    }
+                stored = (
+                    getattr(client, '_trailcam_regional_transport_factory'),
+                    getattr(client, '_trailcam_regional_resolver'),
+                )
+                session, devices = await _open_session(
+                    client, 'fixture@example.invalid', 'synthetic', provider='ubox', **kwargs,
+                )
+                self.assertEqual(stored, (
+                    getattr(client, '_trailcam_regional_transport_factory'),
+                    getattr(client, '_trailcam_regional_resolver'),
+                ))
+        self.assertEqual(session.api_origin, REGIONAL_ORIGIN)
+        self.assertEqual(devices, [])
+        self.assertEqual(calls['default_resolver'], [])
+        self.assertEqual(calls['default_factory'], [])
+        self.assertEqual(len(calls['test_resolver']), 1)
+        self.assertEqual(len(calls['test_factory']), 1)
+        self.assertEqual([request.url.path for request in calls['requests']], [
+            UBOX_PROVIDER.login_path,
+            UBOX_PROVIDER.devices_path,
+        ])
+        self.assertEqual(warning.getvalue(), UNVERIFIED_REGIONAL_API_WARNING + '\n')
+
+    async def test_complete_explicit_and_client_pairs_are_used_atomically(self):
+        for from_client in (False, True):
+            with self.subTest(from_client=from_client):
+                await self.assert_complete_pair_accepted(from_client=from_client)
 
 
 class RegionalReviewRegressionTests(unittest.IsolatedAsyncioTestCase):

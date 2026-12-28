@@ -89,11 +89,12 @@ def configure_regional_client(client, *, transport_factory=None, resolver=None, 
 
 
 def _session_channel(client, transport_factory, resolver):
-    if transport_factory is None:
-        transport_factory = getattr(client, _FACTORY_ATTRIBUTE, None)
-    if resolver is None:
-        resolver = getattr(client, _RESOLVER_ATTRIBUTE, None)
-    return transport_factory, resolver
+    if transport_factory is not None or resolver is not None:
+        return transport_factory, resolver
+    return (
+        getattr(client, _FACTORY_ATTRIBUTE, None),
+        getattr(client, _RESOLVER_ATTRIBUTE, None),
+    )
 
 
 @contextmanager
