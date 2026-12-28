@@ -338,8 +338,8 @@ class DownloadPathTests(unittest.TestCase):
                                            (profile.queue_key, 'due', 'archive', 'open', None, 0))
                         else:
                             with db:
-                                db.execute('UPDATE ubox_intake SET pending_active_utc=? WHERE camera_uid=?',
-                                           (T + 10, profile.queue_key))
+                                db.execute('UPDATE ubox_intake SET more_clips=1 WHERE camera_uid=?',
+                                           (profile.queue_key,))
                         self.assertEqual(legacy_download_mode(db, profile, T + 120), expected)
                         self.assertIsNone(profile.media_mode)
 

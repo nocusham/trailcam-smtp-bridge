@@ -98,13 +98,27 @@ def exclusive_original(db, uid, ident, stamp, sd, extra=()):
     return not any(other != ident or value != stamp for other, value in known.items())
 
 
+def is_ubox_photo_identity(uid, ident):
+    """True when a row claims the automatic UBox SD original-photo identity form."""
+    return (isinstance(uid, str) and uid.startswith('ubox:')
+            and type(ident) is str and ident.startswith('ubox-photo-'))
+
+
 def is_ubox_sd_photo(meta, uid, ident, stamp, sd):
-    """True only for a verified automatic UBox SD original photo identity."""
+    """True only for a verified automatic UBox SD original photo identity.
+
+    All typed fields must be exact JSON integers (not floats), and conflicting
+    source fields (source_kind, video_derived) must be absent entirely. The normal
+    writer never emits them for an original photo; their presence, an explicit
+    null source_kind, or a float type/et_utc makes the identity inconsistent.
+    """
     return (isinstance(meta, dict) and isinstance(uid, str) and uid.startswith('ubox:')
             and type(stamp) is int and type(sd) is int and 0 <= stamp <= 0xffffffff
             and stamp == sd and ident == f'ubox-photo-{stamp}'
-            and meta.get('itemid') == ident and meta.get('et_utc') == stamp
-            and meta.get('type') == 4 and meta.get('source_kind') is None)
+            and meta.get('itemid') == ident
+            and type(meta.get('et_utc')) is int and meta.get('et_utc') == stamp
+            and type(meta.get('type')) is int and meta.get('type') == 4
+            and 'source_kind' not in meta and 'video_derived' not in meta)
 
 
 def delivery_hold(db, row):
@@ -123,7 +137,11 @@ def delivery_hold(db, row):
         # clip, while a second identity at the same timestamp remains unsafe.
         known = known_captures(db, uid, sd, sd + 1)
         return None if known == {ident: stamp} else 'ambiguous'
-    if is_ubox_sd_photo(meta, uid, ident, stamp, sd):
+    if is_ubox_photo_identity(uid, ident):
+        # A row claiming the automatic UBox photo identity must pass strict
+        # validation; there is no fallback to the general original check.
+        if not is_ubox_sd_photo(meta, uid, ident, stamp, sd):
+            return 'ambiguous'
         # A verified UBox SD original uses its exact second: an adjacent second is a
         # distinct capture, while a second identity at the same second stays unsafe.
         known = known_captures(db, uid, sd, sd + 1)

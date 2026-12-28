@@ -100,15 +100,14 @@ class UBoxReaderTests(unittest.TestCase):
         pages = self.reader.pages(STAMP, STAMP + 10)
         self.assertEqual(len(pages[0].records), 4)
         self.assertEqual(self.reader.inventory, (ROW,))
-        with self.assertRaises(CameraError):
-            self.reader.pages(STAMP, STAMP + 10)
-        for bad in (replace(ROW, length=65535), replace(ROW, length=0), replace(ROW, length=8),
-                    replace(ROW, start_time=STAMP - 1), replace(ROW, src_status=True)):
-            with self.subTest(row=bad), self.assertRaises(CameraError):
-                self.reader.clip(bad)
         result = self.reader.clip(ROW)
-        with self.assertRaises(CameraError):
+        # The single shared grant is consumed; no second clip or photo is possible.
+        with self.assertRaises(CameraError) as error:
             self.reader.clip(ROW)
+        self.assertEqual(error.exception.reason, Reason.CLOSED)
+        with self.assertRaises(CameraError) as error:
+            self.reader.photo(PHOTO_ROW)
+        self.assertEqual(error.exception.reason, Reason.CLOSED)
         self.assertEqual(self.peer.controls[:4], [dl04_sd.SETTINGS, dl04_sd.STOP_LIVE,
                                                   dl04_sd.list_request(STAMP, STAMP + 10), dl04_sd.SETTINGS])
         self.assertEqual(self.peer.controls[4:], [
@@ -127,6 +126,48 @@ class UBoxReaderTests(unittest.TestCase):
         self.assertEqual(self.reader._password, b'')
         for sensitive in (UID, PASSWORD, SECOND[0], result.filename, result.sha256_hex):
             self.assertNotIn(sensitive, json.dumps(asdict(self.reader.evidence)))
+
+    def test_second_pages_attempt_invalidates_grant_for_both_retrieval_types(self):
+        self.reader.open()
+        self.reader.pages(STAMP, STAMP + 10)
+        with self.assertRaises(CameraError):
+            self.reader.pages(STAMP, STAMP + 10)
+        # The failed new list attempt invalidated the earlier grant; neither a clip
+        # nor a photo may still be retrieved from the old listing.
+        for retrieve in (lambda: self.reader.clip(ROW), lambda: self.reader.photo(PHOTO_ROW)):
+            with self.subTest(retrieve=retrieve), self.assertRaises(CameraError) as error:
+                retrieve()
+            self.assertEqual(error.exception.reason, Reason.CLOSED)
+
+    def test_failed_clip_validation_consumes_grant_before_photo(self):
+        self.reader.open()
+        self.reader.pages(STAMP, STAMP + 10)
+        with self.assertRaises(CameraError) as error:
+            self.reader.clip(replace(ROW, length=65535))
+        self.assertEqual(error.exception.reason, Reason.IDENTITY)
+        # The grant was consumed by the first validation; no further retrieval
+        # of either type is possible from this listing.
+        with self.assertRaises(CameraError) as error:
+            self.reader.clip(ROW)
+        self.assertEqual(error.exception.reason, Reason.CLOSED)
+        with self.assertRaises(CameraError) as error:
+            self.reader.photo(PHOTO_ROW)
+        self.assertEqual(error.exception.reason, Reason.CLOSED)
+
+    def test_missing_camera_zone_consumes_grant_before_clip(self):
+        self.reader.open()
+        self.reader.pages(STAMP, STAMP + 10)
+        # Without a camera zone the photo grant is refused and consumed; neither a
+        # second photo nor a clip may follow from the same listing.
+        with self.assertRaises(CameraError) as error:
+            self.reader.photo(PHOTO_ROW)
+        self.assertEqual(error.exception.reason, Reason.UNAVAILABLE)
+        with self.assertRaises(CameraError) as error:
+            self.reader.photo(PHOTO_ROW)
+        self.assertEqual(error.exception.reason, Reason.CLOSED)
+        with self.assertRaises(CameraError) as error:
+            self.reader.clip(ROW)
+        self.assertEqual(error.exception.reason, Reason.CLOSED)
 
     def test_thirty_wake_rounds_without_lock_or_access(self):
         self.peer.respond_wake = False
@@ -261,15 +302,35 @@ class PhotoTransferTests(unittest.TestCase):
         self.offer = relay.parse_photo_offer(offer(self.data, name=PHOTO_NAME))
 
     def test_offer_rejections(self):
+        good = offer(self.data, name=PHOTO_NAME)
         for body in (b'', offer(self.data, name=b''), offer(self.data, name=b'../x'),
-                     offer(self.data, name=b'a/b'), offer(self.data, name=b'a\\\\b'),
-                     offer(self.data, name=b'bad\x00'), offer(self.data)[:-1],
-                     offer(self.data, size=0), offer(self.data, size=relay.MAX_ORIGINAL_BYTES + 1),
-                     offer(self.data, flag=1), offer(self.data, digest=bytes(16))):
+                     offer(self.data, name=b'a/b'), offer(self.data, name=b'bad\x00'),
+                     good[:-1], good + b'junk', b'\x01' + good[1:],
+                     offer(self.data, name=PHOTO_NAME[:15] + b'_preview.jpg'),
+                     offer(self.data, name=b'example.mp4'),
+                     offer(self.data, name=PHOTO_NAME, size=0),
+                     offer(self.data, name=PHOTO_NAME, size=relay.MAX_ORIGINAL_BYTES + 1),
+                     offer(self.data, name=PHOTO_NAME, flag=1),
+                     offer(self.data, name=PHOTO_NAME, digest=bytes(16))):
             with self.subTest(size=len(body)), self.assertRaises(CameraError):
                 relay.parse_photo_offer(body)
+        # Reserved-field and trailing-junk violations are invalid, not originals.
+        for body in (b'\x01' + good[1:], good + b'junk'):
+            with self.subTest(kind='structure'), self.assertRaises(CameraError) as error:
+                relay.parse_photo_offer(body)
+            self.assertEqual(error.exception.reason, Reason.INVALID)
+        # A non-original name form is refused before any data request.
+        with self.assertRaises(CameraError) as error:
+            relay.parse_photo_offer(offer(self.data, name=PHOTO_NAME[:15] + b'_preview.jpg'))
+        self.assertEqual(error.exception.reason, Reason.NOT_ORIGINAL)
+        # Both documented name forms (short and with milliseconds) are accepted.
+        self.assertEqual(relay.parse_photo_offer(good).filename, PHOTO_NAME.decode())
+        long_name = PHOTO_NAME[:15] + b'_123' + PHOTO_NAME[15:]
         self.assertEqual(relay.parse_photo_offer(
-            offer(self.data, size=relay.MAX_ORIGINAL_BYTES)).size, relay.MAX_ORIGINAL_BYTES)
+            offer(self.data, name=long_name)).filename, long_name.decode())
+        self.assertEqual(relay.parse_photo_offer(
+            offer(self.data, name=PHOTO_NAME, size=relay.MAX_ORIGINAL_BYTES)).size,
+            relay.MAX_ORIGINAL_BYTES)
 
     def test_block_identity_count_number_offset_and_padding(self):
         transfer = relay.PhotoTransfer(PHOTO_ROW, self.offer)

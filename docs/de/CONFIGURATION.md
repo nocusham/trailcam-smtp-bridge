@@ -159,9 +159,10 @@ Mit `media_mode = "photo"` auf einer UBox-Kamera nutzt der Dienst denselben pass
 
 Verhalten im Überblick:
 
-- **Batterie- und Datenkosten.** Ein fälliger Hinweis kann die Kamera für eine begrenzte Sitzung und höchstens ein Original je Kamera und Durchlauf wecken, genau wie beim Clip-Pfad. Reine Videogeräte finden keinen Fotokandidaten, verbrauchen den Hinweis und wecken erst bei neuer Aktivität erneut.
+- **Batterie- und Datenkosten.** Ein fälliger Hinweis kann die Kamera für eine begrenzte Sitzung und höchstens ein Original je Kamera und Durchlauf wecken, genau wie beim Clip-Pfad. Reine Videogeräte finden keinen Fotokandidaten; eine begrenzte Nachprüfung (höchstens 180 Sekunden, am Hinweis verankert) holt verspätet sichtbare SD-Daten nach, danach wird der Hinweis verbraucht und die Kamera weckt erst bei neuer Aktivität erneut.
 - **Kein stiller Wechsel.** Bei fehlendem `media_mode` bleibt nur die bisherige fällige Legacy-Arbeit (UBox: der verifizierte Clip-Workflow). Die Bridge wechselt nie selbst zwischen Foto und Video.
-- **Moduswechsel.** Foto und Video teilen den kameraweiten Aktivitätshinweis und das Scanfenster. Ein Moduswechsel kann Restarbeit des vorherigen Modus bis zu einem ausreichend neuen Aktivitätshinweis zurückstellen; das überlappende Fenster und die dauerhaften Belege je Sekunde holen sie dann genau einmal nach, nie doppelt.
+- **Moduswechsel.** Foto- und Video-Fälligkeit werden getrennt verfolgt. Ein Moduswechsel verbraucht oder weckt keine offene Arbeit des anderen Modus: Offene Foto-Sekunden bleiben bei der Rückkehr zum Fotomodus ohne neue Bewegung fällig, und eine offene Clip-Serie weckt niemals den Fotomodus. Dauerhafte Belege je Sekunde verhindern Duplikate.
+- **Fehlerhafte Kandidaten.** Ein dauerhaft ungültiges Original (Identitätskonflikt, ungültige Daten, Prüfsummenfehler) wird nach drei protokollierten Versuchen übersprungen, damit die nächste zulässige Sekunde verarbeitet wird; vorübergehende Transportfehler wiederholen sich mit Backoff.
 - **Originale bleiben bytegleich.** Das archivierte Original ist das verifizierte JPEG; Footer werden nur auf der Kopie je Route gerendert, ohne Video-Header oder Video-Kennzeichnung. Zwei nachgewiesene Originale in benachbarten Sekunden (T und T+1) sperren einander nicht.
 - **Grenzen der Belege.** Eine SD-Zeile, ein Begleit-JPEG (Typ 2), ein Video oder ein abgelehnter Typ-3-Versuch ist kein positiver Nachweis für ein Foto. Erst ein vollständig validiertes, dauerhaft gespeichertes Original bestätigt die Fotofähigkeit für diese Kamera.
 

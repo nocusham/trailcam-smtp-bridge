@@ -3,6 +3,7 @@ import hashlib
 import secrets
 import struct
 from dataclasses import dataclass
+from datetime import datetime
 from ipaddress import IPv4Address
 from socket import AF_INET, SOCK_DGRAM, socket
 from time import monotonic
@@ -37,6 +38,7 @@ class UBoxSessionEvidence(p4p_relay.WakeEvidence):
     duplicates: int = 0
     close_reply: bool = False
     local_closed: bool = False
+    local_close_uncertain: bool = False
 
 
 @dataclass(frozen=True, repr=False)
@@ -150,16 +152,32 @@ class PhotoOffer:
 
 
 def parse_photo_offer(body: bytes) -> PhotoOffer:
-    """Decode a 261 original offer with the original size bound and a safe name."""
-    if len(body) < 28 or not 1 <= body[6] <= len(body) - 28 or body[7] != 0:
+    """Decode a 261 original offer; full structure and name form checked before data.
+
+    Mirrors dl04_original.OriginalBlocks: reserved zero bytes, exact length, size and
+    digest bounds, and the documented short/long original name form with a valid local
+    capture-second prefix. Anything else is refused before the data request (262).
+    """
+    if len(body) < 28 or body[:6] != bytes(6):
+        raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+    name_length = int.from_bytes(body[6:8], 'little')
+    if not 1 <= name_length <= 128 or body[7] != 0 or len(body) != 28 + name_length:
         raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
     size = int.from_bytes(body[8:12], 'little')
     digest = body[12:28]
-    name = body[28:28 + body[6]]
-    if (not 0 < size <= MAX_ORIGINAL_BYTES or not any(digest) or not name.strip(b' .')
-            or any(c < 32 or c > 126 for c in name) or any(t in name for t in (b'/', b'\\', b'..', b':'))):
+    if not 0 < size <= MAX_ORIGINAL_BYTES or not any(digest):
         raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
-    return PhotoOffer(size, digest, name.decode('ascii'))
+    try:
+        name = body[28:].decode('ascii')
+    except UnicodeDecodeError:
+        raise CameraError(Stage.DOWNLOAD, Reason.INVALID) from None
+    if not dl04_original._NAME.fullmatch(name):
+        raise CameraError(Stage.DOWNLOAD, Reason.NOT_ORIGINAL)
+    try:
+        datetime.strptime(name[:15], '%Y%m%d_%H%M%S')
+    except ValueError:
+        raise CameraError(Stage.DOWNLOAD, Reason.INVALID) from None
+    return PhotoOffer(size, digest, name)
 
 
 class PhotoTransfer:
@@ -240,6 +258,7 @@ class UBoxReader:
         self._buffer = bytearray()
         self._partial = False
         self._window = None
+        self._read_grant = False
         self.inventory: tuple[Recording, ...] = ()
         self._photo_rows: tuple[Recording, ...] = ()
         self._camera_zone = camera_zone
@@ -372,6 +391,11 @@ class UBoxReader:
             self._poll(deadline)
 
     def pages(self, begin: int, end: int) -> tuple[SDPage, ...]:
+        # A new list attempt invalidates any earlier grant, even on failure.
+        self._read_grant = False
+        self._window = None
+        self._photo_rows = ()
+        self.inventory = ()
         if self.evidence.phase != 'ready':
             raise CameraError(Stage.LIST, Reason.CLOSED)
         request = dl04_sd.list_request(begin, end)
@@ -399,7 +423,21 @@ class UBoxReader:
         self._photo_rows = rows
         self.inventory = unique_videos(rows, begin, end)
         self.evidence.phase = 'listed'
+        self._read_grant = True
         return pages
+
+    def _consume_grant(self) -> tuple[int, int]:
+        """Consume the single read permission before any validation or transfer.
+
+        Both clip() and photo() share one grant per successful pages() call. A
+        failed validation, a new list attempt, or close() all invalidate it, so
+        no second retrieval of either type is possible from the same listing.
+        """
+        if (not self._read_grant or self._window is None
+                or self.evidence.phase != 'listed'):
+            raise CameraError(Stage.DOWNLOAD, Reason.CLOSED)
+        self._read_grant = False
+        return self._window
 
     def _offer(self, row):
         self.evidence.phase = 'metadata'
@@ -415,9 +453,7 @@ class UBoxReader:
         raise CameraError(Stage.DOWNLOAD, Reason.TIMEOUT)
 
     def clip(self, recording: Recording) -> VerifiedClip:
-        if self.evidence.phase != 'listed' or self._window is None:
-            raise CameraError(Stage.DOWNLOAD, Reason.CLOSED)
-        begin, end = self._window
+        begin, end = self._consume_grant()
         if (not recording.valid() or not 0 < recording.length < 65535
                 or not begin <= recording.start_time < end
                 or [row for row in self.inventory if row.start_time == recording.start_time] != [recording]):
@@ -458,13 +494,9 @@ class UBoxReader:
 
     def photo(self, recording: Recording) -> Original:
         """One verified type-3 original; the one-time grant is consumed up front."""
-        if self.evidence.phase != 'listed' or self._window is None:
-            raise CameraError(Stage.DOWNLOAD, Reason.CLOSED)
+        begin, end = self._consume_grant()
         if self._camera_zone is None:
             raise CameraError(Stage.DOWNLOAD, Reason.UNAVAILABLE)
-        begin, end = self._window
-        # Consume the single read permission before any attempt or validation, so a
-        # failure never permits a second photo or clip retrieval from this listing.
         self.evidence.phase = 'metadata'
         # Strict PIR photo identity: exact raw source byte, no high-bit masking, and
         # exactly one distinct raw row for this second in the complete inventory.
@@ -502,6 +534,7 @@ class UBoxReader:
     def close(self) -> None:
         self._password = b''
         self._abort_requested = None
+        self._read_grant = False
         self.inventory = ()
         self._photo_rows = ()
         self._camera_zone = None
@@ -522,5 +555,12 @@ class UBoxReader:
                         break
         finally:
             udp, self._udp, self._alive = self._udp, None, None
-            udp.close()
+            try:
+                udp.close()
+            except OSError:
+                # The local socket close failed: whether the OS released the port
+                # is uncertain. A new relay session could collide with the old
+                # binding, so this is distinct from a missing remote CLOSE_REPLY.
+                self.evidence.local_close_uncertain = True
+                raise CameraError(Stage.CLOSE, Reason.UNAVAILABLE) from None
             self.evidence.local_closed = True

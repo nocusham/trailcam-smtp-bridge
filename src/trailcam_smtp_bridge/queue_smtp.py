@@ -27,7 +27,9 @@ from trailcam_smtp_bridge.safe_diagnostics import (
     FooterOrientationError, FooterRenderError, FooterValidationError,
     VideoDecodeError, VideoOversizeError, VideoValidationError, error_fields,
 )
-from trailcam_smtp_bridge.service_download import delivery_hold, is_ubox_sd_photo
+from trailcam_smtp_bridge.service_download import (
+    delivery_hold, is_ubox_photo_identity, is_ubox_sd_photo,
+)
 from trailcam_smtp_bridge.smtp_retry import retry_due, rollback_unsent, release_unsent
 from trailcam_smtp_bridge.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, effective_limit, message_bytes, remember_limit
 from trailcam_smtp_bridge.smtp_pacing import Pacer, DEFAULT_INTERVAL, validate_interval
@@ -228,7 +230,12 @@ def prepare(row, load_image, build_message, sender, recipient, *, camera_name=No
                    and type(event.get('et_utc')) is int and event['et_utc'] == stamp
                    and type(event.get('type')) is int and event['type'] == 1
                    and type(sd) is int and abs(sd - stamp) <= 2 and bool(path))
-    if not original_ok and not is_ubox_sd_photo(event, uid, ident, stamp, sd):
+    if is_ubox_photo_identity(uid, ident):
+        # A row claiming the automatic UBox photo identity must pass strict
+        # validation; there is no fallback to the general original check.
+        if not is_ubox_sd_photo(event, uid, ident, stamp, sd):
+            raise DeliveryError('Inconsistent UBox photo identity metadata')
+    elif not original_ok:
         raise DeliveryError('Missing or inconsistent original receipt or event metadata')
     image = load_image(Path(path))
     data, ext, w, h, filename = image

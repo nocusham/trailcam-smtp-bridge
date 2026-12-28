@@ -159,9 +159,10 @@ With `media_mode = "photo"` on a UBox camera, the worker uses the same passive `
 
 Behavior notes:
 
-- **Battery and data cost.** A due hint can wake the camera for one bounded session and at most one original per camera and cycle, exactly like the clip path. Video-only devices find no photo candidate, absorb the hint and do not wake again until new activity.
+- **Battery and data cost.** A due hint can wake the camera for one bounded session and at most one original per camera and cycle, exactly like the clip path. Video-only devices find no photo candidate; a bounded recheck (at most 180 seconds, anchored to the hint) catches delayed SD visibility, then the hint is absorbed and the camera does not wake again until new activity.
 - **No silent switching.** An unset `media_mode` keeps only due legacy work (UBox: the verified clip workflow). The bridge never switches between photo and video on its own.
-- **Mode changes.** Photo and video share the camera-level activity hint and scan window. Switching modes can defer the previous mode's remaining work until a sufficiently new activity hint; the overlapping window and durable per-second evidence then recover it exactly once, never duplicated.
+- **Mode changes.** Photo and video due-ness are tracked independently. Switching modes neither consumes nor wakes the other mode's open work: open photo seconds remain due when returning to photo mode without new movement, and an open clip series never wakes photo mode. Durable per-second evidence prevents duplication.
+- **Failing candidates.** A permanently invalid original (identity conflict, invalid data, checksum mismatch) is skipped after three recorded attempts so the next eligible second is processed; transient transport errors retry with backoff.
 - **Originals stay byte-identical.** The archived original is the verified JPEG; footers render only on the per-route copy, and no video header or video marking is applied. Two proven originals at adjacent seconds (T and T+1) do not block each other.
 - **Evidence limits.** A listed SD row, a companion JPEG (type 2), a video, or a rejected type-3 attempt is not positive photo evidence. Only a fully validated, durably stored original confirms photo capability for that camera.
 

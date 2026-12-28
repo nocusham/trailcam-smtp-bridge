@@ -1416,8 +1416,8 @@ class MediaModeWorkerTests(unittest.TestCase):
                     db, UCON_KEY, 'due-photo', BASE_NOW + 60, '{"type":1}',
                     [('ucon_archive', 'ucon-archive@example.invalid')],
                 )
-                db.execute('UPDATE ubox_intake SET pending_active_utc=? WHERE camera_uid=?',
-                           (BASE_NOW + 60, UBOX_KEY))
+                db.execute('UPDATE ubox_intake SET more_clips=1 WHERE camera_uid=?',
+                           (UBOX_KEY,))
                 db.commit()
 
         rc, out, _, photo_reader, video_reader = self._run_service(

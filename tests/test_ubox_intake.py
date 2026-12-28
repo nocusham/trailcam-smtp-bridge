@@ -111,7 +111,7 @@ class ActivityTests(unittest.TestCase):
         route, = self.profile.selected()
         other = replace(route, route_name='other', recipient='other@example.invalid')
         with self.db:
-            self.db.execute('UPDATE ubox_intake SET pending_active_utc=?', (T+1,))
+            self.db.execute('UPDATE ubox_intake SET more_clips=1')
             route_state.create_event(self.db, UBOX_KEY, 'held', T, '{}', [(route.route_name, route.recipient)])
             route_state.change_state(self.db, UBOX_KEY, 'held', route.route_name, 'open', 'uncertain')
         self.assertFalse(intake.ubox_due(self.db, UBOX_KEY, T+2, routes=[route]))
@@ -150,8 +150,8 @@ class EvidenceWorkerTests(unittest.IsolatedAsyncioTestCase):
             with closing(open_queue(queue)) as db:
                 init_intake(db, [UCON_KEY, UBOX_KEY], T - 60)
                 with db:
-                    db.execute('UPDATE ubox_intake SET pending_active_utc=? WHERE camera_uid=?',
-                               (T + 10, UBOX_KEY))
+                    db.execute('UPDATE ubox_intake SET more_clips=1 WHERE camera_uid=?',
+                               (UBOX_KEY,))
                 with (
                     patch('time.time', return_value=T + 120),
                     patch.object(intake.p4p_relay, 'discover_relay_endpoints',
@@ -472,8 +472,10 @@ class WorkerTests(unittest.TestCase):
         self.worker((T, T), (T+60, T+10))
         self.render_error = True
         self.worker((T+90, T+10), expected=1)
+        # Video drain state is tracked by more_clips; the photo flag stays clear
+        # because the inventory holds no photo candidates.
         self.assertEqual(self.rows('SELECT more_clips,last_scan_utc,pending_active_utc FROM ubox_intake'),
-                         [(1, T+10, T+10)])
+                         [(1, T+10, None)])
         self.worker((T+120, T+120))
         self.assertEqual(len(self.sessions), 2)
         self.render_error = False

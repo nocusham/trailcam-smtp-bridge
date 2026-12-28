@@ -46,51 +46,118 @@ cloud image, live image, video frame or FFmpeg exists.
 
 Schema 4 is retained deliberately: the update/rollback system keeps current state and
 runs the previous runtime against it, so a schema-version bump would break rollback.
-Photo and video therefore share the camera-level columns of `ubox_intake`
-(`baseline_active_utc`, `pending_active_utc`, `last_scan_utc`, `last_session_utc`,
-`failures`, `first_failure`, `last_failure`, `next_due`, `reason`). `more_clips` remains
-video-only. No hidden JSON state, side files, foreign provider keys or negative times
-are introduced. Durable per-second dedup lives in the existing evidence tables
+No hidden JSON state, side files, foreign provider keys or negative times are
+introduced. Durable per-second dedup lives in the existing evidence tables
 (`downloads`, `events`, `delivery_marks`, `media_cleanup`, `historical_deliveries`)
 via `sd_photo_evidence.assess_photo_candidates`.
 
-| Transition | Due signal | Window | Completion | Isolation |
+**Mode isolation (correction #1).** Photo due-ness and video due-ness use separate
+columns: `pending_active_utc` is the photo flag, `more_clips` is the video flag.
+`sync_ubox_activity` sets **both** on genuinely new activity (the hint alone cannot
+distinguish photo from video work). Each mode clears only its own flag on completion
+and sets the other mode's flag only when the scanned inventory shows unprocessed work
+of that type. The scan window always starts at `max(start_utc, capture_cutoff)` —
+`last_scan_utc` never excludes potentially open work — so a mode switch cannot move
+the window past the other mode's unprocessed seconds. The 30 s minimum session gap
+(`last_session_utc`, `next_due`) remains camera-wide.
+
+| Transition | Photo due (`pending_active_utc`) | Video due (`more_clips`) | Window | Isolation |
 | --- | --- | --- | --- | --- |
-| Idle, first valid hint | none (baseline set) | none | baseline = hint | no wake |
+| Idle, first valid hint | none (baseline set) | none | none | no wake |
 | Unchanged/older/invalid hint | none | none | none | no wake |
-| New hint, video mode | `pending OR more_clips` | `[max(start,last_scan-900,cutoff), now+60)` | one clip; `more_clips` if clips remain; else absorb pending | unchanged legacy |
-| New hint, photo mode | `pending` only (ignores `more_clips`) | same shared window | one original; keep pending if new photo candidates remain; else absorb pending | open clip series alone (`more_clips=1`, `pending=NULL`) never wakes photo |
-| Photo series T,T+1,T+2 | pending kept while candidates remain | overlapping window re-scan | oldest first, one per session, evidence-deduped | each candidate exactly once |
-| Photo → video mid-series | video due rules | shared window | the video session may absorb the shared camera-level hint | remaining photo work is **deferred** until a sufficiently new hint, then recovered once via the overlapping window + evidence dedup; never duplicated (documented limit of the single shared row) |
-| Video → photo with pending hint | photo due (`pending`) | shared window | at most one bounded session, then absorb | no reset, no burst |
-| disabled → active | rows preserved (`INSERT OR IGNORE`) | from persisted `start_utc`/`last_scan_utc` | no reset | other cameras unaffected |
-| explicit → unset | legacy due work only | legacy window | legacy rules | no silent photo↔video switch |
-| crash / restart | persisted row + evidence | overlapping window re-scan | evidence-deduped resume | no double commit |
+| Implausible future hint (`> now+300 s`) | ignored, baseline not poisoned | ignored | none | no wake |
+| New hint (no work pending) | set = hint | set = 1 | full: `[max(start,cutoff), now+60)` | both flags set; configured mode wakes |
+| New hint while work pending | unchanged (anchor fixed) | unchanged | full window covers it | own echo cannot move the anchor |
+| Photo session, candidates remain | kept | set if unprocessed clips found | full | one original per session, oldest first |
+| Photo session, no photo work, clips pending | cleared | set = 1 | full | handoff to video mode |
+| Photo session, empty photo inventory | kept for bounded recheck | cleared | full | recheck anchored to hint |
+| Video session, clips remain | set if unprocessed photos found | kept = 1 | full | one clip per session |
+| Video session, no clip work, photos pending | set | cleared | full | handoff to photo mode |
+| Video session, empty clip inventory | cleared | kept for bounded recheck | full | recheck anchored to hint |
+| Photo → video mid-series | preserved (video does not clear it) | video sets/clears own flag | full | open photo work survives the interlude |
+| Video → photo mid-series | photo sets/clears own flag | preserved (photo does not clear it) | full | open clip series does not wake photo |
+| disabled → active | rows preserved | rows preserved | from `start_utc` | other cameras unaffected |
+| explicit → unset | legacy due work only | legacy due work only | legacy window | no silent photo↔video switch |
+| crash / restart | persisted row + evidence | persisted row + evidence | full re-scan | evidence-deduped resume, no double commit |
 
 ### Self-activity and session gap
 
 - At least 30 s between sessions (`last_session_utc`), reserved before network I/O and
   preserved across crashes.
-- Own P4P sessions advance `latest_active_utc`; hints within the 30 s self-activity
-  grace update the baseline instead of pending. A post-session refresh is best effort;
-  a refresh failure never re-triggers a stored photo.
-- A hint that arrives while older work completes is not overwritten: completion absorbs
-  at most the observed post-refresh activity into the baseline, and evidence-dedup
-  bounds any overlapping recheck. The signal cannot distinguish own echo from a
-  follow-up capture inside the grace window; this remainder is documented as a limit.
+- The self-activity grace is **dynamic**: after a productive session (work found) the
+  grace is 30 s, preserving genuine follow-up activity; after an empty scan
+  (`reason='empty_scan'`) the grace is 120 s, absorbing the documented delayed
+  own-session echo (~90 s). This distinguishes echo from genuine activity better than
+  any single fixed grace; the residual ambiguity inside the grace window is a
+  documented limit of the activity signal.
+- While work is pending, newer hints leave both the baseline and the recheck anchor
+  unchanged, so own-session echoes can neither move the anchor nor extend the recheck
+  window. A post-session refresh is best effort; a refresh failure never re-triggers
+  stored work.
 
-### Completion and empty inventories
+### Bounded recheck for delayed SD visibility (correction #2)
 
-- A complete empty inventory (or one with no new photo candidates) absorbs the pending
-  hint; there is no periodic idle SD scan and no recheck loop.
-- Delayed SD visibility is handled by the shared 15-minute overlapping window on the
-  next hint, identical to the clip path. A photo that becomes visible only after its
-  hint was absorbed is found on a later hint whose window covers it; this remainder is
-  a documented limit of the activity signal.
-- Permanently unsuitable candidates (identity conflict, invalid original) are bounded
-  by the retry backoff and camera-incident health alerts, not by a tight wake loop;
-  transient errors (timeout, unavailable, incomplete) retry with backoff while the
-  hint is preserved.
+- When a session finds **no rows at all** of its mode's type (empty inventory), the
+  data may simply not be visible on SD yet. The due flag is kept and a recheck is
+  scheduled after `RECHECK_DELAY_S = 120 s`.
+- The recheck window is anchored to the original hint timestamp
+  (`pending_active_utc`) and expires after `MAX_RECHECK_WINDOW_S = 180 s`. Own
+  sessions never move the anchor forward, so the end is fixed and restart-safe
+  (persisted in `ubox_intake`).
+- Once the window expires, the flag is cleared and the baseline absorbs everything up
+  to the session close. A capture that becomes visible only after the window expired
+  is found on the next genuinely new hint; this remainder is a documented limit.
+- There are no periodic idle SD scans: a session runs only when a due flag is set.
+
+### Per-candidate failure bounding (correction #4)
+
+- Permanent candidate errors (identity conflict, invalid structure, not-an-original,
+  checksum mismatch) are recorded per candidate in the existing `download_retries`
+  table (keyed by `camera_uid`, `itemid = ubox-photo-{stamp}`), with reason
+  `download_identity` / `download_invalid` / `not_original` / `download_checksum`.
+- After `MAX_PHOTO_ATTEMPTS = 3` permanent failures the candidate's second is excluded
+  from `new_photo_candidates` (`_exhausted_photo_seconds`), so the series drains to
+  the next eligible second instead of retrying one bad candidate forever. The budget
+  is persisted and survives restarts.
+- Permanent candidate errors do **not** apply the growing camera-level backoff; the
+  next session is scheduled after the minimum 30 s gap so other candidates are
+  reached quickly. Transient transport errors (timeout, unavailable, incomplete) and
+  local storage problems keep the camera-level backoff and health alerts.
+- The one-original-per-camera-cycle limit is unchanged.
+
+## Reader grant and session close (correction #5)
+
+- `UBoxReader.pages()` grants exactly one retrieval permission per successful listing,
+  tracked by an internal `_read_grant` flag. Both `clip()` and `photo()` consume the
+  shared grant **before any validation** via `_consume_grant()`, so a failed validation
+  of either type prevents any further retrieval from the same listing.
+- A new `pages()` attempt invalidates any earlier grant at its start, even when the
+  attempt fails. `close()` also clears the grant. A missing `camera_zone` consumes the
+  photo grant (refused with `Reason.UNAVAILABLE`) so no clip can follow from the same
+  listing.
+- **Uncertain local close:** a missing remote `CLOSE_REPLY` is harmless (the local
+  socket is closed). An `OSError` from the local UDP `close()` leaves the port state
+  uncertain; `close()` then raises `CameraError(Stage.CLOSE, Reason.UNAVAILABLE)` and
+  sets `evidence.local_close_uncertain`. The worker persists a session block
+  (`reason='local_close_uncertain'`, `next_due=SESSION_BLOCK_UTC`) so no further relay
+  session opens for that camera until operator intervention. Other cameras are
+  unaffected; confirmed local closes keep normal error isolation.
+
+## Strict offer and metadata validation (corrections #3 and #6)
+
+- `parse_photo_offer` mirrors `dl04_original.OriginalBlocks` before command 262:
+  reserved zero bytes, exact `len(body) == 28 + name_length`, `1 <= name_length <= 128`,
+  size and digest bounds, the documented short/long original name form
+  (`dl04_original._NAME.fullmatch`) and a valid `YYYYMMDD_HHMMSS` local-second prefix.
+  Reserved-field violations, trailing junk and non-original name forms (e.g.
+  `_preview.jpg`) are refused before any data request — no publication, no capability
+  confirmation, no delivery.
+- `is_ubox_sd_photo` requires exact JSON integer types for `type` and `et_utc`
+  (floats such as `4.0` are rejected), and the complete absence of `source_kind` and
+  `video_derived` keys (an explicit `source_kind: null` is rejected). A row claiming
+  the `ubox-photo-` identity form that fails strict validation is blocked in both
+  `service_download.delivery_hold` (`'ambiguous'`) and `queue_smtp.prepare`
+  (`DeliveryError`); there is no fallback to the general original check.
 
 ## Photo identity and deduplication
 

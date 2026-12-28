@@ -31,7 +31,34 @@ from .video_jpeg import render_clip_scene, video_attachment_filename
 UBOX_OVERLAP_S = 15 * 60
 MIN_SESSION_GAP_S = 30
 SELF_ACTIVITY_GRACE_S = 30
+EMPTY_SESSION_GRACE_S = 120  # After an empty scan, absorb delayed own-session echo (~90 s).
+SESSION_BLOCK_UTC = 4102444800  # 2100-01-01: effectively permanent session block.
+FUTURE_TOLERANCE_S = 300  # Hints more than 5 min ahead are implausible; never baseline them.
+RECHECK_DELAY_S = 120  # Wait between bounded rechecks of an empty inventory.
+MAX_RECHECK_WINDOW_S = 180  # Recheck anchored to the hint, never extended by own sessions.
+MAX_PHOTO_ATTEMPTS = 3  # Permanent data/identity failures per candidate before skipping.
 UBOX_FAILURE_REASONS = (*FAILURE_REASONS, 'video_decode')
+
+# Photo transfer errors that indicate a permanently unsuitable candidate rather
+# than a transient transport problem. These are bounded per candidate.
+_PERMANENT_PHOTO_REASONS = frozenset({
+    Reason.IDENTITY, Reason.INVALID, Reason.NOT_ORIGINAL, Reason.CHECKSUM,
+})
+
+
+def _block_sessions(db, key, now):
+    """Persistently block relay sessions after an uncertain local socket close.
+
+    A missing remote CLOSE_REPLY is harmless (the local socket is closed), but an
+    OSError from the local UDP close() leaves the port state uncertain. Opening a
+    new relay session could then collide with the old binding, so the camera is
+    blocked until operator intervention. Other cameras are unaffected.
+    """
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('''UPDATE ubox_intake SET next_due=?,reason='local_close_uncertain',
+                      last_failure=?,failures=failures+1 WHERE camera_uid=?''',
+                   (SESSION_BLOCK_UTC, now, key))
 
 
 def _activity(device, uid):
@@ -40,29 +67,57 @@ def _activity(device, uid):
 
 
 def sync_ubox_activity(db, key, device, now):
-    """Baseline the first valid hint. Preserve pending work across idle polls and failures."""
+    """Baseline the first valid hint. Set both mode flags on genuinely new activity.
+
+    Photo due-ness uses pending_active_utc; video due-ness uses more_clips. Both are
+    set on new activity because the hint alone cannot distinguish photo from video
+    work. A mode clears only its own flag on completion and hands off to the other
+    mode when the inventory shows unprocessed work of that type.
+
+    Hints implausibly far in the future are ignored without poisoning the baseline.
+    While work is already pending, newer hints are absorbed into the baseline: the
+    full-window scan covers them, and own-session echoes must not move the recheck
+    anchor (pending_active_utc) forward.
+    """
     provider, uid = split_camera_key(key)
     if provider != 'ubox' or device.get('device_uid') != uid or type(now) is not int or now <= 0:
         raise ValueError('Invalid UBox observation')
     stamp = _activity(device, uid)
     if stamp is None:
         return
+    if stamp > now + FUTURE_TOLERANCE_S:
+        # Implausible future hint (clock skew or corrupt data). Do not baseline it
+        # and do not wake; a future anchor would also never expire a recheck window.
+        return
     with db:
         db.execute('BEGIN IMMEDIATE')
-        baseline, last = db.execute('SELECT baseline_active_utc,last_session_utc FROM ubox_intake '
-                                    'WHERE camera_uid=?', (key,)).fetchone()
+        baseline, last, pending, more, reason = db.execute(
+            'SELECT baseline_active_utc,last_session_utc,pending_active_utc,more_clips,reason '
+            'FROM ubox_intake WHERE camera_uid=?', (key,)).fetchone()
         if baseline is not None and stamp <= baseline:
             return
-        if baseline is None or (last is not None and stamp <= last + SELF_ACTIVITY_GRACE_S):
+        if baseline is None:
+            db.execute('UPDATE ubox_intake SET baseline_active_utc=? WHERE camera_uid=?', (stamp, key))
+        elif pending is not None or more:
+            # Work is already pending; the full-window scan covers this hint. Leave
+            # both the baseline and the recheck anchor unchanged so own-session
+            # echoes can neither move the anchor nor extend the recheck window.
+            return
+        elif last is not None and stamp <= last + (
+                EMPTY_SESSION_GRACE_S if reason == 'empty_scan' else SELF_ACTIVITY_GRACE_S):
+            # After a productive session a short grace preserves genuine follow-up
+            # activity; after an empty scan a longer grace absorbs the documented
+            # delayed own-session echo without waking again.
             db.execute('UPDATE ubox_intake SET baseline_active_utc=? WHERE camera_uid=?', (stamp, key))
         else:
-            db.execute('UPDATE ubox_intake SET pending_active_utc=MAX(COALESCE(pending_active_utc,0),?) '
-                       'WHERE camera_uid=?', (stamp, key))
+            db.execute('''UPDATE ubox_intake SET pending_active_utc=?,more_clips=1
+                          WHERE camera_uid=?''', (stamp, key))
 
 
 def ubox_due(db, key, now, *, routes=None):
+    """Video due-ness uses only the clip-series flag, never the photo hint."""
     if not db.execute('''SELECT 1 FROM ubox_intake WHERE camera_uid=?
-            AND (pending_active_utc IS NOT NULL OR more_clips=1) AND next_due<=?
+            AND more_clips=1 AND next_due<=?
             AND (last_session_utc IS NULL OR last_session_utc<=?)''',
                       (key, now, now - MIN_SESSION_GAP_S)).fetchone():
         return False
@@ -98,11 +153,21 @@ def select_unprocessed_clips(db, key, records, *, start_utc, now, automatic_days
                 'photo_id': _photo_itemid(r.start_time)}).fetchone()]
 
 
+def _scan_begin(db, key, now, automatic_days):
+    """Full eligible window; last_scan_utc never excludes potentially open work.
+
+    Mode switches must not move the window past unprocessed seconds of the other
+    mode, so the window always starts at the intake start or retention cutoff.
+    Deduplication against durable evidence makes re-scanning safe.
+    """
+    start, = db.execute('SELECT start_utc FROM ubox_intake WHERE camera_uid=?', (key,)).fetchone()
+    return max(start, capture_cutoff(now, automatic_days))
+
+
 async def _read_one(db, profile, device, now, automatic_days, *, evidence=None):
+    """Scan the full window; return (clip, clips_left, photos_pending, clip_rows_empty, closed)."""
     key = profile.queue_key
-    start, last = db.execute('SELECT start_utc,last_scan_utc FROM ubox_intake WHERE camera_uid=?',
-                             (key,)).fetchone()
-    begin = max(start, last - UBOX_OVERLAP_S, capture_cutoff(now, automatic_days))
+    begin = _scan_begin(db, key, now, automatic_days)
     uid, password, _ = relay_credentials(device)
     if (profile.provider != 'ubox' or uid != profile.uid or profile.reader != 'native'
             or not profile.camera_timezone or begin >= now + 60):
@@ -117,11 +182,20 @@ async def _read_one(db, profile, device, now, automatic_days, *, evidence=None):
     try:
         reader.open()
         pages = reader.pages(begin, now + 60)
-        rows = (row for page in pages for row in page.records)
+        rows = tuple(row for page in pages for row in page.records)
+        all_clips = unique_videos(rows, begin, now + 60)
+        clip_rows_empty = not all_clips
         clips = select_unprocessed_clips(db, key, rows, start_utc=begin, now=now, automatic_days=automatic_days)
         clip = reader.clip(clips[0]) if clips else None
         if clips and clip.recording != clips[0]:
             raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+        clips_left = max(0, len(clips) - 1)
+        # Count unprocessed photo candidates for cross-mode handoff.
+        try:
+            photo_candidates = select_photo_candidates(pages, begin, now + 60)
+            photos_pending = len(new_photo_candidates(db, key, photo_candidates))
+        except InventoryError:
+            photos_pending = 0
     finally:
         try:
             reader.close()
@@ -135,7 +209,7 @@ async def _read_one(db, profile, device, now, automatic_days, *, evidence=None):
                     profile, device, reader.capture_mode, source='ubox_access_reply',
                     observed_utc=closed, session=session_id,
                 )
-    return clip, max(0, len(clips) - 1), closed
+    return clip, clips_left, photos_pending, clip_rows_empty, closed
 
 
 def _store_clip(args, profile, routes, device, clip):
@@ -192,10 +266,20 @@ def _failure(db, key, now, reason, policy, settings):
             record_camera_incident(db, key, first, now, failures)
 
 
-async def _complete(db, profile, opened, closed, stamp, remaining, refresh_devices):
+async def _complete(db, profile, opened, closed, stamp, clips_left, photos_pending,
+                    clip_rows_empty, refresh_devices):
+    """Video completion: hand off to photo mode, bound empty-inventory rechecks.
+
+    Video due-ness (more_clips) and photo due-ness (pending_active_utc) are
+    independent. This session clears only more_clips when no clips remain; it sets
+    pending_active_utc only when unprocessed photo candidates exist. An inventory
+    with no clip rows at all may reflect delayed SD visibility, so a bounded
+    recheck anchored to the original hint (never extended by own sessions) keeps
+    the video flag until the recheck window expires.
+    """
     key = profile.queue_key
     post_active = None
-    if not remaining and refresh_devices is not None:
+    if not clips_left and not photos_pending and refresh_devices is not None:
         try:
             devices = await refresh_devices()
             post_active = _activity(select_device(devices, uid=profile.uid), profile.uid)
@@ -206,15 +290,26 @@ async def _complete(db, profile, opened, closed, stamp, remaining, refresh_devic
             print(f'Camera {profile.name}: post-session activity refresh unavailable.')
     with db:
         db.execute('BEGIN IMMEDIATE')
+        baseline, pending = db.execute(
+            'SELECT baseline_active_utc,pending_active_utc FROM ubox_intake WHERE camera_uid=?',
+            (key,)).fetchone()
+        anchor = pending if pending is not None else (baseline or closed)
+        empty = stamp is None and not clips_left and not photos_pending and clip_rows_empty
+        recheck = empty and closed < anchor + MAX_RECHECK_WINDOW_S
+        # Video flag: stays set while unprocessed clips remain or a bounded recheck runs.
+        more_clips = int(clips_left > 0 or recheck)
+        # Photo flag: set only when unprocessed photo candidates exist in the inventory.
+        new_pending = (pending if pending is not None else anchor) if photos_pending else None
+        next_due = (closed + MIN_SESSION_GAP_S if clips_left
+                    else closed + RECHECK_DELAY_S if recheck else 0)
+        hint = max(post_active or 0, new_pending or 0, closed if new_pending is None else 0)
         db.execute('''UPDATE ubox_intake SET last_session_utc=?,
-                      last_scan_utc=MAX(last_scan_utc,start_utc,?),more_clips=?,next_due=?,
-                      failures=0,first_failure=NULL,last_failure=NULL,reason=NULL WHERE camera_uid=?''',
-                   (closed, stamp or opened - 2, int(remaining > 0),
-                    closed + MIN_SESSION_GAP_S if remaining else 0, key))
-        if not remaining:
-            db.execute('''UPDATE ubox_intake SET baseline_active_utc=MAX(COALESCE(baseline_active_utc,0),
-                          COALESCE(pending_active_utc,0),?,?),pending_active_utc=NULL WHERE camera_uid=?''',
-                       (post_active or 0, closed, key))
+                      last_scan_utc=MAX(last_scan_utc,start_utc,?),more_clips=?,
+                      pending_active_utc=?,next_due=?,baseline_active_utc=?,
+                      failures=0,first_failure=NULL,last_failure=NULL,reason=?
+                      WHERE camera_uid=?''',
+                   (closed, stamp or opened - 2, more_clips, new_pending, next_due,
+                    max(baseline or 0, hint), 'empty_scan' if empty else None, key))
     observe(db, 'camera', key, healthy=True, now=closed)
 
 
@@ -232,10 +327,14 @@ async def download_ubox_one(db, args, profile, devices, policy, settings, *, aut
         db.execute('UPDATE ubox_intake SET next_due=? WHERE camera_uid=?', (now + MIN_SESSION_GAP_S, key))
     try:
         device = select_evidence_device(profile, devices)
-        clip, remaining, closed = await _read_one(
+        clip, clips_left, photos_pending, clip_rows_empty, closed = await _read_one(
             db, profile, device, now, automatic_days, evidence=evidence,
         )
     except CameraError as error:
+        if error.stage == Stage.CLOSE:
+            _block_sessions(db, key, int(time.time()))
+            print(f'Camera {profile.name}: uncertain local close; relay sessions blocked.')
+            return 1
         reason = retry_reason(error) or 'relay_unavailable'
     except TimeoutError:
         reason = 'relay_timeout'
@@ -253,8 +352,9 @@ async def download_ubox_one(db, args, profile, devices, policy, settings, *, aut
             reason = 'video_decode'
         else:
             await _complete(db, profile, now, closed, clip.recording.start_time if clip else None,
-                            remaining, refresh_devices)
-            print(f'Camera {profile.name}: UBox clips downloaded={int(clip is not None)}, remaining={remaining}.')
+                            clips_left, photos_pending, clip_rows_empty, refresh_devices)
+            print(f'Camera {profile.name}: UBox clips downloaded={int(clip is not None)}, '
+                  f'remaining={clips_left}.')
             return 0
     _failure(db, key, int(time.time()), reason, policy, settings)
     print(f'Camera {profile.name}: UBox retry scheduled; reason={reason}.')
@@ -273,11 +373,26 @@ def ubox_photo_due(db, key, now, *, routes=None):
     return any(not route_state.blocked(db, key, r.recipient.lower()) for r in routes)
 
 
+def _exhausted_photo_seconds(db, key):
+    """SD seconds whose candidate exhausted its permanent-failure attempt budget."""
+    rows = db.execute('''SELECT itemid FROM download_retries WHERE camera_uid=?
+                         AND failures>=? AND reason IN ('download_identity','download_invalid',
+                         'not_original','download_checksum')''',
+                      (key, MAX_PHOTO_ATTEMPTS)).fetchall()
+    seconds = set()
+    for (ident,) in rows:
+        if type(ident) is str and ident.startswith('ubox-photo-'):
+            try:
+                seconds.add(int(ident.removeprefix('ubox-photo-')))
+            except ValueError:
+                continue
+    return seconds
+
+
 async def _read_one_photo(db, profile, device, now, automatic_days, *, evidence=None):
+    """Scan the full window; return (original, photos_left, clips_pending, photo_rows_empty, closed)."""
     key = profile.queue_key
-    start, last = db.execute('SELECT start_utc,last_scan_utc FROM ubox_intake WHERE camera_uid=?',
-                             (key,)).fetchone()
-    begin = max(start, last - UBOX_OVERLAP_S, capture_cutoff(now, automatic_days))
+    begin = _scan_begin(db, key, now, automatic_days)
     uid, password, _ = relay_credentials(device)
     if (profile.provider != 'ubox' or uid != profile.uid or profile.reader != 'native'
             or not profile.camera_timezone or begin >= now + 60):
@@ -298,10 +413,25 @@ async def _read_one_photo(db, profile, device, now, automatic_days, *, evidence=
         except InventoryError as error:
             reason = Reason.INCOMPLETE if error.reason.value == 'incomplete' else Reason.INVALID
             raise CameraError(Stage.LIST, reason) from None
-        fresh = new_photo_candidates(db, key, candidates)
-        original = reader.photo(fresh[0]) if fresh else None
-        if fresh and original.recording != fresh[0]:
-            raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+        exhausted = _exhausted_photo_seconds(db, key)
+        fresh = tuple(row for row in new_photo_candidates(db, key, candidates)
+                      if row.start_time not in exhausted)
+        original = None
+        if fresh:
+            try:
+                original = reader.photo(fresh[0])
+            except CameraError as error:
+                if error.reason in _PERMANENT_PHOTO_REASONS:
+                    _record_candidate_failure(db, key, fresh[0].start_time, int(time.time()),
+                                              retry_reason(error) or 'download_invalid')
+                raise
+            if original.recording != fresh[0]:
+                raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+        photos_left = max(0, len(fresh) - 1)
+        # Count unprocessed clips for cross-mode handoff.
+        rows = tuple(row for page in pages for row in page.records)
+        clips_pending = len(select_unprocessed_clips(
+            db, key, rows, start_utc=begin, now=now, automatic_days=automatic_days))
     finally:
         try:
             reader.close()
@@ -315,7 +445,21 @@ async def _read_one_photo(db, profile, device, now, automatic_days, *, evidence=
                     profile, device, reader.capture_mode, source='ubox_access_reply',
                     observed_utc=closed, session=session_id,
                 )
-    return original, max(0, len(fresh) - 1), closed
+    return original, photos_left, clips_pending, not candidates, closed
+
+
+def _record_candidate_failure(db, key, stamp, now, reason):
+    """Record a permanent per-candidate failure in download_retries for attempt bounding."""
+    ident = _photo_itemid(stamp)
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('''INSERT INTO download_retries
+                      (camera_uid,itemid,last_attempt,next_due,failures,first_failure,last_failure,reason)
+                      VALUES (?,?,?,?,1,?,?,?)
+                      ON CONFLICT(camera_uid,itemid) DO UPDATE SET
+                      last_attempt=excluded.last_attempt,failures=failures+1,
+                      last_failure=excluded.last_failure,reason=excluded.reason''',
+                   (key, ident, now, SESSION_BLOCK_UTC, now, now, reason))
 
 
 def _store_photo(args, profile, routes, device, original):
@@ -337,10 +481,20 @@ def _store_photo(args, profile, routes, device, original):
                    new_event=(json.dumps(meta, allow_nan=False), targets))
 
 
-async def _complete_photo(db, profile, opened, closed, stamp, remaining, refresh_devices):
+async def _complete_photo(db, profile, opened, closed, stamp, photos_left, clips_pending,
+                          photo_rows_empty, refresh_devices):
+    """Photo completion: hand off to video mode, bound empty-inventory rechecks.
+
+    Symmetric to _complete: photo due-ness (pending_active_utc) and video due-ness
+    (more_clips) are independent. This session clears only the photo flag when no
+    photo work remains; it sets more_clips only when unprocessed clips exist. An
+    inventory with no photo rows at all may reflect delayed SD visibility, so a
+    bounded recheck anchored to the original hint keeps the photo flag until the
+    recheck window expires. Own sessions never move the anchor forward.
+    """
     key = profile.queue_key
     post_active = None
-    if not remaining and refresh_devices is not None:
+    if not photos_left and not clips_pending and refresh_devices is not None:
         try:
             devices = await refresh_devices()
             post_active = _activity(select_device(devices, uid=profile.uid), profile.uid)
@@ -351,24 +505,29 @@ async def _complete_photo(db, profile, opened, closed, stamp, remaining, refresh
             print(f'Camera {profile.name}: post-session activity refresh unavailable.')
     with db:
         db.execute('BEGIN IMMEDIATE')
+        baseline, pending = db.execute(
+            'SELECT baseline_active_utc,pending_active_utc FROM ubox_intake WHERE camera_uid=?',
+            (key,)).fetchone()
+        anchor = pending if pending is not None else (baseline or closed)
+        empty = stamp is None and not photos_left and not clips_pending and photo_rows_empty
+        recheck = empty and closed < anchor + MAX_RECHECK_WINDOW_S
+        # Photo flag: stays set while photo work remains or a bounded recheck runs.
+        if photos_left or recheck:
+            new_pending = pending if pending is not None else anchor
+        else:
+            new_pending = None
+        # Video flag: set only when unprocessed clips were found in this inventory.
+        more_clips = int(clips_pending > 0)
+        next_due = (closed + MIN_SESSION_GAP_S if photos_left
+                    else closed + RECHECK_DELAY_S if recheck else 0)
+        hint = max(post_active or 0, new_pending or 0, closed if new_pending is None else 0)
         db.execute('''UPDATE ubox_intake SET last_session_utc=?,
-                      last_scan_utc=MAX(last_scan_utc,start_utc,?),next_due=?,
-                      failures=0,first_failure=NULL,last_failure=NULL,reason=NULL WHERE camera_uid=?''',
-                   (closed, stamp or opened - 2,
-                    closed + MIN_SESSION_GAP_S if remaining else 0, key))
-        if not remaining:
-            baseline, pending = db.execute(
-                'SELECT baseline_active_utc,pending_active_utc FROM ubox_intake WHERE camera_uid=?',
-                (key,)).fetchone()
-            hint = max(pending or 0, post_active or 0)
-            if hint > closed + SELF_ACTIVITY_GRACE_S:
-                # Genuine newer activity beyond the own-session echo stays pending for
-                # one bounded, evidence-deduplicated recheck; own echo is absorbed.
-                db.execute('''UPDATE ubox_intake SET baseline_active_utc=MAX(COALESCE(baseline_active_utc,0),?),
-                              pending_active_utc=? WHERE camera_uid=?''', (closed, hint, key))
-            else:
-                db.execute('''UPDATE ubox_intake SET baseline_active_utc=MAX(COALESCE(baseline_active_utc,0),?),
-                              pending_active_utc=NULL WHERE camera_uid=?''', (hint, key))
+                      last_scan_utc=MAX(last_scan_utc,start_utc,?),more_clips=?,
+                      pending_active_utc=?,next_due=?,baseline_active_utc=?,
+                      failures=0,first_failure=NULL,last_failure=NULL,reason=?
+                      WHERE camera_uid=?''',
+                   (closed, stamp or opened - 2, more_clips, new_pending, next_due,
+                    max(baseline or 0, hint), 'empty_scan' if empty else None, key))
     observe(db, 'camera', key, healthy=True, now=closed)
 
 
@@ -386,11 +545,26 @@ async def download_ubox_photo_one(db, args, profile, devices, policy, settings, 
         db.execute('UPDATE ubox_intake SET next_due=? WHERE camera_uid=?', (now + MIN_SESSION_GAP_S, key))
     try:
         device = select_evidence_device(profile, devices)
-        original, remaining, closed = await _read_one_photo(
+        original, photos_left, clips_pending, photo_rows_empty, closed = await _read_one_photo(
             db, profile, device, now, automatic_days, evidence=evidence,
         )
     except CameraError as error:
+        if error.stage == Stage.CLOSE:
+            _block_sessions(db, key, int(time.time()))
+            print(f'Camera {profile.name}: uncertain local close; relay sessions blocked.')
+            return 1
         reason = retry_reason(error) or 'relay_unavailable'
+        if error.stage == Stage.DOWNLOAD and error.reason in _PERMANENT_PHOTO_REASONS:
+            # A permanently unsuitable candidate was already recorded against its
+            # own budget in _read_one_photo. Do not apply the growing camera
+            # backoff; schedule the next session after the minimum gap so other
+            # eligible seconds are processed instead of retrying this one forever.
+            with db:
+                db.execute('UPDATE ubox_intake SET next_due=? WHERE camera_uid=?',
+                           (int(time.time()) + MIN_SESSION_GAP_S, key))
+            print(f'Camera {profile.name}: permanent candidate failure ({reason}); '
+                  f'next candidate after session gap.')
+            return 1
     except TimeoutError:
         reason = 'relay_timeout'
     except (OSError, SelectionError):
@@ -413,9 +587,9 @@ async def download_ubox_photo_one(db, args, profile, devices, policy, settings, 
         else:
             await _complete_photo(db, profile, now, closed,
                                   original.recording.start_time if original else None,
-                                  remaining, refresh_devices)
+                                  photos_left, clips_pending, photo_rows_empty, refresh_devices)
             print(f'Camera {profile.name}: UBox photos downloaded={int(original is not None)}, '
-                  f'remaining={remaining}.')
+                  f'remaining={photos_left}.')
             return 0
     _failure(db, key, int(time.time()), reason, policy, settings)
     print(f'Camera {profile.name}: UBox photo retry scheduled; reason={reason}.')
