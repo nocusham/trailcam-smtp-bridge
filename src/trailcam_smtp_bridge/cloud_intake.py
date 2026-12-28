@@ -347,7 +347,7 @@ async def run(args):
                     return await open_session(client, account, password, provider=p)
 
                 async def refresh(session, p=prov):
-                    return await list_devices(client, session.headers, provider=p, origin=session.api_origin)
+                    return await list_devices(client, session, provider=p)
 
                 if prov == 'ucon':
                     async def query(headers, raw_uid, begin, end):

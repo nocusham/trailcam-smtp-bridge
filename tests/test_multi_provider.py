@@ -13,6 +13,7 @@ import tomllib
 import unittest
 from contextlib import closing, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
@@ -23,6 +24,7 @@ from trailcam_smtp_bridge import (
     automatic_receipts,
     camera_smtp,
     cloud_api,
+    cloud_intake,
     devices,
     health_alerts,
     history,
@@ -521,7 +523,7 @@ class MultiProviderSessionAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
                 intake = Intake(
                     db, [UBOX_KEY], provider='ubox',
                     discover=lambda: cloud_api.open_session(client, 'b@example.invalid', 'pw', provider='ubox'),
-                    refresh_devices=lambda sess: cloud_api.list_devices(client, sess),
+                    refresh_devices=lambda sess: cloud_api.list_devices(client, sess, provider='ubox'),
                     on_devices=lambda devs, now, _: record_snapshot(db, UBOX_KEY, devs[0], now),
                     api_error=cloud_api.ApiError,
                     query=None,
@@ -538,6 +540,220 @@ class MultiProviderSessionAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM cloud_cursors').fetchone(), (0,))
             self.assertEqual(db.execute('SELECT online_state FROM camera_telemetry WHERE camera_uid=?', (UBOX_KEY,)).fetchone(), ('2',))
             self.assertEqual(db.execute('SELECT online_state FROM camera_telemetry_history WHERE camera_uid=?', (UBOX_KEY,)).fetchone(), ('2',))
+
+    async def test_ubox_refresh_reuses_session_then_relogin_uses_new_allowed_assignment(self):
+        requests = []
+        login_count = 0
+        fail_devices = False
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal login_count
+            url = str(request.url)
+            token = request.headers.get('x-ubia-auth-usertoken')
+            requests.append((url, token))
+            if url.endswith(UBOX_LOGIN_PATH):
+                login_count += 1
+                assigned = UBOX_ASSIGNED_ORIGIN if login_count == 1 else UBOX_LOGIN_ORIGIN
+                return httpx.Response(200, json={'code': 0, 'data': {
+                    'Token': f'tok-ubox-{login_count}',
+                    'uuid': f'sess-{login_count}',
+                    'svcloc': {'api_dn': assigned},
+                }})
+            if url.endswith(UBOX_DEVICES_PATH):
+                if fail_devices:
+                    return httpx.Response(401, json={'code': 0, 'data': {'infos': []}})
+                return httpx.Response(200, json={'code': 0, 'data': {'infos': [{
+                    'device_uid': SHARED_UID,
+                    'dynamic_info': {'online_state': 2, 'latest_active_utc': BASE_NOW},
+                }]}})
+            raise AssertionError('unexpected request URL')
+
+        with closing(sqlite3.connect(':memory:')) as db:
+            queue_schema.initialize(db)
+            init_intake(db, [UBOX_KEY], BASE_NOW)
+            init_telemetry(db)
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler),
+                                         follow_redirects=True, trust_env=False) as client:
+                intake = Intake(
+                    db, [UBOX_KEY], provider='ubox',
+                    discover=lambda: cloud_api.open_session(
+                        client, 'b@example.invalid', 'pw', provider='ubox'),
+                    refresh_devices=lambda sess: cloud_api.list_devices(client, sess, provider='ubox'),
+                    api_error=cloud_api.ApiError,
+                    query=None,
+                    store=None,
+                    emit=lambda _: None,
+                )
+                self.assertEqual(await intake.cycle(BASE_NOW + 10), 'ok')
+                self.assertEqual(await intake.cycle(BASE_NOW + 20), 'ok')
+                self.assertEqual(login_count, 1)
+                fail_devices = True
+                self.assertEqual(await intake.cycle(BASE_NOW + 30), 'error')
+                self.assertIsNone(intake.session)
+                fail_devices = False
+                self.assertEqual(await intake.cycle(BASE_NOW + 149), 'deferred')
+                self.assertEqual(await intake.cycle(BASE_NOW + 150), 'ok')
+                self.assertEqual(login_count, 2)
+                self.assertEqual(intake.session[0].api_origin, UBOX_LOGIN_ORIGIN)
+                with patch('time.time', return_value=BASE_NOW + 160):
+                    self.assertEqual(len(await intake.refresh_now()), 1)
+                self.assertEqual(login_count, 2)
+
+        self.assertEqual(requests, [
+            (UBOX_LOGIN_ORIGIN + UBOX_LOGIN_PATH, None),
+            (UBOX_ASSIGNED_ORIGIN + UBOX_DEVICES_PATH, 'tok-ubox-1'),
+            (UBOX_ASSIGNED_ORIGIN + UBOX_DEVICES_PATH, 'tok-ubox-1'),
+            (UBOX_ASSIGNED_ORIGIN + UBOX_DEVICES_PATH, 'tok-ubox-1'),
+            (UBOX_LOGIN_ORIGIN + UBOX_LOGIN_PATH, None),
+            (UBOX_LOGIN_ORIGIN + UBOX_DEVICES_PATH, 'tok-ubox-2'),
+            (UBOX_LOGIN_ORIGIN + UBOX_DEVICES_PATH, 'tok-ubox-2'),
+        ])
+
+    async def test_refresh_now_rejects_invalid_session_without_network(self):
+        requests = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200, json={'code': 0, 'data': {'infos': []}})
+
+        with closing(sqlite3.connect(':memory:')) as db:
+            queue_schema.initialize(db)
+            init_intake(db, [UBOX_KEY], BASE_NOW)
+            init_telemetry(db)
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                intake = Intake(
+                    db, [UBOX_KEY], provider='ubox', discover=lambda: None,
+                    refresh_devices=lambda sess: cloud_api.list_devices(client, sess, provider='ubox'),
+                    api_error=cloud_api.ApiError, query=None, store=None, emit=lambda _: None,
+                )
+                session = cloud_api.ProviderSession(
+                    'ubox', {'X-Ubia-Auth-UserToken': 'secret-tok'},
+                    'https://unverified.example.invalid',
+                )
+                intake.session = (session, [])
+                with self.assertRaises(cloud_api.ApiError) as caught:
+                    await intake.refresh_now()
+        self.assertEqual(requests, [])
+        self.assertEqual(caught.exception.stage, 'device discovery')
+        self.assertEqual(caught.exception.diagnostic_kind, 'disallowed_host')
+        self.assertNotIn('secret-tok', str(caught.exception))
+
+    async def test_refresh_now_disables_every_redirect_status_and_target(self):
+        for status in (301, 302, 303, 307, 308):
+            for target_label, target in (
+                ('allowed', UBOX_LOGIN_ORIGIN),
+                ('unknown', 'https://unverified.example.invalid'),
+            ):
+                with self.subTest(status=status, target=target_label):
+                    requests = []
+                    location = target + UBOX_DEVICES_PATH
+
+                    def handler(request: httpx.Request) -> httpx.Response:
+                        requests.append(request)
+                        return httpx.Response(status, headers={'Location': location},
+                                              content=b'private-fixture-response')
+
+                    with closing(sqlite3.connect(':memory:')) as db:
+                        queue_schema.initialize(db)
+                        init_intake(db, [UBOX_KEY], BASE_NOW)
+                        init_telemetry(db)
+                        async with httpx.AsyncClient(transport=httpx.MockTransport(handler),
+                                                     follow_redirects=True, trust_env=False) as client:
+                            intake = Intake(
+                                db, [UBOX_KEY], provider='ubox', discover=lambda: None,
+                                refresh_devices=lambda sess: cloud_api.list_devices(
+                                    client, sess, provider='ubox'),
+                                api_error=cloud_api.ApiError, query=None, store=None, emit=lambda _: None,
+                            )
+                            session = cloud_api.ProviderSession('ubox', {}, UBOX_ASSIGNED_ORIGIN)
+                            intake.session = (session, [])
+                            with self.assertRaises(cloud_api.ApiError) as caught:
+                                await intake.refresh_now()
+                    self.assertEqual(len(requests), 1)
+                    self.assertEqual(caught.exception.http_status, status)
+                    self.assertEqual(caught.exception.stage, 'device discovery')
+                    self.assertEqual(str(caught.exception), f'device discovery: HTTP {status}')
+                    self.assertNotIn(location, str(caught.exception))
+                    self.assertNotIn('private-fixture-response', str(caught.exception))
+
+    async def test_real_entrypoints_pass_full_session_to_scheduled_refresh(self):
+        for entrypoint in ('cloud_intake', 'trailcam_service'):
+            with self.subTest(entrypoint=entrypoint), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                config = _private_file(root / 'config.toml', MIXED_CONFIG)
+                queue = root / 'events.sqlite3'
+                media = root / 'media'
+                media.mkdir(mode=0o700)
+                logins = []
+                refreshes = []
+                output = io.StringIO()
+
+                def device_list(provider):
+                    return [{
+                        'device_uid': SHARED_UID,
+                        'device_name': 'Synthetic camera',
+                        'dynamic_info': {
+                            'online_state': 2,
+                            'signal': 4,
+                            'latest_active_utc': BASE_NOW + 60,
+                        },
+                    }]
+
+                async def open_sess(client, account, password, *, provider):
+                    logins.append(provider)
+                    origin = UCON_ORIGIN if provider == 'ucon' else UBOX_ASSIGNED_ORIGIN
+                    session = cloud_api.ProviderSession(
+                        provider, {'X-Ubia-Auth-UserToken': f'secret-{provider}'}, origin,
+                    )
+                    return session, device_list(provider)
+
+                async def refresh(client, session, *, provider):
+                    self.assertIsInstance(session, cloud_api.ProviderSession)
+                    self.assertEqual(session.provider, provider)
+                    self.assertEqual(session.headers, {'X-Ubia-Auth-UserToken': f'secret-{provider}'})
+                    expected_origin = UCON_ORIGIN if provider == 'ucon' else UBOX_ASSIGNED_ORIGIN
+                    self.assertEqual(session.api_origin, expected_origin)
+                    refreshes.append(session)
+                    return device_list(provider)
+
+                common = dict(config=config, queue_db=queue, resume_login=None, interval=10, cycles=2)
+                if entrypoint == 'cloud_intake':
+                    args = SimpleNamespace(**common, evidence=False)
+                else:
+                    args = SimpleNamespace(
+                        **common,
+                        output_dir=media,
+                        cleanup=False,
+                        send=False,
+                        send_alerts=False,
+                        download=False,
+                        loop=False,
+                    )
+                with (
+                    redirect_stdout(output),
+                    patch('time.time', return_value=BASE_NOW + 120),
+                    patch('time.time_ns', return_value=(BASE_NOW + 120) * NANOSECONDS),
+                    patch('asyncio.sleep', new_callable=AsyncMock),
+                    patch('httpx.AsyncClient'),
+                    patch('trailcam_smtp_bridge.ucon_auth.read_credentials',
+                          side_effect=lambda interactive=False, provider='ucon': (provider, f'pw-{provider}')),
+                    patch('trailcam_smtp_bridge.camera_smtp.read_secret_values',
+                          return_value={'SMTP_PASSWORD': 's1', 'ALERT_SMTP_PASSWORD': 's2'}),
+                    patch('trailcam_smtp_bridge.cloud_api.open_session', side_effect=open_sess),
+                    patch('trailcam_smtp_bridge.cloud_api.list_devices', side_effect=refresh),
+                    patch('trailcam_smtp_bridge.cloud_api.list_cloud_events',
+                          new=AsyncMock(return_value={'items': []})),
+                ):
+                    if entrypoint == 'cloud_intake':
+                        rc = await cloud_intake.run(args)
+                    else:
+                        rc = await trailcam_service.run(args)
+                self.assertEqual(rc, 0, output.getvalue())
+                self.assertEqual(logins, ['ucon', 'ubox'])
+                self.assertEqual(len(refreshes), 1)
+                self.assertEqual(refreshes[0].provider, 'ubox')
+                self.assertNotIn('secret-ucon', output.getvalue())
+                self.assertNotIn('secret-ubox', output.getvalue())
 
     async def test_disallowed_api_host_fails_closed_without_sending_token(self):
         seen = []

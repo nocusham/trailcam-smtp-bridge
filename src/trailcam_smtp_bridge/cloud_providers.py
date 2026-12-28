@@ -17,7 +17,7 @@ UBOX_DEVICES_PATH = '/api/user/qry/device/list/v2'
 UBOX_VERSION = '1.1.372'
 
 # Exact verified HTTPS portal hosts for server-assigned UBox svcloc.api_dn values.
-# Investigating additional regional UBIA portal hosts is tracked separately under #65.
+# Investigating additional regional UBIA portal hosts is tracked separately under #85.
 UBOX_ALLOWED_API_HOSTS = frozenset((
     'portal-uni.ubianet.com',
     'portal-uni-acc.ubiam.com',

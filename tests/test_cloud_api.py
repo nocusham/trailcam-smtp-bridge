@@ -4,7 +4,17 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from trailcam_smtp_bridge.cloud_api import ApiError, authenticate, discover_devices, list_cloud_events, list_devices
+from trailcam_smtp_bridge.camera import ucon_protocol
+from trailcam_smtp_bridge.cloud_api import (
+    ApiError,
+    ProviderSession,
+    authenticate,
+    discover_devices,
+    list_cloud_events,
+    list_devices,
+    open_session,
+)
+from trailcam_smtp_bridge.cloud_providers import UBOX_PROVIDER, UCON_PROVIDER
 from trailcam_smtp_bridge.safe_diagnostics import cloud_fields
 
 
@@ -168,22 +178,38 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(headers['X-Ubia-Auth-UserToken'], 'ubox-token-1')
 
     async def test_ubox_omitted_svcloc_uses_fixed_login_origin(self):
-        urls = []
+        cases = (
+            ('missing_svcloc', {}),
+            ('empty_svcloc', {'svcloc': {}}),
+            ('foreign_service_fields', {
+                'login_node': 'synthetic-region',
+                'device_region': 'synthetic-region',
+                'svcloc': {
+                    'pay': 'https://pay.example.invalid',
+                    'pay_sub': 'https://pay-sub.example.invalid',
+                    'evt_dn': 'https://events.example.invalid',
+                },
+            }),
+        )
+        for label, extra in cases:
+            with self.subTest(label=label):
+                urls = []
 
-        def respond(request):
-            urls.append(str(request.url))
-            if request.url.path == '/api/pub/account/login/v3':
-                return httpx.Response(200, json={'code': 0, 'data': {'Token': 'ubox-token', 'uuid': 'u1'}})
-            return httpx.Response(200, json={'code': 0, 'data': {'infos': []}})
+                def respond(request):
+                    urls.append(str(request.url))
+                    if request.url.path == UBOX_PROVIDER.login_path:
+                        data = {'Token': 'ubox-token', 'uuid': 'u1', **extra}
+                        return httpx.Response(200, json={'code': 0, 'data': data})
+                    return httpx.Response(200, json={'code': 0, 'data': {'infos': []}})
 
-        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            with patch('trailcam_smtp_bridge.camera.ucon_protocol.encode_password', return_value='enc'):
-                _, found = await discover_devices(client, 'ubox@example.invalid', 'pw', provider='ubox')
-        self.assertEqual(found, [])
-        self.assertEqual(urls, [
-            'https://portal-uni.ubianet.com/api/pub/account/login/v3',
-            'https://portal-uni.ubianet.com/api/user/qry/device/list/v2',
-        ])
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+                    with patch('trailcam_smtp_bridge.camera.ucon_protocol.encode_password', return_value='enc'):
+                        _, found = await discover_devices(client, 'ubox@example.invalid', 'pw', provider='ubox')
+                self.assertEqual(found, [])
+                self.assertEqual(urls, [
+                    UBOX_PROVIDER.login_origin + UBOX_PROVIDER.login_path,
+                    UBOX_PROVIDER.login_origin + UBOX_PROVIDER.devices_path,
+                ])
 
     async def test_ubox_disallowed_svcloc_host_fails_closed_before_second_request(self):
         bad_svclocs = (
@@ -274,3 +300,204 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
                 lambda _: AssertionError('unsupported provider must not send HTTP'))) as client:
             with self.assertRaises(ValueError):
                 await discover_devices(client, 'a', 'b', provider='invalid')
+
+    async def test_open_session_passes_full_session_to_first_device_request(self):
+        requests = []
+
+        def reply(request):
+            requests.append(request)
+            return httpx.Response(200, json={'code': 0, 'data': {
+                'Token': 'ubox-token',
+                'uuid': 'ubox-session',
+                'svcloc': {'api_dn': UCON_PROVIDER.login_origin},
+            }})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            with patch('trailcam_smtp_bridge.cloud_api.list_devices', new_callable=AsyncMock) as listing:
+                listing.return_value = []
+                session, found = await open_session(
+                    client, 'ubox@example.invalid', 'fixture-password', provider='ubox',
+                )
+        self.assertEqual(found, [])
+        self.assertEqual(len(requests), 1)
+        listing.assert_awaited_once()
+        args = listing.await_args
+        self.assertIs(args.args[1], session)
+        self.assertEqual(args.kwargs, {'provider': 'ubox'})
+        self.assertEqual(session.api_origin, UCON_PROVIDER.login_origin)
+
+    async def test_raw_headers_keep_validated_explicit_origin_variant(self):
+        assigned, = UBOX_PROVIDER.allowed_origins - {UBOX_PROVIDER.login_origin}
+        requests = []
+
+        def reply(request):
+            requests.append(request)
+            return httpx.Response(200, json={'code': 0, 'data': {'infos': []}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            found = await list_devices(client, {'X-Fixture': 'raw-headers'},
+                                       provider='ubox', origin=assigned)
+        self.assertEqual(found, [])
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(str(requests[0].url), assigned + UBOX_PROVIDER.devices_path)
+        self.assertEqual(requests[0].headers['X-Fixture'], 'raw-headers')
+
+    async def test_provider_session_origin_binding_regression_cases(self):
+        spec = UBOX_PROVIDER
+        assigned, = spec.allowed_origins - {spec.login_origin}
+        unknown = 'https://unverified.example.invalid'
+        rejected = ('disallowed_host', 0)
+        cases = (
+            ('same', assigned, assigned, ('ok', 1)),
+            ('other_allowed', assigned, spec.login_origin, rejected),
+            ('invalid_session', unknown, spec.login_origin, rejected),
+            ('disallowed_target', assigned, unknown, rejected),
+            ('redirect', assigned, None, (307, 1)),
+        )
+        for case, bound, override, expected in cases:
+            with self.subTest(case=case):
+                requests = []
+
+                def reply(request):
+                    requests.append(request)
+                    if case == 'redirect' and len(requests) == 1:
+                        return httpx.Response(307, headers={'Location': unknown})
+                    return httpx.Response(200, json={'code': 0, 'data': {'infos': []}})
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(reply),
+                                             follow_redirects=True, trust_env=False) as client:
+                    try:
+                        await list_devices(client, ProviderSession(spec.name, {}, bound),
+                                           provider=spec.name, origin=override)
+                        result = 'ok'
+                    except ApiError as exc:
+                        result = exc.diagnostic_kind or exc.http_status
+                self.assertEqual((result, len(requests)), expected)
+
+    async def test_invalid_session_origin_cannot_be_hidden_by_valid_override(self):
+        spec = UBOX_PROVIDER
+        assigned, = spec.allowed_origins - {spec.login_origin}
+        invalid_origins = (
+            None,
+            [],
+            {},
+            443,
+            object(),
+            'https://unverified.example.invalid',
+            assigned.upper(),
+        )
+        for index, bound in enumerate(invalid_origins):
+            with self.subTest(case='session', index=index):
+                requests = []
+
+                def reply(request):
+                    requests.append(request)
+                    return httpx.Response(200, json={'code': 0, 'data': {'infos': []}})
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+                    with self.assertRaises(ApiError) as caught:
+                        await list_devices(client, ProviderSession(spec.name, {}, bound),
+                                           provider=spec.name, origin=spec.login_origin)
+                self.assertEqual(requests, [])
+                self.assertEqual(caught.exception.stage, 'device discovery')
+                self.assertEqual(caught.exception.diagnostic_kind, 'disallowed_host')
+                self.assertEqual(str(caught.exception), 'device discovery: disallowed API host')
+
+    async def test_device_target_types_fail_closed_for_session_and_raw_headers(self):
+        spec = UBOX_PROVIDER
+        assigned, = spec.allowed_origins - {spec.login_origin}
+        invalid_targets = ([], {}, 443, object(), 'https://unverified.example.invalid')
+        for raw_headers in (False, True):
+            for index, target in enumerate(invalid_targets):
+                with self.subTest(raw_headers=raw_headers, index=index):
+                    requests = []
+
+                    def reply(request):
+                        requests.append(request)
+                        return httpx.Response(200, json={'code': 0, 'data': {'infos': []}})
+
+                    headers = {} if raw_headers else ProviderSession(spec.name, {}, assigned)
+                    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+                        with self.assertRaises(ApiError) as caught:
+                            await list_devices(client, headers, provider=spec.name, origin=target)
+                    self.assertEqual(requests, [])
+                    self.assertEqual(caught.exception.stage, 'device discovery')
+                    self.assertEqual(caught.exception.diagnostic_kind, 'disallowed_host')
+                    self.assertEqual(cloud_fields(caught.exception),
+                                     'stage=device_discovery category=disallowed_host')
+
+    async def test_ucon_ignores_valid_and_invalid_foreign_login_assignment(self):
+        cases = (
+            ('valid_for_other_provider', UBOX_PROVIDER.login_origin),
+            ('invalid_value', None),
+        )
+        for label, assignment in cases:
+            with self.subTest(label=label):
+                urls = []
+
+                def respond(request):
+                    urls.append(str(request.url))
+                    if request.url.path == ucon_protocol.LOGIN:
+                        return httpx.Response(200, json={'code': 0, 'data': {
+                            'Token': 'ucon-token',
+                            'uuid': 'ucon-session',
+                            'svcloc': {'api_dn': assignment},
+                        }})
+                    if request.url.path == ucon_protocol.DEVICES:
+                        return httpx.Response(200, json={'code': 0, 'data': {'infos': []}})
+                    if request.url.path == ucon_protocol.EVENTS:
+                        return httpx.Response(200, json={'code': 0, 'data': {'items': []}})
+                    raise AssertionError('unexpected request path')
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
+                                             follow_redirects=True, trust_env=False) as client:
+                    headers, found = await discover_devices(
+                        client, 'ucon@example.invalid', 'fixture-password', provider='ucon',
+                    )
+                    self.assertEqual(found, [])
+                    self.assertEqual(await list_cloud_events(client, headers, 'synthetic-a', 100, 200),
+                                     {'items': []})
+                self.assertEqual(urls, [
+                    UCON_PROVIDER.login_origin + ucon_protocol.LOGIN,
+                    UCON_PROVIDER.login_origin + ucon_protocol.DEVICES,
+                    UCON_PROVIDER.login_origin + ucon_protocol.EVENTS,
+                ])
+
+    async def test_redirects_are_not_followed_for_login_devices_or_ucon_events(self):
+        operations = (
+            ('login', 'login'),
+            ('devices', 'device discovery'),
+            ('events', 'cloud event list'),
+        )
+        targets = (
+            ('allowed', UCON_PROVIDER.login_origin + ucon_protocol.LOGIN),
+            ('unknown', 'https://unverified.example.invalid/redirect'),
+        )
+        for status in (301, 302, 303, 307, 308):
+            for target_label, location in targets:
+                for operation, stage in operations:
+                    with self.subTest(status=status, target=target_label, operation=operation):
+                        requests = []
+
+                        def reply(request):
+                            requests.append(request)
+                            return httpx.Response(status, headers={'Location': location},
+                                                  content=b'private-fixture-response')
+
+                        async with httpx.AsyncClient(transport=httpx.MockTransport(reply),
+                                                     follow_redirects=True, trust_env=False) as client:
+                            with self.assertRaises(ApiError) as caught:
+                                if operation == 'login':
+                                    await open_session(client, 'test@example.invalid', 'fixture-password',
+                                                       provider='ucon')
+                                elif operation == 'devices':
+                                    session = ProviderSession('ucon', {}, UCON_PROVIDER.login_origin)
+                                    await list_devices(client, session, provider='ucon')
+                                else:
+                                    await list_cloud_events(client, {}, 'synthetic-a', 100, 200)
+                        self.assertEqual(len(requests), 1)
+                        self.assertEqual(caught.exception.http_status, status)
+                        self.assertEqual(caught.exception.stage, stage)
+                        self.assertEqual(str(caught.exception), f'{stage}: HTTP {status}')
+                        self.assertNotIn(location, str(caught.exception))
+                        self.assertNotIn('private-fixture-response', str(caught.exception))
