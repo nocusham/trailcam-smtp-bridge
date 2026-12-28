@@ -12,14 +12,14 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from trailcam_smtp_bridge import route_state, trailcam_service, ubox_download as intake
+from trailcam_smtp_bridge import cloud_api, route_state, trailcam_service, ubox_download as intake
 from trailcam_smtp_bridge.camera import CameraError, Reason, Stage, ubox_relay
 from trailcam_smtp_bridge.cloud_providers import camera_key
 from trailcam_smtp_bridge.event_queue import open_queue
 from trailcam_smtp_bridge.service_download import delivery_hold, is_ubox_sd_photo
 from .test_multi_provider import BASE_NOW as T, SHARED_UID, UBOX_KEY, _private_file
 from .test_ubox_photo import (
-    PHOTO_CONFIG, ROUTE_A, ROUTE_B, PhotoWorkerTests, device, photo_meta, photo_row,
+    PHOTO_CONFIG, ROUTE_A, ROUTE_B, PhotoWorkerFixture, device, photo_meta, photo_row,
 )
 from .test_ubox_relay import make_jpeg
 
@@ -31,7 +31,7 @@ def write_config(path, text):
     path.write_text(text, encoding='utf-8')
 
 
-class ModeSwitchRegressionTests(PhotoWorkerTests):
+class ModeSwitchRegressionTests(PhotoWorkerFixture):
     """Correction #1: no mode may consume or wake the other mode's open work."""
 
     def test_photo_work_survives_video_interlude_without_new_movement(self):
@@ -74,20 +74,37 @@ class ModeSwitchRegressionTests(PhotoWorkerTests):
                          [(T + 10,), (T + 11,)])
 
     def test_video_series_flag_does_not_wake_photo_mode(self):
-        """After a clip, more_clips=1 must not open a photo session."""
+        """After video work, more_clips=1 must not wake photo mode without new activity.
+
+        The camera row is first initialized by a real worker cycle; then the state
+        left by an open clip series is written and verified before testing photo
+        due-ness both without and with a genuinely new hint.
+        """
         write_config(self.config, PHOTO_CONFIG.replace(ROUTE_B, ''))
         self.photos = {}
-        # Set only the video due flag; the photo flag stays clear.
+        # Initialize the camera row through a real baseline cycle.
+        self.worker((T, T - 60))
+        # Write the state an open clip series leaves behind and verify it.
         with closing(open_queue(self.queue)) as db, db:
-            db.execute('UPDATE ubox_intake SET more_clips=1 WHERE camera_uid=?', (UBOX_KEY,))
+            db.execute('''UPDATE ubox_intake SET more_clips=1,pending_active_utc=NULL
+                          WHERE camera_uid=?''', (UBOX_KEY,))
+        self.assertEqual(self.rows('SELECT more_clips,pending_active_utc FROM ubox_intake'),
+                         [(1, None)])
+        # Without a new hint: photo mode must not open a session.
         sessions_before = len(self.sessions)
-        self.worker((T + 120, T + 10))
+        self.worker((T + 120, T - 60))
         self.assertEqual(len(self.sessions), sessions_before)
         self.assertEqual(self.rows("SELECT count(*) FROM events WHERE itemid LIKE 'ubox-photo-%'"),
                          [(0,)])
+        # With a genuinely new hint: the new activity must reach photo mode even
+        # though the video flag is still set (cross-mode new activity).
+        self.photos = {T + 200: make_jpeg()}
+        self.rows_override = [(T + 200, 65535, 4, 1)]
+        self.worker((T + 240, T + 200))
+        self.assertEqual(self.rows('SELECT sd_time FROM downloads'), [(T + 200,)])
 
 
-class BoundedRecheckRegressionTests(PhotoWorkerTests):
+class BoundedRecheckRegressionTests(PhotoWorkerFixture):
     """Correction #2: bounded, restart-safe recheck for delayed SD visibility."""
 
     def test_delayed_visibility_found_by_bounded_recheck(self):
@@ -150,7 +167,7 @@ class BoundedRecheckRegressionTests(PhotoWorkerTests):
         self.assertEqual(self.rows('SELECT count(*) FROM downloads'), [(0,)])
 
 
-class FailingCandidateRegressionTests(PhotoWorkerTests):
+class FailingCandidateRegressionTests(PhotoWorkerFixture):
     """Correction #4: a permanently invalid candidate must not block the series."""
 
     def test_invalid_jpeg_does_not_block_next_candidate(self):
@@ -198,13 +215,12 @@ class FailingCandidateRegressionTests(PhotoWorkerTests):
         self.assertIn(T + 10, exhausted)
 
 
-class UncertainCloseRegressionTests(PhotoWorkerTests):
-    """Correction #5: an uncertain local close blocks further relay sessions."""
+class UncertainCloseRegressionTests(PhotoWorkerFixture):
+    """Correction round 2 #4: an uncertain local close blocks the whole worker run."""
 
     def test_oserror_from_local_close_blocks_further_sessions(self):
         write_config(self.config, PHOTO_CONFIG.replace(ROUTE_B, ''))
         self.photos = {T + 10: make_jpeg()}
-        original_close = ubox_relay.socket
 
         class FlakyClose:
             def __init__(self, inner):
@@ -227,10 +243,171 @@ class UncertainCloseRegressionTests(PhotoWorkerTests):
             self.worker((T, T - 60), (T + 60, T + 10), expected=1)
         blocked = self.rows('SELECT reason,next_due FROM ubox_intake')
         self.assertEqual(blocked[0][0], 'local_close_uncertain')
-        # No further relay session may open, even after the backoff elapses.
+        # The process-wide block prevents any further relay opening in this run,
+        # even after the normal session gap elapses.
         sessions = len(self.sessions)
         self.worker((T + 600, T + 10), (T + 1200, T + 10))
         self.assertEqual(len(self.sessions), sessions)
+        # The documented resume path is a restart: clearing the process-wide flag
+        # (as a fresh process would) allows sessions again after the normal gap.
+        intake._reset_close_uncertain()
+        self.worker((T + 1300, T + 10))
+        self.assertEqual(len(self.sessions), sessions + 1)
+
+    def test_process_wide_block_covers_a_second_camera(self):
+        """An uncertain close on one camera blocks relay openings for all cameras."""
+        write_config(self.config, PHOTO_CONFIG.replace(ROUTE_B, ''))
+        self.photos = {T + 10: make_jpeg()}
+
+        class FlakyClose:
+            def __init__(self, inner):
+                self.inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self.inner, name)
+
+            def close(self):
+                self.inner.close()
+                raise OSError('simulated local close failure')
+
+        real_link = self.link
+
+        def flaky_link(*args):
+            return FlakyClose(real_link(*args))
+
+        with patch.object(ubox_relay, 'socket', side_effect=flaky_link):
+            self.worker((T, T - 60), (T + 60, T + 10), expected=1)
+        self.assertTrue(intake._close_uncertain)
+        # The process-wide block covers every camera key, not just the affected
+        # one: both due functions refuse any relay opening in this worker run.
+        second_key = camera_key('ubox', 'SYNTHETIC-SECOND-01')
+        with closing(open_queue(self.queue)) as db, db:
+            from trailcam_smtp_bridge.cloud_intake import init_intake
+            init_intake(db, [second_key], T)
+            db.execute('''UPDATE ubox_intake SET pending_active_utc=?,more_clips=1
+                          WHERE camera_uid=?''', (T + 10, second_key))
+            self.assertFalse(intake.ubox_photo_due(db, UBOX_KEY, T + 120))
+            self.assertFalse(intake.ubox_photo_due(db, second_key, T + 120))
+            self.assertFalse(intake.ubox_due(db, UBOX_KEY, T + 120))
+            self.assertFalse(intake.ubox_due(db, second_key, T + 120))
+        # A restart (fresh process) clears the block: the documented resume path.
+        intake._reset_close_uncertain()
+        with closing(open_queue(self.queue)) as db:
+            self.assertTrue(intake.ubox_photo_due(db, second_key, T + 120))
+
+
+class LegacyStateUpgradeTests(PhotoWorkerFixture):
+    """Correction round 2 #1: pre-separation queue state keeps draining after update.
+
+    The old code wrote pending_active_utc with more_clips=0 (the shared hint).
+    The new ubox_due legacy path (pending newer than baseline) must wake video
+    mode for that state so existing installations continue without reset.
+    """
+
+    def _write_legacy_state(self):
+        """Write the exact row the base commit's sync_ubox_activity produces."""
+        with closing(open_queue(self.queue)) as db, db:
+            from trailcam_smtp_bridge.cloud_intake import init_intake
+            init_intake(db, [UBOX_KEY], T)
+            # Base commit: start=T, first hint T-60 baselines, hint T+10 at T+60
+            # sets pending_active_utc without touching more_clips.
+            db.execute('''UPDATE ubox_intake SET baseline_active_utc=?,pending_active_utc=?,
+                          more_clips=0,last_session_utc=NULL,next_due=0,reason=NULL
+                          WHERE camera_uid=?''', (T - 60, T + 10, UBOX_KEY))
+
+    def test_legacy_pending_state_wakes_video_and_drains(self):
+        write_config(self.config, VIDEO_CONFIG.replace(ROUTE_B, ''))
+        self._write_legacy_state()
+        with closing(open_queue(self.queue)) as db:
+            # The legacy path must see the old shared hint as video due.
+            self.assertTrue(intake.ubox_due(db, UBOX_KEY, T + 180))
+            # Photo due-ness also sees the shared hint (it is ambiguous old state).
+            self.assertTrue(intake.ubox_photo_due(db, UBOX_KEY, T + 180))
+        # After a video session sees the hint, completion advances the baseline
+        # past it; the legacy path must then stop waking video mode.
+        with closing(open_queue(self.queue)) as db, db:
+            db.execute('''UPDATE ubox_intake SET baseline_active_utc=?,last_session_utc=?
+                          WHERE camera_uid=?''', (T + 180, T + 180, UBOX_KEY))
+            self.assertFalse(intake.ubox_due(db, UBOX_KEY, T + 200))
+
+    def test_legacy_pending_state_also_wakes_with_unset_mode(self):
+        write_config(self.config, UNSET_CONFIG.replace(ROUTE_B, ''))
+        self._write_legacy_state()
+        with closing(open_queue(self.queue)) as db:
+            self.assertTrue(intake.ubox_due(db, UBOX_KEY, T + 180))
+
+    def test_new_handoff_state_does_not_wake_video_through_legacy_path(self):
+        """Photo handoff (baseline >= pending) must not wake video via legacy."""
+        write_config(self.config, VIDEO_CONFIG.replace(ROUTE_B, ''))
+        with closing(open_queue(self.queue)) as db, db:
+            from trailcam_smtp_bridge.cloud_intake import init_intake
+            init_intake(db, [UBOX_KEY], T)
+            # New code after video completion with photo handoff: baseline was
+            # advanced past the pending hint, so the legacy path stays silent.
+            db.execute('''UPDATE ubox_intake SET baseline_active_utc=?,pending_active_utc=?,
+                          more_clips=0 WHERE camera_uid=?''', (T + 10, T + 10, UBOX_KEY))
+            self.assertFalse(intake.ubox_due(db, UBOX_KEY, T + 180))
+            # Photo due-ness is unaffected.
+            self.assertTrue(intake.ubox_photo_due(db, UBOX_KEY, T + 180))
+
+
+class ManualClipIdRegressionTests(unittest.TestCase):
+    """Correction round 2 #5: free manual clip IDs keep working.
+
+    A manually imported clip chooses its own itemid. Even an id carrying the
+    ubox-photo- prefix must be delivered when the origin evidence proves a
+    video-derived clip; only rows that claim the automatic photo identity
+    without video-derived origin evidence face the strict photo check.
+    """
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.queue = self.root / 'queue.sqlite3'
+        self.db = self.enterContext(closing(open_queue(self.queue)))
+        from trailcam_smtp_bridge.cloud_intake import init_intake
+        init_intake(self.db, [UBOX_KEY], T)
+
+    def add_manual_clip(self, ident, stamp):
+        raw = json.dumps({
+            'itemid': ident, 'et_utc': stamp, 'type': 4, 'source_kind': 'video_derived',
+            'video_derived': {'clip_path': 'synthetic.mp4', 'clip_sha256': '0' * 64,
+                              'clip_bytes': 100, 'classification': 'motion',
+                              'fallback_reason': None, 'panel_count': 1,
+                              'decoded_frames': 4, 'selected_indices': [0],
+                              'initial_quality': 80, 'min_quality': 40,
+                              'quality_step': 10, 'target_mime_bytes': 200000,
+                              'jpeg_bytes': 5000},
+        })
+        with self.db:
+            route_state.create_event(self.db, UBOX_KEY, ident, stamp, raw,
+                                     [('archive_a', 'a@example.invalid')])
+            self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
+                            (UBOX_KEY, ident, stamp, 'x', 'y', 1, 1, 1))
+        return raw
+
+    def test_manual_clip_with_photo_prefix_id_is_delivered(self):
+        for offset, ident in ((10, 'ubox-photo-custom'), (20, f'ubox-photo-{T + 20}'),
+                              (30, 'manual-custom')):
+            with self.subTest(ident=ident):
+                stamp = T + offset
+                if ident == f'ubox-photo-{T + 20}':
+                    ident = f'ubox-photo-{stamp}'
+                raw = self.add_manual_clip(ident, stamp)
+                self.assertIsNone(delivery_hold(
+                    self.db, (UBOX_KEY, ident, stamp, raw, stamp)))
+
+    def test_automatic_photo_identity_without_video_evidence_still_blocked(self):
+        # A row claiming the automatic photo id form but with inconsistent
+        # metadata (float type) and no video-derived origin stays blocked.
+        ident = f'ubox-photo-{T + 10}'
+        raw = json.dumps({'itemid': ident, 'et_utc': T + 10, 'type': 4.0})
+        with self.db:
+            route_state.create_event(self.db, UBOX_KEY, ident, T + 10, raw,
+                                     [('archive_a', 'a@example.invalid')])
+            self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
+                            (UBOX_KEY, ident, T + 10, 'x', 'y', 1, 1, 1))
+        self.assertEqual(delivery_hold(self.db, (UBOX_KEY, ident, T + 10, raw, T + 10)),
+                         'ambiguous')
 
 
 class ConflictingMetadataRegressionTests(unittest.TestCase):

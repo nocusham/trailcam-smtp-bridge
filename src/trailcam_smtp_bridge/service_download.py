@@ -137,9 +137,13 @@ def delivery_hold(db, row):
         # clip, while a second identity at the same timestamp remains unsafe.
         known = known_captures(db, uid, sd, sd + 1)
         return None if known == {ident: stamp} else 'ambiguous'
-    if is_ubox_photo_identity(uid, ident):
-        # A row claiming the automatic UBox photo identity must pass strict
-        # validation; there is no fallback to the general original check.
+    if not derived and is_ubox_photo_identity(uid, ident):
+        # Only a row that is NOT already proven video-derived and claims the
+        # automatic UBox photo identity must pass strict validation; there is no
+        # fallback to the general original check. A manually imported clip keeps
+        # its free choice of itemid (including an ubox-photo- prefix): its
+        # video-derived origin evidence routes it through the video path, never
+        # through the automatic-photo identity check.
         if not is_ubox_sd_photo(meta, uid, ident, stamp, sd):
             return 'ambiguous'
         # A verified UBox SD original uses its exact second: an adjacent second is a

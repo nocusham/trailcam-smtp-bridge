@@ -247,8 +247,15 @@ class PhotoDeliveryHoldTests(unittest.TestCase):
         self.assertFalse(is_ubox_sd_photo({'type': 4}, 'ucon:x', f'ubox-photo-{T + 10}', T + 10, T + 10))
 
 
-class PhotoWorkerTests(unittest.TestCase):
+class PhotoWorkerFixture(unittest.TestCase):
+    """Shared worker harness: fixture and helpers only, no test methods.
+
+    Test classes inherit from this fixture so regression modules can reuse the
+    harness without re-running every parent test method.
+    """
+
     def setUp(self):
+        intake._reset_close_uncertain()
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = _private_file(self.root / 'config.toml', PHOTO_CONFIG)
         self.queue = self.root / 'queue.sqlite3'
@@ -265,6 +272,7 @@ class PhotoWorkerTests(unittest.TestCase):
         self.clock = Clock()
         self.sessions = []
         self.fail_refresh = False
+        self.fail_refresh_after_session = False
         self.post = None
         self.enterContext(patch('time.time', side_effect=lambda: self.now))
         self.enterContext(patch('time.time_ns', side_effect=lambda: self.now * 10**9))
@@ -288,6 +296,10 @@ class PhotoWorkerTests(unittest.TestCase):
 
     async def list_devices(self, client, session, *, provider):
         if self.fail_refresh:
+            raise cloud_api.ApiError('unavailable', stage='device discovery')
+        if self.fail_refresh_after_session and len(self.sessions) > 0:
+            # Fail only once a relay session has opened, so the post-session
+            # refresh inside _complete* is the call that fails (not the poll).
             raise cloud_api.ApiError('unavailable', stage='device discovery')
         return [device(self.post if self.post is not None else self.active)]
 
@@ -317,6 +329,8 @@ class PhotoWorkerTests(unittest.TestCase):
         with closing(open_queue(self.queue)) as db:
             return db.execute(query).fetchall()
 
+
+class PhotoWorkerTests(PhotoWorkerFixture):
     def test_explicit_photo_profile_reaches_type3_and_delivers_to_two_routes(self):
         self.photos = {T + 10: make_jpeg()}
         self.worker((T, T - 60), (T + 60, T + 10))
@@ -399,12 +413,17 @@ class PhotoWorkerTests(unittest.TestCase):
     def test_failed_refresh_after_store_does_not_retrigger(self):
         self.config.write_text(PHOTO_CONFIG.replace(ROUTE_B, ''), encoding='utf-8')
         self.photos = {T + 10: make_jpeg()}
+        # Fail only once the relay session has opened, so the post-session
+        # refresh inside _complete_photo is the call that actually fails.
+        self.fail_refresh_after_session = True
         self.worker((T, T - 60), (T + 60, T + 10))
         self.assertEqual(self.sent.call_count, 1)
         self.assertEqual(len(self.sessions), 1)
-        self.fail_refresh = True
-        self.worker((T + 120, T + 10))
+        # Prove the post-session refresh was attempted and failed: the session
+        # opened, and the refresh mock saw calls both before and after it.
+        self.assertGreaterEqual(self.refresh.await_count, 2)
         # A failed post-session refresh never re-triggers the stored photo.
+        self.worker((T + 120, T + 10))
         self.assertEqual(self.rows('SELECT count(*) FROM downloads'), [(1,)])
         self.assertEqual(len(self.sessions), 1)
         self.assertEqual(self.sent.call_count, 1)
@@ -476,6 +495,65 @@ class PhotoWorkerTests(unittest.TestCase):
                          [(T + 10,), (T + 11,)])
         self.worker((T + 300, T + 200))
         self.assertEqual(self.rows('SELECT count(*) FROM downloads'), [(2,)])
+
+    def test_video_recheck_must_end(self):
+        """Correction round 2: an empty video card must not recheck forever."""
+        config = PHOTO_CONFIG.replace(ROUTE_B, '').replace(
+            'media_mode = "photo"', 'media_mode = "video_jpeg"')
+        self.config.write_text(config, encoding='utf-8')
+        self.rows_override = []
+        self.worker((T, T - 60), (T + 60, T + 10))
+        for t in (180, 300, 420):
+            self.worker((T + t, T + 10))
+        before = len(self.sessions)
+        for t in (540, 660, 780, 900):
+            self.worker((T + t, T + 10))
+        self.assertEqual(len(self.sessions), before)
+
+    def test_followup_visible_only_after_first_close(self):
+        """Correction round 2: a photo added after the first session is fetched."""
+        self.config.write_text(PHOTO_CONFIG.replace(ROUTE_B, ''), encoding='utf-8')
+        self.photos = {T + 10: make_jpeg()}
+        self.worker((T, T - 60), (T + 60, T + 10))
+        self.photos[T + 70] = make_jpeg(color=(7, 8, 9))
+        self.worker((T + 120, T + 70), (T + 180, T + 70),
+                    (T + 240, T + 70), (T + 1200, T + 70))
+        self.assertEqual(self.rows('SELECT sd_time FROM downloads ORDER BY sd_time'),
+                         [(T + 10,), (T + 70,)])
+
+    def test_delayed_second_photo_on_nonempty_card(self):
+        """Correction round 2: delayed visibility with old processed rows present."""
+        self.config.write_text(PHOTO_CONFIG.replace(ROUTE_B, ''), encoding='utf-8')
+        self.photos = {T + 10: make_jpeg()}
+        self.worker((T, T - 60), (T + 60, T + 10))
+        self.worker((T + 180, T + 150))
+        self.photos[T + 150] = make_jpeg(color=(7, 8, 9))
+        self.worker((T + 300, T + 150), (T + 420, T + 150))
+        self.assertEqual(self.rows('SELECT sd_time FROM downloads ORDER BY sd_time'),
+                         [(T + 10,), (T + 150,)])
+
+    def test_old_video_does_not_disable_photo_intake(self):
+        """Correction round 2: an old clip row must not block new photo hints."""
+        self.config.write_text(PHOTO_CONFIG.replace(ROUTE_B, ''), encoding='utf-8')
+        self.rows_override = [(T + 10, 8, 4, 1)]
+        self.worker((T, T - 60), (T + 60, T + 10))
+        self.photos = {T + 200: make_jpeg()}
+        self.rows_override.append((T + 200, 65535, 4, 1))
+        self.worker((T + 240, T + 200), (T + 360, T + 340), (T + 480, T + 460))
+        self.assertEqual(self.rows('SELECT sd_time FROM downloads'), [(T + 200,)])
+
+    def test_future_post_refresh_does_not_poison_baseline(self):
+        """Correction round 2: a future post-refresh hint must not block real photos."""
+        self.config.write_text(PHOTO_CONFIG.replace(ROUTE_B, ''), encoding='utf-8')
+        self.photos = {T + 10: make_jpeg()}
+        self.worker((T, T - 60))
+        self.post = T + 86400
+        self.worker((T + 60, T + 10))
+        self.post = None
+        self.photos[T + 180] = make_jpeg(color=(7, 8, 9))
+        self.worker((T + 240, T + 180), (T + 360, T + 180))
+        self.assertEqual(self.rows('SELECT sd_time FROM downloads ORDER BY sd_time'),
+                         [(T + 10,), (T + 180,)])
 
 
 if __name__ == '__main__':

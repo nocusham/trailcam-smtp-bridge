@@ -189,6 +189,7 @@ class WorkerTests(unittest.TestCase):
             cls.payload = source.read_bytes()
 
     def setUp(self):
+        intake._reset_close_uncertain()
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = _private_file(self.root / 'config.toml', CONFIG)
         self.queue = self.root / 'queue.sqlite3'
@@ -310,15 +311,22 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn('clip_path', meta['video_derived'])
         self.assertNotIn(SHARED_UID, raw)
         self.assertNotIn('example.mp4', raw)
+        # A hint inside the short grace after a productive session is ambiguous:
+        # it triggers one bounded recheck instead of being silently absorbed, so a
+        # genuine follow-up capture inside the grace window is never lost. The
+        # recheck finds no new work here and must not loop.
         self.worker((T+80, T+80), (T+90, T+80))
-        self.assertEqual(self.directory.await_count, 1)
+        self.assertEqual(self.directory.await_count, 2)
         self.assertEqual(self.sent.call_count, 1)
+        sessions_after_recheck = len(self.sessions)
+        self.worker((T+120, T+80), (T+150, T+80))
+        self.assertEqual(len(self.sessions), sessions_after_recheck)
         self.clips.append(T+81)
-        self.worker((T+100, T+81))
+        self.worker((T+200, T+81))
         self.assertEqual(self.sent.call_count, 2)
         self.assertEqual(self.rows('SELECT sd_time FROM downloads ORDER BY sd_time'), [(T+10,), (T+81,)])
-        self.worker((T+130, T+81))
-        self.assertEqual((len(self.sessions), self.sent.call_count), (2, 2))
+        self.worker((T+260, T+81))
+        self.assertEqual((len(self.sessions), self.sent.call_count), (3, 2))
         self.assertEqual(self.rows("SELECT observed_utc FROM camera_telemetry_history WHERE camera_uid LIKE 'ubox:%'"),
                          [(T,)])
 
