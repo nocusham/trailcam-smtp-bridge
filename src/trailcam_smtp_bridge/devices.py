@@ -586,6 +586,9 @@ async def run(args, *, out=None, err=None, now=None, discover=None, interactive=
             for record, identity in zip(records, identities)
             for snapshot in (evidence.snapshot(identity, output_now),)
         )
+    if outcomes and device_inspection.default_abort_requested():
+        err.write(INSPECTION_INTERRUPTED + '\n')
+        return 130
     if args.toml:
         content = format_toml(records, provider=spec.name)
         if content:

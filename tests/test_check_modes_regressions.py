@@ -441,6 +441,54 @@ class AbortTests(unittest.IsolatedAsyncioTestCase):
     async def _never_sleep(self, seconds):
         raise AssertionError('no pause may happen before the abort check')
 
+    async def test_abort_pending_after_last_adapter_call_raises_before_return(self):
+        state = {'aborted': False}
+        calls = []
+
+        async def session(identity, device, evidence, *, now_utc, begin, end, **kwargs):
+            calls.append(identity.uid)
+            state['aborted'] = True
+            return inspection._SessionResult(inventory_records=0)
+
+        with self.assertRaises(KeyboardInterrupt):
+            await inspection.run_inspection(
+                [make_identity('ucon', 'SYN-A')], [make_device('SYN-A')], MediaEvidence(),
+                provider='ucon', now_utc=lambda: T0, clock=self.clock,
+                ucon_session=session, total_budget_s=1000,
+                abort_requested=lambda: state['aborted'])
+        self.assertEqual(calls, ['SYN-A'])
+
+    async def test_abort_check_precedes_the_deferred_branch(self):
+        abort_calls = []
+
+        def abort_requested():
+            abort_calls.append(1)
+            return len(abort_calls) >= 4
+
+        identities = [make_identity('ucon', uid) for uid in ('SYN-A', 'SYN-B', 'SYN-C')]
+        with self.assertRaises(KeyboardInterrupt):
+            await inspection.run_inspection(
+                identities, [make_device(identity.uid) for identity in identities],
+                MediaEvidence(), provider='ucon', now_utc=lambda: T0, clock=self.clock,
+                ucon_session=self.make_session(), total_budget_s=130,
+                sleep=self._never_sleep, abort_requested=abort_requested)
+        self.assertEqual(self.calls, ['SYN-A'])
+
+    async def test_abort_on_early_error_path_raises_before_return(self):
+        abort_calls = []
+
+        def abort_requested():
+            abort_calls.append(1)
+            return len(abort_calls) >= 2
+
+        with self.assertRaises(KeyboardInterrupt):
+            await inspection.run_inspection(
+                [make_identity('ucon', 'SYN-A')], [], MediaEvidence(),
+                provider='ucon', now_utc=lambda: T0, clock=self.clock,
+                ucon_session=self.make_session(), total_budget_s=1000,
+                abort_requested=abort_requested)
+        self.assertEqual(self.calls, [])
+
 
 class RunCancellationMappingTests(unittest.TestCase):
     """Issue 4: devices.run maps task cancellation to exit 130 without output."""
@@ -457,6 +505,31 @@ class RunCancellationMappingTests(unittest.TestCase):
             out, err = io.StringIO(), io.StringIO()
             with patch('trailcam_smtp_bridge.device_inspection.run_inspection',
                        new=AsyncMock(side_effect=asyncio.CancelledError())), \
+                 patch.dict(os.environ, {}, clear=True):
+                code = asyncio.run(devices_mod.run(
+                    args, out=out, err=err,
+                    discover=AsyncMock(return_value=[make_device('SYN-A')]),
+                    interactive=False,
+                ))
+        self.assertEqual(code, 130)
+        self.assertEqual(out.getvalue(), '')
+        self.assertIn('interrupted during camera inspection', err.getvalue())
+
+    def test_run_checks_pending_abort_immediately_before_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            secrets = Path(tmp) / 'ucon.env'
+            secrets.write_text(
+                'UCON_ACCOUNT=synthetic@example.invalid\nUCON_PASSWORD=SyntheticPass1!\n',
+                encoding='utf-8')
+            secrets.chmod(0o600)
+            args = devices_mod.build_parser().parse_args(
+                ['--secrets-file', str(secrets), '--check-modes', '--toml'])
+            out, err = io.StringIO(), io.StringIO()
+            with patch('trailcam_smtp_bridge.device_inspection.run_inspection',
+                       new=AsyncMock(return_value=(
+                           inspection.InspectionOutcome(1, 'inspected'),))), \
+                 patch('trailcam_smtp_bridge.device_inspection.default_abort_requested',
+                       return_value=True), \
                  patch.dict(os.environ, {}, clear=True):
                 code = asyncio.run(devices_mod.run(
                     args, out=out, err=err,

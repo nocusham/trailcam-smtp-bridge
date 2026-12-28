@@ -192,7 +192,8 @@ async def inspect_ucon_camera(identity, device, evidence, *, now_utc, begin, end
         if _budget_exhausted(deadline, clock):
             return _SessionResult(error='camera_budget_exhausted')
         reader = DL04Reader(uid, password, relay=targets[0],
-                            alternatives=tuple(targets[1:]), listing=True)
+                            alternatives=tuple(targets[1:]), listing=True,
+                            abort_requested=abort_requested)
         session_id = evidence.begin_session(identity)
         records = None
         failure = None
@@ -260,7 +261,8 @@ async def inspect_ubox_camera(identity, device, evidence, *, now_utc, begin, end
             raise KeyboardInterrupt
         if _budget_exhausted(deadline, clock):
             return _SessionResult(error='camera_budget_exhausted')
-        reader = UBoxReader(uid, password, relay=peers[0], alternatives=tuple(peers[1:]))
+        reader = UBoxReader(uid, password, relay=peers[0], alternatives=tuple(peers[1:]),
+                            abort_requested=abort_requested)
         session_id = evidence.begin_session(identity)
         records = None
         error_label = None
@@ -313,9 +315,12 @@ async def run_inspection(identities, devices, evidence, *, provider, now_utc,
     only starts when the conservative per-session bound still fits into the
     remaining budget, and the adapters re-check it after relay discovery before
     the wake. Pauses use an interruptible sleep, and a pending task cancellation
-    (operator abort) raises KeyboardInterrupt at phase boundaries after cleanup.
-    Sessions never run in parallel; an uncertain local close stops any further
-    session. Remaining cameras are reported deferred with a fixed label.
+    (operator abort) raises KeyboardInterrupt at every phase boundary: before
+    each camera (including deferred ones), after every adapter call including
+    its cleanup, and once more before returning, so no regular result output
+    can follow an abort. Sessions never run in parallel; an uncertain local
+    close stops any further session. Remaining cameras are reported deferred
+    with a fixed label.
     """
     spec = get_provider(provider)
     if not isinstance(devices, list) or not isinstance(evidence, MediaEvidence):
@@ -339,11 +344,11 @@ async def run_inspection(identities, devices, evidence, *, provider, now_utc,
     last_end = None
     stop_label = None
     for index, identity in enumerate(identities, 1):
+        if abort_requested():
+            raise KeyboardInterrupt
         if stop_label is not None:
             outcomes.append(InspectionOutcome(index, 'deferred', error=stop_label))
             continue
-        if abort_requested():
-            raise KeyboardInterrupt
         if last_end is not None:
             wait = max(0.0, session_gap_s - (clock() - last_end))
             if clock() + wait + max_session_s > deadline:
@@ -367,6 +372,8 @@ async def run_inspection(identities, devices, evidence, *, provider, now_utc,
         result = await session_fn(identity, device, evidence, now_utc=now_utc,
                                   begin=begin, end=end, deadline=deadline, clock=clock,
                                   abort_requested=abort_requested)
+        if abort_requested():
+            raise KeyboardInterrupt
         if result.error == 'camera_budget_exhausted':
             stop_label = 'camera_budget_exhausted'
             outcomes.append(InspectionOutcome(index, 'deferred', error=stop_label))
@@ -383,4 +390,6 @@ async def run_inspection(identities, devices, evidence, *, provider, now_utc,
             last_end = clock()
         if not result.local_closed:
             stop_label = 'camera_close_uncertain'
+    if abort_requested():
+        raise KeyboardInterrupt
     return tuple(outcomes)

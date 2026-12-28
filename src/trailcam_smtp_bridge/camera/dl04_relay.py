@@ -109,13 +109,21 @@ def _frames(buffer: bytearray, message: bytearray,
 
 
 class DL04Reader:
-    """Single-use Reader. Construction performs no I/O. Use through ReadSession."""
+    """Single-use Reader. Construction performs no I/O. Use through ReadSession.
+
+    An optional abort_requested callback is checked at the inventory send
+    boundary; a pending operator abort raises KeyboardInterrupt so it is never
+    converted into an ordinary camera error. Cleanup and logout still run.
+    """
 
     def __init__(self, uid: str, password: str, *, relay: str | RelayEndpoint,
                  alternatives: tuple[str | RelayEndpoint, ...] = (),
                  listing: bool = False, expected_original: str | None = None,
-                 camera_zone: ZoneInfo | None = None, diagnostic_keys: dl04_sd.RecordKeys | None = None):
+                 camera_zone: ZoneInfo | None = None, diagnostic_keys: dl04_sd.RecordKeys | None = None,
+                 abort_requested=None):
         if camera_zone is not None and (expected_original is not None or not isinstance(camera_zone, ZoneInfo)):
+            raise CameraError(Stage.OPEN, Reason.INVALID)
+        if abort_requested is not None and not callable(abort_requested):
             raise CameraError(Stage.OPEN, Reason.INVALID)
         peers = normalize_endpoints(relay, alternatives)
         self._peer = peers[0]
@@ -134,6 +142,7 @@ class DL04Reader:
         self._selection: tuple[int, int] | None = None
         self.download = dl04_original.DownloadEvidence()
         self._diagnostic_keys = diagnostic_keys
+        self._abort_requested = abort_requested
         # Queue-only commands can inspect and export local media without opening a reader.
         from kcp.extension import KCP
         self._protocol = KCP
@@ -364,6 +373,8 @@ class DL04Reader:
         self._settle(0.03)
         self.evidence.phase = 'listing'
         self.meter.start('list_request')
+        if self._abort_requested is not None and self._abort_requested():
+            raise KeyboardInterrupt
         self._batch(request, _READ_SETTINGS)
         deadline = monotonic() + 20
         while monotonic() < deadline:
@@ -498,6 +509,7 @@ class DL04Reader:
         self._used = True
         self._password = b''
         self._diagnostic_keys = None
+        self._abort_requested = None
         self._expected_original = None
         self._selection = None
         self.inventory = ()
