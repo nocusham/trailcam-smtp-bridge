@@ -20,6 +20,7 @@ from trailcam_smtp_bridge.camera_smtp import load_profiles
 from trailcam_smtp_bridge.cloud_api import ApiError
 from trailcam_smtp_bridge.cloud_intake import init_intake
 from trailcam_smtp_bridge.event_queue import ingest_events, open_queue
+from trailcam_smtp_bridge.media_evidence import CONFIRMED, UNKNOWN, MediaEvidence
 from trailcam_smtp_bridge.media_retention import cleanup, parse_retention
 from trailcam_smtp_bridge.queue_download import batch_lock
 from trailcam_smtp_bridge.smtp_transport import SafeSMTPFailure
@@ -122,6 +123,14 @@ class ServiceTests(unittest.TestCase):
         self.sent = []
         self.result = None
         self.failure = None
+        self.evidence_runs = []
+
+        def new_evidence():
+            evidence = MediaEvidence()
+            self.evidence_runs.append(evidence)
+            return evidence
+
+        self.enterContext(patch(PKG + 'trailcam_service.MediaEvidence', side_effect=new_evidence))
         self.enterContext(patch('time.time', side_effect=lambda: self.now))
         self.enterContext(patch('time.time_ns', side_effect=lambda: self.now * 10**9))
         self.enterContext(patch.object(dl04_relay, 'monotonic', self.clock))
@@ -812,6 +821,10 @@ class ServiceTests(unittest.TestCase):
         photo_out = self.invoke()
         self.assertNotIn('capture_mode=video', photo_out)
         self.assertEqual(self.states(), {'first': 'downloaded'})
+        profile = load_profiles(self.config)[0]
+        snapshot = self.evidence_runs[-1].snapshot(profile, self.now)
+        self.assertEqual((snapshot.photo, snapshot.video, snapshot.capture_mode),
+                         (CONFIRMED, UNKNOWN, 'photo'))
 
         # Video mode delivered during media phase logs a redacted warning and preserves download behavior.
         self.items.append(item('second', STAMP + 10))
@@ -823,6 +836,9 @@ class ServiceTests(unittest.TestCase):
         self.assertIn('Camera fixture: WARNING capture_mode=video;', video_out)
         self.assertNotIn('PRIVATE-VIDEO-ACCESS', video_out)
         self.assertEqual(self.states(), {'first': 'downloaded', 'second': 'downloaded'})
+        snapshot = self.evidence_runs[-1].snapshot(profile, self.now)
+        self.assertEqual((snapshot.photo, snapshot.video, snapshot.capture_mode),
+                         (CONFIRMED, UNKNOWN, 'video'))
 
         # Missing/unknown access reply emits no warning and preserves download behavior.
         self.items.append(item('third', STAMP + 20))
@@ -832,3 +848,9 @@ class ServiceTests(unittest.TestCase):
         unknown_out = self.invoke()
         self.assertNotIn('capture_mode=video', unknown_out)
         self.assertEqual(self.states(), {'first': 'downloaded', 'second': 'downloaded', 'third': 'downloaded'})
+        snapshot = self.evidence_runs[-1].snapshot(profile, self.now)
+        self.assertEqual((snapshot.photo, snapshot.video, snapshot.capture_mode),
+                         (CONFIRMED, UNKNOWN, UNKNOWN))
+        self.assertEqual(len(self.evidence_runs), 3)
+        self.assertIsNot(self.evidence_runs[0], self.evidence_runs[1])
+        self.assertIsNot(self.evidence_runs[1], self.evidence_runs[2])

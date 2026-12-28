@@ -23,7 +23,7 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(len(profiles), 3)
         self.assertEqual([p.enabled for p in profiles], [True, False, False])
         self.assertEqual([p.provider for p in profiles], ['ucon', 'ucon', 'ubox'])
-        self.assertEqual([p.media_mode for p in profiles], ['photo', 'photo', 'video_jpeg'])
+        self.assertEqual([p.media_mode for p in profiles], ['photo', 'video_jpeg', 'video_jpeg'])
         self.assertEqual([p.name for p in profiles], ['ucon-camera-1', 'ucon-camera-2', 'ubox-camera-1'])
         profile = profiles[0]
         self.assertEqual(profile.uid, 'REPLACE_WITH_CAMERA_UID')
@@ -60,7 +60,7 @@ class ConfigTemplateTests(unittest.TestCase):
         with path.open('rb') as source:
             raw = tomllib.load(source)
         self.assertEqual(raw['mail_language'], 'de')
-        self.assertEqual([c['media_mode'] for c in raw['cameras']], ['photo', 'photo', 'video_jpeg'])
+        self.assertEqual([c['media_mode'] for c in raw['cameras']], ['photo', 'video_jpeg', 'video_jpeg'])
         self.assertEqual(raw['cameras'][0]['image_footer'], {'enabled': False})
         self.assertEqual(len(raw['cameras'][2]['video_jpeg']), 10)
         self.assertFalse(parse_alerts(raw['alerts']).enabled)

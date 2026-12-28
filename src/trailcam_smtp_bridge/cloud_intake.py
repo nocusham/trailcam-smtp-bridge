@@ -20,6 +20,7 @@ from trailcam_smtp_bridge.event_metadata import valid_event_timestamp
 from trailcam_smtp_bridge.health_alerts import init_health, observe
 from trailcam_smtp_bridge.safe_diagnostics import cloud_fields, error_fields
 from trailcam_smtp_bridge.camera_telemetry import REFRESH_SECONDS, init_telemetry, record_snapshot, record_history, prune_history
+from trailcam_smtp_bridge.media_paths import format_path_error, missing_download_paths
 from trailcam_smtp_bridge.media_retention import capture_cutoff, parse_retention
 from trailcam_smtp_bridge.maintenance_guard import require_startable
 
@@ -297,20 +298,28 @@ async def run(args):
     profiles = [p for p in configured if p.enabled]
     if not profiles:
         raise ValueError('No enabled cameras')
+    blocked = missing_download_paths(profiles)
+    blocked_keys = {profile.queue_key for profile, _ in blocked}
+    download_profiles = [p for p in profiles if p.queue_key not in blocked_keys]
+    for profile, path in blocked:
+        print(format_path_error(profile, path))
+    if not download_profiles:
+        return 1
     record_evidence = getattr(args, 'evidence', False)
-    if record_evidence and (len(profiles) != 1 or profiles[0].provider != 'ucon'):
+    if record_evidence and (blocked or len(download_profiles) != 1
+                            or download_profiles[0].provider != 'ucon'):
         raise ValueError('Evidence requires exactly one enabled Ucon test camera')
     with args.config.open('rb') as source:
         retention = parse_retention(tomllib.load(source).get('retention'))
-    active_providers = tuple(prov for prov in PROVIDERS if any(p.provider == prov for p in profiles))
-    by_provider = {prov: [p for p in profiles if p.provider == prov] for prov in active_providers}
+    active_providers = tuple(prov for prov in PROVIDERS if any(p.provider == prov for p in download_profiles))
+    by_provider = {prov: [p for p in download_profiles if p.provider == prov] for prov in active_providers}
     with batch_lock(args.queue_db, create=True), ExitStack() as stack:
         require_startable(args.config, args.queue_db)
         db = stack.enter_context(closing(open_queue(args.queue_db)))
         from trailcam_smtp_bridge.route_state import check_bindings
         check_bindings(db, configured)
-        routes = {p.queue_key: p.selected() for p in profiles}
-        init_intake(db, [p.queue_key for p in profiles], int(time.time()))
+        routes = {p.queue_key: p.selected() for p in download_profiles}
+        init_intake(db, [p.queue_key for p in download_profiles], int(time.time()))
         init_telemetry(db)
         for prov in dict.fromkeys(args.resume_login or ()):
             resume_login(db, prov)
@@ -321,10 +330,11 @@ async def run(args):
         def make_on_devices(prov):
             group = by_provider[prov]
             def on_devices(devices, now, covered):
-                selected = {device['device_uid']: device for device in devices}
+                from trailcam_smtp_bridge.media_evidence import select_evidence_device
                 for p in group:
-                    device = selected.get(p.uid)
-                    if device is None:
+                    try:
+                        device = select_evidence_device(p, devices)
+                    except ValueError:
                         continue
                     photo = None
                     if prov == 'ucon':
@@ -393,7 +403,7 @@ async def run(args):
                 for prov in active_providers:
                     if record_evidence and prov == 'ucon':
                         observed_ids = []
-                        evidence = dict(cycle_utc=now, before=evidence_state(db, profiles[0].queue_key),
+                        evidence = dict(cycle_utc=now, before=evidence_state(db, download_profiles[0].queue_key),
                                         request=None, counts=None, events=[])
                     status = 'error'
                     try:
@@ -405,9 +415,9 @@ async def run(args):
                         if evidence is not None and prov == 'ucon':
                             outcome = 'baseline' if status == 'ok' and evidence['request'] is None else status
                             if evidence['counts'] is not None:
-                                evidence['events'] = evidence_events(db, profiles[0].queue_key, observed_ids)
+                                evidence['events'] = evidence_events(db, download_profiles[0].queue_key, observed_ids)
                             evidence.update(status=outcome, finished_utc=int(time.time()),
-                                            after=evidence_state(db, profiles[0].queue_key))
+                                            after=evidence_state(db, download_profiles[0].queue_key))
                             print('Cloud evidence: ' + json.dumps(evidence), flush=True)
                     cycle_statuses.append(status)
                 results.extend(cycle_statuses)
@@ -417,7 +427,7 @@ async def run(args):
                     await asyncio.sleep(args.interval)
             expected = args.cycles * len(active_providers)
             print(f'Cloud intake complete: successful={results.count("ok")}/{expected}; no P4P or SMTP.')
-            return int(any(s != 'ok' for s in results))
+            return int(bool(blocked) or any(s != 'ok' for s in results))
 
 
 def main():

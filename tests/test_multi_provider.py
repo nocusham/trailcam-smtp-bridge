@@ -391,11 +391,10 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
         path.write_text(text, encoding='utf-8')
         return path
 
-    def test_media_mode_defaults_validation_and_misplaced_fields(self):
+    def test_media_mode_wishes_validation_and_misplaced_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for provider, expected, other in (('ucon', 'photo', 'video_jpeg'),
-                                              ('ubox', 'video_jpeg', 'photo')):
+            for provider in ('ucon', 'ubox'):
                 route = UCON_ROUTE if provider == 'ucon' else UBOX_ROUTE
 
                 def with_mode(text, line, provider=provider):
@@ -408,30 +407,19 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
                             f'reader = "native"\ncamera_timezone = "UTC"\n{route}')
                     for offline in (False, True):
                         with self.subTest(provider=provider, offline=offline, enabled=enabled):
-                            # No field keeps the provider default.
                             profile, = load_profiles(self._write_cfg(root, base), offline=offline)
-                            self.assertEqual(profile.media_mode, expected)
+                            self.assertIsNone(profile.media_mode)
                             self.assertIs(profile.enabled, enabled)
                             self.assertEqual(profile.queue_key, f'{provider}:SYN-1')
-                            # The explicit default resolves identically.
-                            explicit = with_mode(base, f'media_mode = "{expected}"')
-                            row, = tomllib.loads(explicit)['cameras']
-                            self.assertEqual(row['media_mode'], expected)
-                            self.assertIs(row['enabled'], enabled)
-                            profile, = load_profiles(self._write_cfg(root, explicit), offline=offline)
-                            self.assertEqual(profile.media_mode, expected)
-                            self.assertIs(profile.enabled, enabled)
-                            self.assertEqual(profile.queue_key, f'{provider}:SYN-1')
-                            # The other known mode is an unsupported combination.
-                            unsupported = with_mode(base, f'media_mode = "{other}"')
-                            row, = tomllib.loads(unsupported)['cameras']
-                            self.assertEqual(row['media_mode'], other)
-                            self.assertIs(row['enabled'], enabled)
-                            with self.assertRaises(DeliveryError) as caught:
-                                load_profiles(self._write_cfg(root, unsupported), offline=offline)
-                            self.assertEqual(str(caught.exception),
-                                             'Unsupported camera media mode for provider')
-                            # Invalid values are rejected with a fixed sanitized message.
+                            for mode in ('photo', 'video_jpeg'):
+                                explicit = with_mode(base, f'media_mode = "{mode}"')
+                                row, = tomllib.loads(explicit)['cameras']
+                                self.assertEqual(row['media_mode'], mode)
+                                self.assertIs(row['enabled'], enabled)
+                                profile, = load_profiles(self._write_cfg(root, explicit), offline=offline)
+                                self.assertEqual(profile.media_mode, mode)
+                                self.assertIs(profile.enabled, enabled)
+                                self.assertEqual(profile.queue_key, f'{provider}:SYN-1')
                             for raw, parsed in (
                                     ('""', ''), ('"auto"', 'auto'), ('" auto"', ' auto'),
                                     ('"photo "', 'photo '), ('"Photo"', 'Photo'),
@@ -447,7 +435,6 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
                                     with self.assertRaises(DeliveryError) as caught:
                                         load_profiles(self._write_cfg(root, invalid), offline=offline)
                                     self.assertEqual(str(caught.exception), 'Invalid camera media mode')
-                # Misplaced fields never select or silence a mode (disabled template).
                 disabled = (f'timezone = "UTC"\n[[cameras]]\nname = "cam"\nprovider = "{provider}"\n'
                             f'uid = "SYN-1"\nenabled = false\n[cameras.download]\nreader = "native"\n'
                             f'camera_timezone = "UTC"\n{route}')
@@ -475,11 +462,11 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
             second = second.replace('timezone = "UTC"\n', '', 1)
             good = second.replace('provider = "ucon"', 'provider = "ucon"\nmedia_mode = "photo"')
             profiles = load_profiles(self._write_cfg(root, first + good))
-            self.assertEqual([p.media_mode for p in profiles], ['photo', 'photo'])
-            bad = second.replace('provider = "ucon"', 'provider = "ucon"\nmedia_mode = "video_jpeg"')
+            self.assertEqual([p.media_mode for p in profiles], [None, 'photo'])
+            bad = second.replace('provider = "ucon"', 'provider = "ucon"\nmedia_mode = "auto"')
             with self.assertRaises(DeliveryError) as caught:
                 load_profiles(self._write_cfg(root, first + bad))
-            self.assertEqual(str(caught.exception), 'Unsupported camera media mode for provider')
+            self.assertEqual(str(caught.exception), 'Invalid camera media mode')
 
     def test_camera_profile_resolves_and_validates_media_mode_at_construction(self):
         dest = camera_smtp.Destination(
@@ -489,22 +476,22 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
         args = ('cam', 'SYN-1', True, (dest,), False, 7, 3, 'UTC', 'native', 'UTC',
                 camera_smtp.ImageFooter())
         profile = camera_smtp.Camera(*args, provider='ubox')
-        self.assertEqual(profile.media_mode, 'video_jpeg')
+        self.assertIsNone(profile.media_mode)
         self.assertEqual(profile.queue_key, 'ubox:SYN-1')
-        explicit = camera_smtp.Camera(*args, provider='ubox', media_mode='video_jpeg')
-        self.assertEqual(explicit.media_mode, 'video_jpeg')
-        for mode, message in (('photo', 'Unsupported camera media mode for provider'),
-                              ('auto', 'Invalid camera media mode'),
+        for mode in ('photo', 'video_jpeg'):
+            explicit = camera_smtp.Camera(*args, provider='ubox', media_mode=mode)
+            self.assertEqual(explicit.media_mode, mode)
+        for mode, message in (('auto', 'Invalid camera media mode'),
                               ('', 'Invalid camera media mode'),
                               (123, 'Invalid camera media mode')):
             with self.subTest(mode=mode):
                 with self.assertRaises(DeliveryError) as caught:
                     camera_smtp.Camera(*args, provider='ubox', media_mode=mode)
                 self.assertEqual(str(caught.exception), message)
-        # Positional construction without the new field keeps working and resolves the default.
+        # Positional construction without the field keeps the wish undetermined.
         legacy = camera_smtp.Camera('cam', 'SYN-1', True, (dest,), False, 7, 3, 'UTC', 'native', 'UTC',
                                     camera_smtp.ImageFooter())
-        self.assertEqual(legacy.media_mode, 'photo')
+        self.assertIsNone(legacy.media_mode)
         self.assertEqual(legacy.queue_key, 'ucon:SYN-1')
 
     def test_provider_required_even_when_disabled_or_offline(self):
@@ -604,11 +591,11 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
         self.assertTrue(all(line.startswith('# Example ') for line in comment_lines))
         parsed = tomllib.loads(raw)
         self.assertEqual(len(parsed['cameras']), 3)
-        self.assertEqual([c['media_mode'] for c in parsed['cameras']], ['photo', 'photo', 'video_jpeg'])
+        self.assertEqual([c['media_mode'] for c in parsed['cameras']], ['photo', 'video_jpeg', 'video_jpeg'])
         profiles = load_profiles(example)
         self.assertEqual([p.name for p in profiles], ['ucon-camera-1', 'ucon-camera-2', 'ubox-camera-1'])
         self.assertEqual([p.provider for p in profiles], ['ucon', 'ucon', 'ubox'])
-        self.assertEqual([p.media_mode for p in profiles], ['photo', 'photo', 'video_jpeg'])
+        self.assertEqual([p.media_mode for p in profiles], ['photo', 'video_jpeg', 'video_jpeg'])
         self.assertEqual([p.enabled for p in profiles], [True, False, False])
         with tempfile.TemporaryDirectory() as tmp:
             env = _private_file(Path(tmp) / '.env', 'UCON_ACCOUNT=u\nUCON_PASSWORD=p\nSMTP_PASSWORD=s\n')
@@ -619,20 +606,22 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
         ubox_toml = devices.format_toml([record], provider='ubox')
         self.assertIn('provider = "ucon"', ucon_toml)
         self.assertIn('provider = "ubox"', ubox_toml)
-        self.assertIn('media_mode = "photo"', ucon_toml)
-        self.assertIn('media_mode = "video_jpeg"', ubox_toml)
-        self.assertIn('Automatic UBox video-to-JPEG', ubox_toml)
+        for generated in (ucon_toml, ubox_toml):
+            self.assertIn('# media_mode = "photo"', generated)
+            self.assertIn('# media_mode = "video_jpeg"', generated)
+            self.assertNotIn('\nmedia_mode =', generated)
+        self.assertNotIn('Automatic UBox video-to-JPEG', ubox_toml)
         self.assertIn('schema-4', devices.format_table([record], provider='ubox'))
         with tempfile.TemporaryDirectory() as tmp:
-            for provider, expected in (('ucon', 'photo'), ('ubox', 'video_jpeg')):
+            for provider in ('ucon', 'ubox'):
                 generated = devices.format_toml([record], provider=provider)
                 row, = tomllib.loads(generated)['cameras']
-                self.assertEqual(row['media_mode'], expected)
+                self.assertNotIn('media_mode', row)
                 self.assertIs(row['enabled'], False)
                 path = _private_file(Path(tmp) / f'{provider}.toml', generated)
                 for offline in (False, True):
                     profile, = load_profiles(path, offline=offline)
-                    self.assertEqual(profile.media_mode, expected)
+                    self.assertIsNone(profile.media_mode)
                     self.assertEqual(profile.queue_key, f'{provider}:SYN-1')
                     self.assertFalse(profile.enabled)
 
@@ -1224,18 +1213,21 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
             ]
 
         sent_mail = Mock()
-        rc, out, _, dl_mock = self._run_service(
-            ['--download', '--send'], now=BASE_NOW + 120, open_session_fn=open_sess, send_fn=sent_mail,
-        )
-        self.assertEqual(rc, 1)
-        dl_mock.assert_not_awaited()
-        self.assertIn('Camera ubox_shared: no due UBox activity; no relay.', out)
-        self.assertNotIn(SHARED_UID, out)
-        self.assertEqual(sent_mail.call_count, 1)
-        self.assertEqual(sent_mail.call_args.args[0]['X-Trailcam-Source-Kind'], 'video-derived')
+        relay = AsyncMock()
+        with patch('trailcam_smtp_bridge.ubox_download.p4p_relay.discover_relay_endpoints', new=relay):
+            rc, out, _, dl_mock = self._run_service(
+                ['--download', '--send'], now=BASE_NOW + 120, open_session_fn=open_sess, send_fn=sent_mail,
+            )
+            self.assertEqual(rc, 1)
+            dl_mock.assert_not_awaited()
+            self.assertIn('Camera ubox_shared: no due supported download; no relay.', out)
+            self.assertNotIn(SHARED_UID, out)
+            self.assertEqual(sent_mail.call_count, 1)
+            self.assertEqual(sent_mail.call_args.args[0]['X-Trailcam-Source-Kind'], 'video-derived')
 
-        # Second cycle after login_minutes confirms both Ucon login and UBox inactivity alerts mature.
-        self._run_service(['--download'], now=BASE_NOW + 120 + REFRESH_SECONDS, open_session_fn=open_sess, send_fn=sent_mail)
+            # Second cycle after login_minutes confirms both Ucon login and UBox inactivity alerts mature.
+            self._run_service(['--download'], now=BASE_NOW + 120 + REFRESH_SECONDS, open_session_fn=open_sess, send_fn=sent_mail)
+        relay.assert_not_awaited()
         with closing(open_queue(self.queue)) as db:
             self.assertTrue(login_blocked(db, 'ucon'))
             self.assertFalse(login_blocked(db, 'ubox'))
@@ -1362,16 +1354,20 @@ class MediaModeWorkerTests(unittest.TestCase):
         self.media = self.root / 'media'
         self.media.mkdir(mode=0o700)
 
-    def _run_service(self, config_text, name, extra, *, now=BASE_NOW + 120):
+    def _run_service(self, config_text, name, extra, *, now=BASE_NOW + 120, prepare=None,
+                     device_uids=None, open_session_fn=None):
         config = _private_file(self.root / f'{name}.toml', config_text)
         queue = self.root / f'{name}.sqlite3'
+        if prepare is not None:
+            prepare(config, queue)
         out = io.StringIO()
         photo_reader = AsyncMock(return_value=0)
         video_reader = AsyncMock(return_value=0)
 
         async def open_sess(client, account, password, *, provider):
             origin = UCON_ORIGIN if provider == 'ucon' else UBOX_ASSIGNED_ORIGIN
-            return cloud_api.ProviderSession(provider, {}, origin), [{'device_uid': SHARED_UID}]
+            uids = (SHARED_UID,) if device_uids is None else device_uids
+            return cloud_api.ProviderSession(provider, {}, origin), [{'device_uid': uid} for uid in uids]
 
         with (redirect_stdout(out),
               patch('time.time', return_value=now),
@@ -1381,7 +1377,7 @@ class MediaModeWorkerTests(unittest.TestCase):
                     side_effect=lambda interactive=False, provider='ucon': (provider, f'pw-{provider}')),
               patch('trailcam_smtp_bridge.camera_smtp.read_secret_values',
                     return_value={'SMTP_PASSWORD': 's1', 'ALERT_SMTP_PASSWORD': 's2'}),
-              patch('trailcam_smtp_bridge.cloud_api.open_session', side_effect=open_sess),
+              patch('trailcam_smtp_bridge.cloud_api.open_session', side_effect=open_session_fn or open_sess),
               patch('trailcam_smtp_bridge.cloud_api.list_cloud_events',
                     side_effect=AsyncMock(return_value={'items': []})),
               patch('trailcam_smtp_bridge.mail_message.send_message', Mock()),
@@ -1399,24 +1395,164 @@ class MediaModeWorkerTests(unittest.TestCase):
                     for table in ('events', 'event_routes', 'downloads', 'cloud_cursors',
                                   'ubox_intake', 'cloud_runtime')}
 
-    def test_implicit_and_explicit_defaults_dispatch_to_the_same_readers(self):
-        results = {}
-        for label, text in (('implicit', MIXED_CONFIG), ('explicit', EXPLICIT_MIXED_CONFIG)):
-            with self.subTest(label=label):
-                rc, out, queue, photo_reader, video_reader = self._run_service(text, label, ['--download'])
-                self.assertEqual(rc, 0, out)
-                photo_reader.assert_awaited_once()
-                video_reader.assert_awaited_once()
-                photo_profile = photo_reader.await_args.args[2]
-                video_profile = video_reader.await_args.args[2]
-                self.assertEqual((photo_profile.queue_key, photo_profile.media_mode), (UCON_KEY, 'photo'))
-                self.assertEqual((video_profile.queue_key, video_profile.media_mode),
-                                 (UBOX_KEY, 'video_jpeg'))
-                results[label] = self._snapshot(queue)
-        self.assertEqual(results['implicit'], results['explicit'])
+    def test_explicit_wishes_dispatch_to_supported_readers(self):
+        rc, out, _, photo_reader, video_reader = self._run_service(
+            EXPLICIT_MIXED_CONFIG, 'explicit', ['--download'],
+        )
+        self.assertEqual(rc, 0, out)
+        photo_reader.assert_awaited_once()
+        video_reader.assert_awaited_once()
+        photo_profile = photo_reader.await_args.args[2]
+        video_profile = video_reader.await_args.args[2]
+        self.assertEqual((photo_profile.queue_key, photo_profile.media_mode), (UCON_KEY, 'photo'))
+        self.assertEqual((video_profile.queue_key, video_profile.media_mode), (UBOX_KEY, 'video_jpeg'))
+
+    def test_missing_mode_dispatches_only_due_legacy_work(self):
+        def prepare(config, queue):
+            profiles = load_profiles(config)
+            with closing(open_queue(queue)) as db:
+                init_intake(db, [p.queue_key for p in profiles], BASE_NOW)
+                route_state.create_event(
+                    db, UCON_KEY, 'due-photo', BASE_NOW + 60, '{"type":1}',
+                    [('ucon_archive', 'ucon-archive@example.invalid')],
+                )
+                db.execute('UPDATE ubox_intake SET pending_active_utc=? WHERE camera_uid=?',
+                           (BASE_NOW + 60, UBOX_KEY))
+                db.commit()
+
+        rc, out, _, photo_reader, video_reader = self._run_service(
+            MIXED_CONFIG, 'legacy-due', ['--download'], prepare=prepare,
+        )
+        self.assertEqual(rc, 0, out)
+        photo_reader.assert_awaited_once()
+        video_reader.assert_awaited_once()
+        self.assertIsNone(photo_reader.await_args.args[2].media_mode)
+        self.assertIsNone(video_reader.await_args.args[2].media_mode)
+
+        rc, out, _, photo_reader, video_reader = self._run_service(
+            MIXED_CONFIG, 'legacy-idle', ['--download'],
+        )
+        self.assertEqual(rc, 0, out)
+        photo_reader.assert_not_awaited()
+        video_reader.assert_not_awaited()
+
+    def _paired_camera_config(self, provider, *, include_working=True):
+        blocked_mode = 'video_jpeg' if provider == 'ucon' else 'photo'
+        working_mode = 'photo' if provider == 'ucon' else 'video_jpeg'
+        route = UCON_ROUTE if provider == 'ucon' else UBOX_ROUTE
+        blocked = (f'[[cameras]]\nname = "blocked"\nprovider = "{provider}"\n'
+                   f'media_mode = "{blocked_mode}"\nuid = "SYNTHETIC-BLOCKED"\nenabled = true\n'
+                   f'[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n{route}')
+        working = (f'[[cameras]]\nname = "working"\nprovider = "{provider}"\n'
+                   f'media_mode = "{working_mode}"\nuid = "SYNTHETIC-WORKING"\nenabled = true\n'
+                   f'[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n{route}')
+        return 'timezone = "UTC"\n' + blocked + (working if include_working else '')
+
+    def test_missing_path_isolated_per_camera_with_local_delivery_and_restart(self):
+        for provider in ('ucon', 'ubox'):
+            with self.subTest(provider=provider):
+                text = self._paired_camera_config(provider)
+                state = {}
+
+                def prepare(config, queue):
+                    profiles = load_profiles(config)
+                    blocked, working = profiles
+                    stamp = BASE_NOW - 100
+                    with closing(open_queue(queue)) as db:
+                        init_intake(db, [p.queue_key for p in profiles], BASE_NOW)
+                    ingest_events(queue, blocked.queue_key, [{
+                        'uid': blocked.uid, 'itemid': 'already-verified', 'et_utc': stamp, 'type': 1,
+                    }], routes=blocked.selected())
+                    jpeg = _make_jpeg_bytes('blue')
+
+                    def write(folder):
+                        dest = folder / 'already.jpg'
+                        dest.write_bytes(jpeg)
+                        dest.chmod(0o600)
+                        return dest
+
+                    store_download(
+                        queue, blocked.queue_key, 'already-verified', stamp, stamp, self.media,
+                        write, validate_original,
+                        expected=(hashlib.sha256(jpeg).hexdigest(), len(jpeg), 64, 48),
+                    )
+                    with closing(open_queue(queue)) as db:
+                        table = 'cloud_cursors' if provider == 'ucon' else 'ubox_intake'
+                        state['intake'] = db.execute(
+                            f'SELECT * FROM {table} WHERE camera_uid=?', (blocked.queue_key,),
+                        ).fetchone()
+                        state['ids'] = db.execute(
+                            'SELECT camera_uid,itemid FROM events ORDER BY camera_uid,itemid',
+                        ).fetchall()
+
+                rc, out, queue, photo_reader, video_reader = self._run_service(
+                    text, f'paired-{provider}', ['--download', '--send'], prepare=prepare,
+                    device_uids=('SYNTHETIC-BLOCKED', 'SYNTHETIC-WORKING'),
+                )
+                self.assertEqual(rc, 1, out)
+                self.assertIn('reason=path_not_implemented', out)
+                self.assertIn('camera capability unchanged', out)
+                self.assertNotIn('SYNTHETIC-BLOCKED', out)
+                self.assertNotIn('SYNTHETIC-WORKING', out)
+                working_reader = photo_reader if provider == 'ucon' else video_reader
+                blocked_reader = video_reader if provider == 'ucon' else photo_reader
+                working_reader.assert_awaited_once()
+                blocked_reader.assert_not_awaited()
+                self.assertEqual(working_reader.await_args.args[2].name, 'working')
+                if provider == 'ubox':
+                    refresh = working_reader.await_args.kwargs['refresh_devices']
+                    self.assertEqual(refresh.__self__.provider, 'ubox')
+                with closing(open_queue(queue)) as db:
+                    blocked_key = camera_key(provider, 'SYNTHETIC-BLOCKED')
+                    table = 'cloud_cursors' if provider == 'ucon' else 'ubox_intake'
+                    self.assertEqual(db.execute(
+                        f'SELECT * FROM {table} WHERE camera_uid=?', (blocked_key,),
+                    ).fetchone(), state['intake'])
+                    self.assertEqual(db.execute(
+                        'SELECT camera_uid,itemid FROM events ORDER BY camera_uid,itemid',
+                    ).fetchall(), state['ids'])
+                    self.assertEqual(db.execute(
+                        "SELECT state FROM event_routes WHERE camera_uid=? AND itemid='already-verified'",
+                        (blocked_key,),
+                    ).fetchone(), ('accepted',), out)
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM deliveries').fetchone(), (1,))
+
+                rc, out, queue, _, _ = self._run_service(
+                    text, f'paired-{provider}', ['--download', '--send'], now=BASE_NOW + 180,
+                    device_uids=('SYNTHETIC-BLOCKED', 'SYNTHETIC-WORKING'),
+                )
+                self.assertEqual(rc, 1, out)
+                with closing(open_queue(queue)) as db:
+                    self.assertEqual(db.execute(
+                        f'SELECT * FROM {table} WHERE camera_uid=?', (blocked_key,),
+                    ).fetchone(), state['intake'])
+                    self.assertEqual(db.execute(
+                        'SELECT camera_uid,itemid FROM events ORDER BY camera_uid,itemid',
+                    ).fetchall(), state['ids'])
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM deliveries').fetchone(), (1,))
+
+    def test_no_executable_profile_never_logs_in_or_creates_intake_work(self):
+        for provider in ('ucon', 'ubox'):
+            with self.subTest(provider=provider):
+                async def no_login(*args, **kwargs):
+                    raise AssertionError('unexpected login')
+
+                rc, out, queue, photo_reader, video_reader = self._run_service(
+                    self._paired_camera_config(provider, include_working=False),
+                    f'blocked-only-{provider}', ['--download', '--send'], open_session_fn=no_login,
+                )
+                self.assertEqual(rc, 1, out)
+                self.assertIn('Service complete', out)
+                self.assertIn('reason=path_not_implemented', out)
+                photo_reader.assert_not_awaited()
+                video_reader.assert_not_awaited()
+                with closing(open_queue(queue)) as db:
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM cloud_cursors').fetchone(), (0,))
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM ubox_intake').fetchone(), (0,))
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM events').fetchone(), (0,))
 
     def test_invalid_media_mode_stops_before_any_network_or_queue_change(self):
-        bad = MIXED_CONFIG.replace('provider = "ubox"', 'provider = "ubox"\nmedia_mode = "photo"')
+        bad = MIXED_CONFIG.replace('provider = "ubox"', 'provider = "ubox"\nmedia_mode = "auto"')
         config = _private_file(self.root / 'bad.toml', bad)
         queue = self.root / 'bad.sqlite3'
         out = io.StringIO()

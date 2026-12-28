@@ -16,6 +16,7 @@ from .cloud_providers import split_camera_key
 from .download_retry import FAILURE_REASONS, record_camera_incident
 from .event_metadata import event_battery
 from .health_alerts import observe
+from .media_evidence import select_evidence_device
 from .media_retention import capture_cutoff
 from .native_download import retry_reason
 from .queue_download import store_download
@@ -85,7 +86,7 @@ def select_unprocessed_clips(db, key, records, *, start_utc, now, automatic_days
         known, {'key': key, 'stamp': r.start_time, 'id': _itemid(r.start_time)}).fetchone()]
 
 
-async def _read_one(db, profile, device, now, automatic_days):
+async def _read_one(db, profile, device, now, automatic_days, *, evidence=None):
     key = profile.queue_key
     start, last = db.execute('SELECT start_utc,last_scan_utc FROM ubox_intake WHERE camera_uid=?',
                              (key,)).fetchone()
@@ -100,6 +101,7 @@ async def _read_one(db, profile, device, now, automatic_days):
         timeout = directory.dns_timeouts or directory.query_timeouts
         raise CameraError(Stage.OPEN, Reason.TIMEOUT if timeout else Reason.UNAVAILABLE)
     reader = UBoxReader(uid, password, relay=peers[0], alternatives=peers[1:])
+    session_id = evidence.begin_session(profile) if evidence is not None else None
     try:
         reader.open()
         pages = reader.pages(begin, now + 60)
@@ -116,6 +118,11 @@ async def _read_one(db, profile, device, now, automatic_days):
             closed = int(time.time())
             with db:
                 db.execute('UPDATE ubox_intake SET last_session_utc=? WHERE camera_uid=?', (closed, key))
+            if evidence is not None:
+                evidence.observe_mode(
+                    profile, device, reader.capture_mode, source='ubox_access_reply',
+                    observed_utc=closed, session=session_id,
+                )
     return clip, max(0, len(clips) - 1), closed
 
 
@@ -200,7 +207,7 @@ async def _complete(db, profile, opened, closed, stamp, remaining, refresh_devic
 
 
 async def download_ubox_one(db, args, profile, devices, policy, settings, *, automatic_days=90,
-                            refresh_devices=None):
+                            refresh_devices=None, evidence=None):
     """Caller holds the queue lock. A burst drains one verified video per eligible cycle."""
     key = profile.queue_key
     routes = profile.selected()
@@ -212,8 +219,10 @@ async def download_ubox_one(db, args, profile, devices, policy, settings, *, aut
     with db:
         db.execute('UPDATE ubox_intake SET next_due=? WHERE camera_uid=?', (now + MIN_SESSION_GAP_S, key))
     try:
-        device = select_device(devices, uid=profile.uid)
-        clip, remaining, closed = await _read_one(db, profile, device, now, automatic_days)
+        device = select_evidence_device(profile, devices)
+        clip, remaining, closed = await _read_one(
+            db, profile, device, now, automatic_days, evidence=evidence,
+        )
     except CameraError as error:
         reason = retry_reason(error) or 'relay_unavailable'
     except TimeoutError:
@@ -223,6 +232,10 @@ async def download_ubox_one(db, args, profile, devices, policy, settings, *, aut
     else:
         try:
             if clip is not None:
+                if evidence is not None:
+                    evidence.observe_clip(
+                        profile, device, clip, source='ubox_verified_clip', observed_utc=closed,
+                    )
                 _store_clip(args, profile, routes, device, clip)
         except (VideoDecodeError, VideoValidationError, DeliveryError, OSError):
             reason = 'video_decode'

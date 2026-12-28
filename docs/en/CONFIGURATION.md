@@ -67,7 +67,7 @@ To validate the alert settings locally, run `"$INSTALL/.venv/bin/python" -m trai
 
 ## Camera profiles
 
-Start with [`devices --toml`](INSTALLATION.md#account-camera-discovery). Set `name`, `provider`, `uid` and `enabled` explicitly in each `[[cameras]]` block. Only `provider = "ucon"` and `provider = "ubox"` are valid, even for disabled profiles. Each alias must be unique (1–64 ASCII letters, digits, `_` or `-`). The raw UID must be unique within its provider. `enabled` defaults to `true` if omitted. The worker needs at least one enabled camera. The optional `media_mode` selects the automatic processing path; see [Automatic media mode](#automatic-media-mode).
+Start with [`devices --toml`](INSTALLATION.md#account-camera-discovery). Set `name`, `provider`, `uid` and `enabled` explicitly in each `[[cameras]]` block. Only `provider = "ucon"` and `provider = "ubox"` are valid, even for disabled profiles. Each alias must be unique (1–64 ASCII letters, digits, `_` or `-`). The raw UID must be unique within its provider. `enabled` defaults to `true` if omitted. The worker needs at least one enabled camera. The optional `media_mode` states the desired automatic processing, which is distinct from camera capability and path availability; see [Automatic media mode](#automatic-media-mode).
 
 This example stays disabled until you replace the placeholders, verify the clock and enable it. Edit existing tables in place.
 
@@ -100,20 +100,42 @@ Every enabled camera needs `reader = "native"` and the **actual IANA zone of its
 
 ### Automatic media mode
 
-`media_mode` determines how the automatic service produces an image from a recording for delivery. The field is optional and is validated together with `provider` before any cloud, relay or SMTP access, even for disabled cameras and offline checks:
+`media_mode` is the **requested processing**, not a hardware capability report. Exactly `photo` and `video_jpeg` are valid spellings for either provider, including disabled profiles and offline checks. Empty values, surrounding whitespace, other spellings, `auto`, unknown modes, numbers, booleans, lists and tables are invalid. A misplaced field (for example inside `[cameras.download]`, `[cameras.video_jpeg]` or a route) is also rejected.
 
-| `provider` | Allowed `media_mode` (default when omitted) | Automatic path |
+Configuration syntax and executable transport are separate:
+
+| Provider | `media_mode = "photo"` | `media_mode = "video_jpeg"` |
 | --- | --- | --- |
-| `ucon` | `photo` | Cloud photo event, unique SD assignment, native original |
-| `ubox` | `video_jpeg` | Passive activity hint, due SD clip, JPEG after session end |
+| `ucon` | Implemented: cloud photo event, unique SD assignment, native original | Valid wish, but no implemented bridge path; passive trigger and durable progress remain open |
+| `ubox` | Valid wish, but no implemented bridge path; independent original-photo selection, transfer and progress remain open | Implemented: passive activity hint, complete verified SD clip, JPEG after session end |
 
-These are the only supported pairs. `ucon` with `video_jpeg` and `ubox` with `photo` are rejected as unsupported combinations. Empty values, surrounding whitespace, other spellings, `auto`, unknown modes, numbers, booleans, lists and tables are rejected as invalid, and a misplaced `media_mode` (for example inside `[cameras.download]`, `[cameras.video_jpeg]` or a route) is rejected too. Only a missing field activates the default.
+For an enabled profile with an unimplemented path, the worker reports `reason=path_not_implemented` before that camera's intake, cursor or relay access. It does not create undeliverable jobs or advance that camera's cursor. Other profiles continue, and already verified local media can still be delivered. The run reports a failure. Disabled profiles may retain either valid wish. The offline configuration check rejects an enabled profile whose explicit wish has no executable path.
 
-Existing configurations without the field keep working unchanged and keep their provider default. New configurations with an explicit `media_mode` need a program version that knows this field; older versions reject it as an unknown camera option.
+A missing field remains undetermined; there is no provider default. Existing profiles keep their previous behavior only through actually due, already supported work: a Ucon cloud photo event can use the native original planner, and due UBox activity can use the verified clip workflow. Idle cycles do not select a mode or wake a camera. If multiple contradictory candidates ever exist, the bridge refuses the ambiguous choice rather than silently selecting one. An explicit wish is never overwritten, and unknown capability alone does not block a proven path.
 
-The mode selects only the automatic processing path. `provider` still determines account, portal, session, telemetry and camera identity, and `media_mode` adds no component to queue, route, recipient or event keys, so stored jobs keep their identity when you add the explicit default. `[cameras.video_jpeg]` contains render parameters only; the presence of that table never selects a mode. `[cameras.download].reader`, the SMTP route field `mode`, `mail_language`, time rules and footers remain independent. Manual `video-jpeg` operation, `history` and local tools keep their previous function; the automatic mode is not an additional filter for manual inputs or existing deliveries.
+#### Camera evidence and processing are four different facts
 
-The bridge selects the processing path from the configuration. It never changes camera settings or wakes the camera to detect the mode. During a scheduled photo download, the native DL04 reader can read the capture mode and warn if the camera is set to video. Verify that `media_mode` matches the camera configuration before setting `enabled = true`. Ucon video and UBox original photos are not supported yet: passive triggering, unique identity and durable progress management for those paths remain open development items.
+| Fact | Meaning and source |
+| --- | --- |
+| Account and connection | `provider` determines login, session, API, transports and the canonical `{provider}:{raw_uid}` camera key. The same raw UID under Ucon and UBox remains isolated. |
+| Capture capabilities | Photo and video are evaluated independently for each canonical camera key as `confirmed`, `excluded` or `unknown`. No account-, model-, brand-, firmware-, alias- or list-position inheritance is allowed. |
+| Current capture mode | A time-limited read-only observation such as `photo`, `video` or `unknown`. A mode change does not erase a confirmed capability. |
+| Bridge processing | `media_mode` states the desired route. The executable path additionally requires the correct event source, safe reader, queue, provider session and refresh. |
+
+Only an integrity-checked independent original photo or a complete verified clip observed during an already due read confirms the corresponding capability for exactly that camera. Confirmation occurs after the existing integrity checks. A listed SD candidate, missing entry, failed fetch, unimplemented reader, manual import, SMTP receipt, rendered JPEG or video companion image is not sufficient evidence. No current cloud or relay field is allowlisted as an explicit capability exclusion, so missing evidence remains `unknown` rather than being inferred as `excluded`.
+
+Both readers' existing read-only access-reply mode observations are retained. Unknown, incomplete, conflicting and stale mode reports do not select another processing path. Evidence is kept separately per camera for the current worker run. A restart starts at `unknown` unless a future separately reviewed source provides durable provenance; this change adds no database or schema state. Detection adds no login, API, relay, SD or probe request and never wakes a camera.
+
+The following synthetic example shows two cameras in the same Ucon account; it is not a device discovery or hardware approval:
+
+| Camera | Photo capability | Video capability | Current mode | Requested processing | Executable bridge path |
+| --- | --- | --- | --- | --- | --- |
+| A | `confirmed` | `unknown` | `video` | `photo` | Available: Ucon native original |
+| B | `unknown` | `confirmed` | `photo` | `video_jpeg` | Missing: reports `path_not_implemented` |
+
+`provider` still determines account, portal, session, telemetry and camera identity. `media_mode` adds no component to queue, route, recipient or event keys, so stored identities remain unchanged. `[cameras.video_jpeg]` contains render parameters only and never selects a mode. `[cameras.download].reader`, the SMTP route field `mode`, `mail_language`, time rules and footers remain independent. Manual `video-jpeg`, `history` and local tools keep their previous function; automatic processing is not an additional filter for manual inputs or existing deliveries.
+
+The bridge never changes camera settings or wakes a camera to detect a mode. During an already scheduled native read, either reader can report its current mode without changing the verified capabilities or selecting a different medium.
 
 ### Ucon photos
 

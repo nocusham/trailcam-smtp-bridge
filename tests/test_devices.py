@@ -335,11 +335,11 @@ class DevicesCliTests(unittest.TestCase):
         self.assertIn('Wald Nord', stdout)
         # First row: all invalid dynamic_info fields become '-'.
         row0 = next(line for line in stdout.splitlines() if 'SYNTHETICUID0010' in line)
-        self.assertEqual(row0.split()[-4:], ['-', '-', '-', '-'])
+        self.assertEqual(row0.split()[-7:-3], ['-', '-', '-', '-'])
         # Second row: mismatched dynamic_info ignored -> all '-' and '(unnamed)'.
         row1 = next(line for line in stdout.splitlines() if 'SYNTHETICUID0011' in line)
         self.assertIn('(unnamed)', row1)
-        self.assertEqual(row1.split()[-4:], ['-', '-', '-', '-'])
+        self.assertEqual(row1.split()[-7:-3], ['-', '-', '-', '-'])
         # Third row: invalid battery/signal/online/time, valid charging+low_power flags.
         row2 = next(line for line in stdout.splitlines() if 'SYNTHETICUID0012' in line)
         self.assertIn('- (charging, low_power)', row2)
@@ -393,7 +393,7 @@ class DevicesCliTests(unittest.TestCase):
         self.assertEqual([cam['uid'] for cam in cameras], [item['device_uid'] for item in infos])
         for cam in cameras:
             self.assertIs(cam['enabled'], False)
-            self.assertEqual(cam['media_mode'], 'photo')
+            self.assertNotIn('media_mode', cam)
             self.assertEqual(cam['download'], {'reader': 'native', 'camera_timezone': 'Europe/Berlin'})
             self.assertEqual(cam['image_footer'], {'enabled': False})
             self.assertEqual(len(cam['smtp_routes']), 1)
@@ -422,7 +422,9 @@ class DevicesCliTests(unittest.TestCase):
         profiles = load_profiles(cfg_path)
         self.assertEqual(len(profiles), len(infos))
         self.assertTrue(all(not profile.enabled for profile in profiles))
-        self.assertEqual([profile.media_mode for profile in profiles], ['photo'] * len(infos))
+        self.assertEqual([profile.media_mode for profile in profiles], [None] * len(infos))
+        self.assertEqual(stdout.count('# media_mode = "photo"'), len(infos))
+        self.assertEqual(stdout.count('# media_mode = "video_jpeg"'), len(infos))
 
         enabled_path = self.root / 'generated_enabled.toml'
         enabled_path.write_text(stdout.replace('enabled = false\n\n[cameras.download]',
@@ -824,7 +826,7 @@ class DevicesCliTests(unittest.TestCase):
         self.assertIn('42% (charging)', row1)
         for uid in ('SYNTHETICUBOX003', 'SYNTHETICUBOX004', 'SYNTHETICUBOX005'):
             row = next(line for line in stdout.splitlines() if uid in line)
-            self.assertEqual(row.split()[-4:], ['-', '-', '-', '-'])
+            self.assertEqual(row.split()[-7:-3], ['-', '-', '-', '-'])
 
         # Explicit --tz UTC works for UBox too (also verify bare hostname api_dn).
         code_utc, out_utc, err_utc = self.run_cli(
@@ -986,13 +988,14 @@ class DevicesCliTests(unittest.TestCase):
         self.assertIn('Verify the camera setting before enabling', stderr)
         self.assertIn('does not change it or select the processing path automatically', stderr)
         self.assertIn('# UBox device name: XEGA Wald', stdout)
-        self.assertIn('# Automatic UBox video-to-JPEG', stdout)
-        self.assertIn('Verify the camera setting before enabling', stdout)
+        self.assertNotIn('Automatic UBox video-to-JPEG', stdout)
+        self.assertNotIn('Verify the camera setting before enabling', stdout)
         self.assertNotIn('Reminder:', stdout)
+        self.assertIn('# Photo capability: unknown; video capability: unknown; current mode: unknown.', stdout)
 
         parsed = tomllib.loads(stdout)
         self.assertEqual([c['provider'] for c in parsed['cameras']], ['ubox', 'ubox'])
-        self.assertEqual([c['media_mode'] for c in parsed['cameras']], ['video_jpeg', 'video_jpeg'])
+        self.assertTrue(all('media_mode' not in c for c in parsed['cameras']))
         self.assertEqual([c['uid'] for c in parsed['cameras']], ['UBOX-UID-XG23', 'UBOX-UID-WT08'])
         self.assertEqual([c['enabled'] for c in parsed['cameras']], [False, False])
 
@@ -1001,7 +1004,7 @@ class DevicesCliTests(unittest.TestCase):
         profiles = load_profiles(cfg_path)
         self.assertEqual(len(profiles), 2)
         self.assertEqual([p.provider for p in profiles], ['ubox', 'ubox'])
-        self.assertEqual([p.media_mode for p in profiles], ['video_jpeg', 'video_jpeg'])
+        self.assertEqual([p.media_mode for p in profiles], [None, None])
         self.assertTrue(all(not profile.enabled for profile in profiles))
 
         # Empty UBox list emits empty stdout and UBox notice on stderr.

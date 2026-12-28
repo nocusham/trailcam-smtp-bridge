@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from deploy.config_compatibility import check_config
-from trailcam_smtp_bridge.camera_smtp import DeliveryError
+from trailcam_smtp_bridge.camera_smtp import DeliveryError, load_profiles
 from trailcam_smtp_bridge.local_credentials import CredentialError
 
 
@@ -100,28 +100,30 @@ class ConfigCompatibilityTests(unittest.TestCase):
             check_config(self.config, self.secrets)
 
     def test_media_mode_uses_the_same_strict_parser_during_updates(self):
-        explicit = CONFIG.replace('provider = "ucon"', 'provider = "ucon"\nmedia_mode = "photo"')
-        self.config.write_text(explicit)
-        self.assertEqual(check_config(self.config, self.secrets)['enabled_cameras'], 1)
-        for line, message in (('media_mode = "video_jpeg"', 'Unsupported camera media mode for provider'),
-                              ('media_mode = "auto"', 'Invalid camera media mode'),
-                              ('media_mode = ""', 'Invalid camera media mode'),
-                              ('media_mode = " photo"', 'Invalid camera media mode'),
-                              ('media_mode = 1', 'Invalid camera media mode'),
-                              ('media_mode = true', 'Invalid camera media mode')):
+        for mode in ('photo', 'video_jpeg'):
+            explicit = CONFIG.replace('provider = "ucon"', f'provider = "ucon"\nmedia_mode = "{mode}"')
+            self.config.write_text(explicit)
+            with self.subTest(mode=mode):
+                if mode == 'photo':
+                    self.assertEqual(check_config(self.config, self.secrets)['enabled_cameras'], 1)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'path_not_implemented'):
+                        check_config(self.config, self.secrets)
+                disabled = explicit.replace('enabled = true', 'enabled = false')
+                self.config.write_text(disabled)
+                profile, = load_profiles(self.config)
+                self.assertEqual(profile.media_mode, mode)
+                with self.assertRaisesRegex(ValueError, 'No enabled cameras'):
+                    check_config(self.config, self.secrets)
+        for line in ('media_mode = "auto"', 'media_mode = ""', 'media_mode = " photo"',
+                     'media_mode = 1', 'media_mode = true'):
             raw = CONFIG.replace('provider = "ucon"', f'provider = "ucon"\n{line}')
             self.config.write_text(raw)
             with self.subTest(line=line):
-                with self.assertRaisesRegex(DeliveryError, message):
+                with self.assertRaisesRegex(DeliveryError, 'Invalid camera media mode'):
                     check_config(self.config, self.secrets)
                 self.assertEqual(self.config.read_text(), raw)
                 self.assertEqual(self.secrets.read_text(), SECRETS)
-        # Disabled cameras are validated before the enabled filter, too.
-        raw = CONFIG.replace('enabled = true', 'enabled = false')
-        raw = raw.replace('provider = "ucon"', 'provider = "ucon"\nmedia_mode = "video_jpeg"')
-        self.config.write_text(raw)
-        with self.assertRaisesRegex(DeliveryError, 'Unsupported camera media mode for provider'):
-            check_config(self.config, self.secrets)
 
     def test_old_profile_requires_explicit_migration_without_changing_files(self):
         for options in ('', 'reader="sdk"', 'camera_timezone="UTC"', 'reader="native"',
