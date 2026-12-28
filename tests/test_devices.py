@@ -354,6 +354,8 @@ class DevicesCliTests(unittest.TestCase):
         self.assertIn('strictly one active client', stderr)
         self.assertIn('Keep this output private', stderr)
         self.assertIn('enabled = true', stderr)
+        self.assertIn('Verify the camera setting before enabling', stderr)
+        self.assertIn('does not change it or select the processing path automatically', stderr)
         self.assertNotIn('Reminder:', stdout)
         self.assertNotIn('Keep this output private', stdout)
 
@@ -940,8 +942,11 @@ class DevicesCliTests(unittest.TestCase):
         self.assertIn('Keep this output private', stderr)
         self.assertIn('Automatic UBox video-to-JPEG', stderr)
         self.assertIn('media_mode', stderr)
+        self.assertIn('Verify the camera setting before enabling', stderr)
+        self.assertIn('does not change it or select the processing path automatically', stderr)
         self.assertIn('# UBox device name: XEGA Wald', stdout)
         self.assertIn('# Automatic UBox video-to-JPEG', stdout)
+        self.assertIn('Verify the camera setting before enabling', stdout)
         self.assertNotIn('Reminder:', stdout)
 
         parsed = tomllib.loads(stdout)

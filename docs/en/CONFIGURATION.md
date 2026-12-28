@@ -100,7 +100,7 @@ Every enabled camera needs `reader = "native"` and the **actual IANA zone of its
 
 ### Automatic media mode
 
-`media_mode` determines how the automatic service wins an image from a recording for delivery. The field is optional and is validated together with `provider` before any cloud, relay or SMTP access, even for disabled cameras and offline checks:
+`media_mode` determines how the automatic service produces an image from a recording for delivery. The field is optional and is validated together with `provider` before any cloud, relay or SMTP access, even for disabled cameras and offline checks:
 
 | `provider` | Allowed `media_mode` (default when omitted) | Automatic path |
 | --- | --- | --- |
@@ -113,7 +113,7 @@ Existing configurations without the field keep working unchanged and keep their 
 
 The mode selects only the automatic processing path. `provider` still determines account, portal, session, telemetry and camera identity, and `media_mode` adds no component to queue, route, recipient or event keys, so stored jobs keep their identity when you add the explicit default. `[cameras.video_jpeg]` contains render parameters only; the presence of that table never selects a mode. `[cameras.download].reader`, the SMTP route field `mode`, `mail_language`, time rules and footers remain independent. Manual `video-jpeg` operation, `history` and local tools keep their previous function; the automatic mode is not an additional filter for manual inputs or existing deliveries.
 
-The service never reads or changes device settings for mode detection. Verify that `media_mode` matches the camera configuration before setting `enabled = true`. Ucon video and UBox original photos are not supported yet: passive triggering, unique identity and durable progress management for those paths remain open development items.
+The bridge selects the processing path from the configuration. It never changes camera settings or wakes the camera to detect the mode. During a scheduled photo download, the native DL04 reader can read the capture mode and warn if the camera is set to video. Verify that `media_mode` matches the camera configuration before setting `enabled = true`. Ucon video and UBox original photos are not supported yet: passive triggering, unique identity and durable progress management for those paths remain open development items.
 
 ### Ucon photos
 

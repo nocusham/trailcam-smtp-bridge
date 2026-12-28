@@ -244,8 +244,11 @@ image_footer = { enabled = true }
 #   assignment, native original. "ubox" allows "video_jpeg" (default when
 #   omitted): passive activity hint, due SD clip, JPEG after session end.
 #   Any other value or provider combination is rejected, even for disabled
-#   cameras and offline checks. The bridge never reads or changes device
-#   settings; verify that the mode matches the camera before enabling.
+#   cameras and offline checks. Verify the camera setting before enabling:
+#   the bridge selects the processing path from this configuration, never
+#   changes camera settings and does not wake the camera to detect the mode.
+#   During a scheduled photo download the native DL04 reader can read the
+#   capture mode and warn if the camera is set to video (see [cameras.download]).
 #   New configurations with an explicit media_mode need a program version
 #   that knows this field; configurations without it work unchanged.
 # - uid: stable raw device UID from `devices`; unique per (provider, uid).

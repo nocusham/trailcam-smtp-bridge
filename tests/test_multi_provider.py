@@ -389,42 +389,68 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
             for provider, expected, other in (('ucon', 'photo', 'video_jpeg'),
                                               ('ubox', 'video_jpeg', 'photo')):
                 route = UCON_ROUTE if provider == 'ucon' else UBOX_ROUTE
-                base = (f'timezone = "UTC"\n[[cameras]]\nname = "cam"\nprovider = "{provider}"\n'
-                        f'uid = "SYN-1"\nenabled = false\n[cameras.download]\nreader = "native"\n'
-                        f'camera_timezone = "UTC"\n{route}')
 
-                def with_mode(line, base=base, provider=provider):
-                    return base.replace(f'provider = "{provider}"',
+                def with_mode(text, line, provider=provider):
+                    return text.replace(f'provider = "{provider}"',
                                         f'provider = "{provider}"\n{line}', 1)
 
-                for offline in (False, True):
-                    for enabled in ('true', 'false'):
-                        text = base.replace('enabled = false', f'enabled = {enabled}')
+                for enabled in (False, True):
+                    base = (f'timezone = "UTC"\n[[cameras]]\nname = "cam"\nprovider = "{provider}"\n'
+                            f'uid = "SYN-1"\nenabled = {str(enabled).lower()}\n[cameras.download]\n'
+                            f'reader = "native"\ncamera_timezone = "UTC"\n{route}')
+                    for offline in (False, True):
                         with self.subTest(provider=provider, offline=offline, enabled=enabled):
-                            for candidate in (text, with_mode(f'media_mode = "{expected}"')):
-                                profile, = load_profiles(self._write_cfg(root, candidate), offline=offline)
-                                self.assertEqual(profile.media_mode, expected)
-                                self.assertEqual(profile.queue_key, f'{provider}:SYN-1')
+                            # No field keeps the provider default.
+                            profile, = load_profiles(self._write_cfg(root, base), offline=offline)
+                            self.assertEqual(profile.media_mode, expected)
+                            self.assertIs(profile.enabled, enabled)
+                            self.assertEqual(profile.queue_key, f'{provider}:SYN-1')
+                            # The explicit default resolves identically.
+                            explicit = with_mode(base, f'media_mode = "{expected}"')
+                            row, = tomllib.loads(explicit)['cameras']
+                            self.assertEqual(row['media_mode'], expected)
+                            self.assertIs(row['enabled'], enabled)
+                            profile, = load_profiles(self._write_cfg(root, explicit), offline=offline)
+                            self.assertEqual(profile.media_mode, expected)
+                            self.assertIs(profile.enabled, enabled)
+                            self.assertEqual(profile.queue_key, f'{provider}:SYN-1')
+                            # The other known mode is an unsupported combination.
+                            unsupported = with_mode(base, f'media_mode = "{other}"')
+                            row, = tomllib.loads(unsupported)['cameras']
+                            self.assertEqual(row['media_mode'], other)
+                            self.assertIs(row['enabled'], enabled)
                             with self.assertRaises(DeliveryError) as caught:
-                                load_profiles(self._write_cfg(root, with_mode(f'media_mode = "{other}"')),
-                                              offline=offline)
+                                load_profiles(self._write_cfg(root, unsupported), offline=offline)
                             self.assertEqual(str(caught.exception),
                                              'Unsupported camera media mode for provider')
-                for raw in ('""', '"auto"', '" auto"', '"photo "', '"Photo"', '"VIDEO_JPEG"',
-                            '123', '1.5', 'true', '["photo"]', '{ mode = "photo" }'):
-                    with self.subTest(provider=provider, raw=raw):
-                        for offline in (False, True):
-                            with self.assertRaises(DeliveryError) as caught:
-                                load_profiles(self._write_cfg(root, with_mode(f'media_mode = {raw}')),
-                                              offline=offline)
-                            self.assertEqual(str(caught.exception), 'Invalid camera media mode')
+                            # Invalid values are rejected with a fixed sanitized message.
+                            for raw, parsed in (
+                                    ('""', ''), ('"auto"', 'auto'), ('" auto"', ' auto'),
+                                    ('"photo "', 'photo '), ('"Photo"', 'Photo'),
+                                    ('"VIDEO_JPEG"', 'VIDEO_JPEG'), ('"snapshot"', 'snapshot'),
+                                    ('123', 123), ('1.5', 1.5), ('true', True),
+                                    ('["photo"]', ['photo']), ('{ mode = "photo" }', {'mode': 'photo'})):
+                                invalid = with_mode(base, f'media_mode = {raw}')
+                                row, = tomllib.loads(invalid)['cameras']
+                                self.assertEqual(row['media_mode'], parsed)
+                                self.assertIs(row['enabled'], enabled)
+                                with self.subTest(provider=provider, offline=offline,
+                                                  enabled=enabled, raw=raw):
+                                    with self.assertRaises(DeliveryError) as caught:
+                                        load_profiles(self._write_cfg(root, invalid), offline=offline)
+                                    self.assertEqual(str(caught.exception), 'Invalid camera media mode')
+                # Misplaced fields never select or silence a mode (disabled template).
+                disabled = (f'timezone = "UTC"\n[[cameras]]\nname = "cam"\nprovider = "{provider}"\n'
+                            f'uid = "SYN-1"\nenabled = false\n[cameras.download]\nreader = "native"\n'
+                            f'camera_timezone = "UTC"\n{route}')
                 misplaced = (
-                    ('media_mode = "photo"\n' + base, DeliveryError),
-                    (base.replace('[cameras.download]\n',
-                                  '[cameras.download]\nmedia_mode = "photo"\n'), ValueError),
-                    (base.replace('[cameras.download]',
-                                  '[cameras.video_jpeg]\nmedia_mode = "photo"\n\n[cameras.download]'), ValueError),
-                    (base + 'media_mode = "photo"\n', DeliveryError),
+                    ('media_mode = "photo"\n' + disabled, DeliveryError),
+                    (disabled.replace('[cameras.download]\n',
+                                      '[cameras.download]\nmedia_mode = "photo"\n'), ValueError),
+                    (disabled.replace('[cameras.download]',
+                                      '[cameras.video_jpeg]\nmedia_mode = "photo"\n\n[cameras.download]'),
+                     ValueError),
+                    (disabled + 'media_mode = "photo"\n', DeliveryError),
                 )
                 for text, error in misplaced:
                     with self.subTest(provider=provider, error=error):

@@ -58,13 +58,14 @@ PRIVACY_REMINDER = (
 )
 TOML_REVIEW_REMINDER = (
     'Review aliases, camera_timezone, media_mode and [[cameras.smtp_routes]] placeholders '
-    'before setting enabled = true. Check that media_mode matches the camera setting; '
-    'the bridge never reads or changes device settings.'
+    'before setting enabled = true. Verify the camera setting before enabling. '
+    'The bridge does not change it or select the processing path automatically from device settings.'
 )
 UBOX_TOML_REMINDER = (
     'Automatic UBox video-to-JPEG is supported. Before setting enabled = true, check the alias, '
     'camera_timezone, media_mode, [cameras.video_jpeg] and [[cameras.smtp_routes]]. '
-    'Check that media_mode matches the camera setting; the bridge never reads or changes device settings.'
+    'Verify the camera setting before enabling. The bridge does not change it or select the '
+    'processing path automatically from device settings.'
 )
 
 

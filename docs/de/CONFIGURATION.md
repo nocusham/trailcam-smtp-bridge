@@ -100,7 +100,7 @@ Jede aktive Kamera braucht unter `[cameras.download]` den Eintrag `reader = "nat
 
 ### Automatischer Medienmodus
 
-`media_mode` legt fest, wie der automatische Dienst aus einer Aufnahme ein Bild für den Versand gewinnt. Das Feld ist optional und wird zusammen mit `provider` vor jedem Cloud-, Relay- oder SMTP-Zugriff validiert, auch bei deaktivierten Kameras und Offline-Prüfungen:
+`media_mode` legt fest, wie der automatische Dienst aus einer Aufnahme ein Bild für den Versand erzeugt. Das Feld ist optional und wird zusammen mit `provider` vor jedem Cloud-, Relay- oder SMTP-Zugriff validiert, auch bei deaktivierten Kameras und Offline-Prüfungen:
 
 | `provider` | Zulässiges `media_mode` (Vorgabe bei fehlendem Feld) | Automatischer Pfad |
 | --- | --- | --- |
@@ -113,7 +113,7 @@ Bestehende Konfigurationen ohne das Feld funktionieren unverändert weiter und b
 
 Der Modus wählt nur den automatischen Verarbeitungspfad. `provider` bestimmt weiterhin Konto, Portal, Sitzung, Telemetrie und Kameraidentität, und `media_mode` fügt keinen Bestandteil zu Queue-, Routen-, Empfänger- oder Ereignisschlüsseln hinzu. Gespeicherte Aufträge behalten daher ihre Identität, wenn du die explizite Vorgabe ergänzt. `[cameras.video_jpeg]` enthält nur Renderparameter; das Vorhandensein dieser Tabelle wählt niemals einen Modus. `[cameras.download].reader`, das SMTP-Routenfeld `mode`, `mail_language`, Zeitregeln und Footer bleiben unabhängig. Der manuelle `video-jpeg`-Betrieb, `history` und lokale Werkzeuge behalten ihre bisherige Funktion; der automatische Modus ist kein zusätzlicher Filter für manuelle Eingaben oder bestehende Zustellungen.
 
-Der Dienst liest und ändert keine Geräteeinstellungen zur Moduserkennung. Prüfe vor dem Setzen von `enabled = true`, dass `media_mode` zur Kamerakonfiguration passt. Ucon-Video und UBox-Originalfotos werden noch nicht unterstützt: Passive Auslösung, eindeutige Identität und dauerhafte Fortschrittsverwaltung für diese Pfade bleiben offene Entwicklungspunkte.
+Die Bridge wählt den Verarbeitungspfad anhand der Konfiguration. Sie ändert keine Kameraeinstellungen und weckt die Kamera nicht zur Moduserkennung. Bei einem ohnehin fälligen Fotoabruf kann der native DL04-Leser den Aufnahmemodus auslesen und bei Videomodus warnen. Prüfe vor dem Setzen von `enabled = true`, dass `media_mode` zur Kamerakonfiguration passt. Ucon-Video und UBox-Originalfotos werden noch nicht unterstützt: Passive Auslösung, eindeutige Identität und dauerhafte Fortschrittsverwaltung für diese Pfade bleiben offene Entwicklungspunkte.
 
 ### Ucon-Fotos
 
