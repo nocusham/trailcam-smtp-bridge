@@ -1,6 +1,7 @@
 """Conservative, provider-independent photo selection from complete SD pages."""
 from collections.abc import Iterable
 from enum import StrEnum
+from itertools import islice
 
 from .camera.contracts import CameraError, Recording, SDPage
 from .camera.dl04_sd import query_bounds
@@ -59,7 +60,7 @@ def select_photo_candidates(pages: Iterable[SDPage], begin: int, end: int) -> tu
     if not isinstance(pages, Iterable):
         raise InventoryError(InventoryFailure.INVALID)
     try:
-        inventory = tuple(pages)
+        inventory = tuple(islice(pages, MAX_PAGES + 1))
     except Exception:
         raise InventoryError(InventoryFailure.INCOMPLETE) from None
     if not inventory or len(inventory) > MAX_PAGES:
@@ -71,6 +72,10 @@ def select_photo_candidates(pages: Iterable[SDPage], begin: int, end: int) -> tu
         if (not isinstance(page, SDPage) or type(page.total) is not int
                 or not 0 <= page.total <= MAX_INVENTORY_TOTAL
                 or type(page.records) is not tuple or len(page.records) > MAX_PAGE_RECORDS):
+            raise InventoryError(InventoryFailure.INVALID)
+        if page.total and not page.records:
+            raise InventoryError(InventoryFailure.INCOMPLETE)
+        if len(page.records) > page.total:
             raise InventoryError(InventoryFailure.INVALID)
         if expected is None:
             expected = page.total

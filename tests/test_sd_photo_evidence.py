@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -31,8 +32,8 @@ def photo(stamp=T, **changes):
     return Recording(**values)
 
 
-def metadata(itemid, stamp, **extra):
-    return json.dumps({'itemid': itemid, 'et_utc': stamp, 'type': 1, **extra},
+def metadata(itemid, stamp, *, kind=1, **extra):
+    return json.dumps({'itemid': itemid, 'et_utc': stamp, 'type': kind, **extra},
                       allow_nan=False)
 
 
@@ -42,8 +43,13 @@ def add_download(db, key, itemid, sd_time):
 
 
 def add_event(db, key, itemid, stamp, raw=None):
+    if raw is None:
+        match = re.fullmatch(r'ubox-sd-(0|[1-9][0-9]*)', itemid)
+        automatic = (key.startswith('ubox:') and match is not None
+                     and int(match.group(1)) <= 0xffffffff)
+        raw = metadata(itemid, stamp, kind=4 if automatic else 1)
     db.execute("INSERT INTO events VALUES (?,?,?,?,'pending','{}')",
-               (key, itemid, stamp, raw or metadata(itemid, stamp)))
+               (key, itemid, stamp, raw))
 
 
 def add_mark(db, key, itemid, stamp, recipient='one@example.invalid', accepted=2):
@@ -139,10 +145,10 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.assess(db, self.ubox, T - 1, T, T + 1), [NEW, KNOWN, NEW])
         self.assertEqual(self.assess(db, self.ucon, T, T + 3), [UNCLEAR, NEW])
 
-    def test_ubox_event_time_conflict_does_not_turn_cloud_time_into_sd_time(self):
+    def test_ubox_event_time_conflict_blocks_both_plausible_times(self):
         self.write(lambda db: add_event(db, self.ubox, f'ubox-sd-{T}', T + 20))
         self.assertEqual(self.assess(self.read(), self.ubox, T, T + 1, T + 20),
-                         [UNCLEAR, NEW, NEW])
+                         [UNCLEAR, NEW, UNCLEAR])
 
     def test_multiple_recipients_collapse_but_acceptance_time_is_not_capture_time(self):
         def operation(db):
@@ -163,7 +169,7 @@ class EvidenceTests(unittest.TestCase):
             add_mark(db, self.ubox, itemid, T, 'one@example.invalid')
             add_mark(db, self.ubox, itemid, T + 1, 'two@example.invalid')
         self.write(operation)
-        self.assertEqual(self.assess(self.read(), self.ubox, T, T + 1), [UNCLEAR, NEW])
+        self.assertEqual(self.assess(self.read(), self.ubox, T, T + 1), [UNCLEAR, UNCLEAR])
 
     def test_cleanup_intent_and_completion_use_identity_not_removal_time(self):
         def operation(db):
@@ -176,7 +182,7 @@ class EvidenceTests(unittest.TestCase):
         for index, removed in enumerate((0, T + 100)):
             stamp = T + index * 10
             with self.subTest(removed=removed):
-                self.assertEqual(self.assess(db, self.ubox, stamp, removed), [KNOWN, NEW])
+                self.assertEqual(self.assess(db, self.ubox, stamp, removed), [UNCLEAR, NEW])
                 self.assertEqual(self.assess(db, self.ucon, stamp), [NEW])
 
     def test_historical_receipts_survive_compaction_without_metadata_heuristics(self):
@@ -299,7 +305,7 @@ class EvidenceTests(unittest.TestCase):
         self.write(cleaned)
         self.assertEqual(self.assess(db, self.ubox, T, T + 50), [KNOWN, NEW])
         self.write(lambda db: db.execute('DELETE FROM delivery_marks WHERE camera_uid=?', (self.ubox,)))
-        self.assertEqual(self.assess(db, self.ubox, T), [KNOWN])
+        self.assertEqual(self.assess(db, self.ubox, T), [UNCLEAR])
         self.write(lambda db: db.execute('DELETE FROM media_cleanup WHERE camera_uid=?', (self.ubox,)))
         self.assertEqual(self.assess(db, self.ubox, T), [NEW])
 
