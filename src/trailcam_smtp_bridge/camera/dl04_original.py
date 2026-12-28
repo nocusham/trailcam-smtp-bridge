@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from ..cloud_image import MAX_ORIGINAL_BYTES
 from .contracts import CameraError, Reason, Recording, Stage, Transfer
-from .dl04 import ORIGINAL_FILE_TYPE
+from .dl04 import ORIGINAL_FILE_TYPE, _photo_error
 
 _CHUNK = 1200
 _BLOCK = struct.Struct('<4xI2xBxHHII')
@@ -42,8 +42,7 @@ def motion_second(record: Recording, zone: ZoneInfo) -> str:
 
 
 def metadata_request(record: Recording) -> bytes:
-    if (not record.valid() or record.start_time > 0xffffffff or record.length != 65535
-            or record.event_type != 4 or record.src_event & 0x7f != 4 or record.src_status != 1):
+    if _photo_error(record) is not None:
         raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
     return struct.pack('<4I5xB2xIHBB', 3, 0, 16, 260, ORIGINAL_FILE_TYPE, *record.key)
 

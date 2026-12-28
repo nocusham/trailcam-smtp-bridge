@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from PIL import Image
 
@@ -25,6 +25,7 @@ from trailcam_smtp_bridge.camera import (
     discover,
     select_device,
 )
+from trailcam_smtp_bridge.camera.dl04 import verify_original
 
 UID = 'fixture-camera'
 PHOTO = Recording(102, 65535, 4, 132, 1)
@@ -102,10 +103,10 @@ class SnapshotContractTests(unittest.TestCase):
         self.devices = asyncio.run(discover(self.account))
         self.device = select_device(self.devices, uid=UID)
 
-    def read(self, *, others=()):
+    def read(self, *, others=(), claimed=()):
         with ReadSession(self.device) as session:
             session.list_events(90, 110)
-            return session.dl04_original(100, other_captures=others)
+            return session.dl04_original(100, other_captures=others, claimed_seconds=claimed)
 
     @contextmanager
     def failure(self, stage, reason, *, opened=True):
@@ -218,6 +219,54 @@ class SnapshotContractTests(unittest.TestCase):
                 self.read(others=others)
             self.assertEqual(self.reader.calls, ['open', ('list', 90, 110), 'close'])
 
+    def test_raw_motion_and_flagged_pi_photos_verify_in_both_paths(self):
+        for source in (4, 132):
+            with self.subTest(source=source):
+                record = replace(PHOTO, src_event=source)
+                self.reader.records = (record,)
+                self.reader.offer = replace(self.reader.offer, recording=record)
+                self.assertEqual(self.read().recording, record)
+                self.assertEqual(verify_original(record, self.reader.offer).recording, record)
+
+    def test_ineligible_matching_photo_stops_before_original(self):
+        for row, reason in (
+            (replace(PHOTO, src_event=4, src_status=0), Reason.NOT_ORIGINAL),
+            (replace(PHOTO, src_event=4, src_status=2), Reason.NOT_ORIGINAL),
+            (replace(PHOTO, src_event=3), Reason.IDENTITY),
+        ):
+            with self.subTest(reason=reason, row=row):
+                self.reader.records = (row,)
+                self.reader.offer = replace(self.reader.offer, recording=row)
+                with self.failure(Stage.DOWNLOAD, reason):
+                    self.read()
+                self.assertEqual(self.reader.calls, ['open', ('list', 90, 110), 'close'])
+
+    def test_same_second_collision_stops_before_original_in_both_orders(self):
+        collision = replace(CLIP, start_time=PHOTO.start_time)
+        for records in ((PHOTO, collision), (collision, PHOTO)):
+            with self.subTest(records=records):
+                self.reader.records = records
+                with self.failure(Stage.DOWNLOAD, Reason.IDENTITY):
+                    self.read()
+                self.assertEqual(self.reader.calls, ['open', ('list', 90, 110), 'close'])
+
+    def test_identical_page_repeats_are_not_a_collision(self):
+        self.reader.records = (PHOTO,)
+        self.assertEqual(self.read().recording, PHOTO)
+        self.assertEqual(sum(call == ('original', PHOTO) for call in self.reader.calls), 1)
+        self.assertEqual(self.reader.calls.count('close'), 1)
+
+    def test_adjacent_second_clip_does_not_block_a_unique_photo(self):
+        self.reader.records = (replace(CLIP, start_time=PHOTO.start_time - 1), PHOTO)
+        self.assertEqual(self.read().recording, PHOTO)
+        self.assertEqual(sum(call == ('original', PHOTO) for call in self.reader.calls), 1)
+
+    def test_claimed_second_precedes_collision_and_download(self):
+        self.reader.records = (PHOTO, replace(CLIP, start_time=PHOTO.start_time))
+        with self.failure(Stage.MATCH, Reason.AMBIGUOUS):
+            self.read(claimed=(PHOTO.start_time,))
+        self.assertEqual(self.reader.calls, ['open', ('list', 90, 110), 'close'])
+
     def test_no_download_without_full_matching_window(self):
         for bounds in (None, (99, 110), (90, 102)):
             with self.failure(Stage.MATCH, Reason.INCOMPLETE), ReadSession(self.device) as session:
@@ -274,6 +323,48 @@ class SnapshotContractTests(unittest.TestCase):
             self.reader.offer = replace(self.reader.offer, recording=replace(PHOTO, src_status=status))
             with self.failure(Stage.DOWNLOAD, Reason.IDENTITY):
                 self.read()
+
+    def test_direct_verification_checks_matching_fields_before_chunks(self):
+        for row, reason in (
+            (replace(PHOTO, src_status=0), Reason.NOT_ORIGINAL),
+            (replace(PHOTO, src_status=2), Reason.NOT_ORIGINAL),
+            (replace(PHOTO, src_event=3), Reason.IDENTITY),
+            (replace(PHOTO, start_time=2**32), Reason.IDENTITY),
+            (replace(PHOTO, length=10), Reason.NOT_ORIGINAL),
+        ):
+            with self.subTest(row=row):
+                chunks = MagicMock()
+                offer = replace(self.reader.offer, recording=row, chunks=chunks)
+                with self.assertRaises(CameraError) as caught:
+                    verify_original(row, offer)
+                self.assertEqual((caught.exception.stage, caught.exception.reason),
+                                 (Stage.DOWNLOAD, reason))
+                chunks.__iter__.assert_not_called()
+
+    def test_direct_verification_enforces_strict_types_and_identity_priority(self):
+        valid = PHOTO
+        cases = (
+            ('desired_bool', replace(valid, src_status=True), valid, 3, self.reader.offer.size,
+             Reason.IDENTITY),
+            ('offered_bool', valid, replace(valid, src_status=True), 3, self.reader.offer.size,
+             Reason.IDENTITY),
+            ('different_offered_recording', valid, replace(valid, src_status=2), 2,
+             self.reader.offer.size, Reason.IDENTITY),
+            ('bool_file_type', valid, valid, True, self.reader.offer.size, Reason.NOT_ORIGINAL),
+            ('float_file_type', valid, valid, 3.0, self.reader.offer.size, Reason.NOT_ORIGINAL),
+            ('bool_size', valid, valid, 3, True, Reason.INVALID),
+            ('float_size', valid, valid, 3, float(self.reader.offer.size), Reason.INVALID),
+        )
+        for label, record, offered, file_type, size, reason in cases:
+            with self.subTest(case=label):
+                chunks = MagicMock()
+                offer = replace(self.reader.offer, recording=offered, file_type=file_type,
+                                size=size, chunks=chunks)
+                with self.assertRaises(CameraError) as caught:
+                    verify_original(record, offer)
+                self.assertEqual((caught.exception.stage, caught.exception.reason),
+                                 (Stage.DOWNLOAD, reason))
+                chunks.__iter__.assert_not_called()
 
     def test_requires_safe_native_filename_and_bounded_size(self):
         for field, value in (('filename', ''), ('filename', '../unsafe.jpg'),

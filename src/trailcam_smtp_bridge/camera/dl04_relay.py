@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from ..h4_compat import matches_requested_conv
 from . import _p4p as wire
-from . import dl04_original, dl04_sd
+from . import dl04, dl04_original, dl04_sd
 from .contracts import CameraError, Reason, Recording, SDPage, Stage, Transfer
 from .dl04_metrics import MeasuredSocket, Meter
 from .p4p_relay import (
@@ -414,8 +414,7 @@ class DL04Reader:
                 or not begin <= recording.start_time < end
                 or [r for r in self.inventory if r.start_time == recording.start_time] != [recording]):
             raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
-        if recording.length != 65535 or recording.event_type != 4 or recording.src_status != 1:
-            raise CameraError(Stage.DOWNLOAD, Reason.NOT_ORIGINAL)
+        dl04._validate_photo(recording)
         self.meter.start('metadata_request')
         self.evidence.phase = 'metadata'
         result = self._original(recording)
