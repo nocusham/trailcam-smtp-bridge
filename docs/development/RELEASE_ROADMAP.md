@@ -1,24 +1,38 @@
 # Release roadmap
 
-**Status as of 2026-12-27.** Current development uses a [fresh schema-4 queue](../en/OPERATIONS.md#sqlite-schema-4). The [private production approval](#dl04-schema-2-production-decision) covers only the tested DL04 configuration on schema 2. See [production readiness](PRODUCTION_READINESS.md#capability-status) for the limits of the available evidence.
+**Status as of 2026-12-28.** Current development uses a [fresh schema-4 queue](../en/OPERATIONS.md#sqlite-schema-4). The [private production approval](#dl04-schema-2-production-decision) covers only the tested DL04 configuration on schema 2. See [production readiness](PRODUCTION_READINESS.md#capability-status) for the limits of the available evidence.
 
 ## Open work
 
 | Issue | Next step |
 | --- | --- |
 | [#74 · Pillow](https://github.com/nocusham/trailcam-smtp-bridge/issues/74) | Once 13.1.0 is on PyPI, verify wheel availability and advisory status, update all three pins and repeat the full package and OSV checks. |
-| [#83 · Email language](https://github.com/nocusham/trailcam-smtp-bridge/issues/83) | Add configurable German and English text for photo, grouped, video and alert mail. Preserve machine-readable headers and stored values. |
-| [#85 · UBIA compatibility](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) | Native PIR still eligibility is implemented and offline-tested. Still open: independent evidence for alternative triggers and statuses, verified regional API hosts, provider-independent media modes and additional hardware evidence in [#89](https://github.com/nocusham/trailcam-smtp-bridge/issues/89). Preserve identity checks, idle behavior and per-route deduplication. |
+| [#85 · UBIA compatibility](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) | Next up is the [regional API assignment policy](#regional-api-assignments). UBox SD photos, Ucon video-to-JPEG and additional recording triggers or statuses still require separate evidence. |
 | [#87 · Grouped SMTP](https://github.com/nocusham/trailcam-smtp-bridge/issues/87) | Send three originals with a two-image limit. Check both messages in the inbox, all three receipts and restart deduplication. |
 | [#88 · Power loss](https://github.com/nocusham/trailcam-smtp-bridge/issues/88) | Verify interrupted update and rollback recovery on isolated equipment. Record physical power loss separately from VM and process interruptions. |
 | [#89 · Additional camera models](https://github.com/nocusham/trailcam-smtp-bridge/issues/89) | Validate another model on hardware and report results by firmware, provider and capture mode. Track runtime changes under #85. |
 
 Until the Pillow update, keep `Pillow==13.0.0` and the dependency checks unchanged. Run `bash deploy/check-package.sh "$REF_PY"` without the optional report argument. A pass leaves the [advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) open. See the [verification gates](../../deploy/README.md#offline-verification-gates).
 
+## Regional API assignments
+
+The next step in [#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) is **#85.4b (Option 3)**. The current implementation accepts only two exact UBox API hosts. Before allowing another assignment from `svcloc.api_dn`, verify control of the domain family and define a narrow regional API hostname pattern. Require both a DNS label boundary and a full pattern match. Keep the assignment blocked if either check lacks evidence.
+
+For each qualifying use, warn without logging the target or any credentials. Keep the origin bound to that UBox session. Domain-based acceptance does not verify an individual host or add it to the verified list. Reject unrelated services, malformed destinations and non-public addresses, including those returned by DNS. Preserve fixed login origins, TLS verification, redirect refusal and the fixed Ucon API origin.
+
+## Offline progress through PR #96
+
+At [`6ad2a46a225d`](https://github.com/nocusham/trailcam-smtp-bridge/commit/6ad2a46a225dc79d2a9545f21bf52722c679817c), the following changes have passed offline checks. The scope of the existing live tests and private production approval is unchanged.
+
+- [#92](https://github.com/nocusham/trailcam-smtp-bridge/pull/92), [#93](https://github.com/nocusham/trailcam-smtp-bridge/pull/93) and [#94](https://github.com/nocusham/trailcam-smtp-bridge/pull/94) added bounded variable-length JPEG metadata, native photos up to 60 million pixels and EXIF normalization on the footer copy. Conflicting SD identities and ineligible recordings stop the read.
+- [#95](https://github.com/nocusham/trailcam-smtp-bridge/pull/95) bound device requests and refreshes to the provider session and disabled redirects on each shared cloud API POST. See the [portal evidence](TEST_EVIDENCE.md#regional-cloud-api-decision-and-offline-session-hardening-854).
+- [#96](https://github.com/nocusham/trailcam-smtp-bridge/pull/96) added the optional [automatic media mode](../en/CONFIGURATION.md#automatic-media-mode). Ucon supports `photo` and UBox supports `video_jpeg`. Omitting the field preserves the existing defaults. Future combinations need a passive trigger, durable progress tracking and per-route deduplication without idle camera wakes. Schema 4 restricts `ubox_intake` to UBox keys.
+
 ## Completed on 2026-12-27
 
 - [#58](https://github.com/nocusham/trailcam-smtp-bridge/issues/58) archived completed probes, streamlined tests and separated the [English](../en/) and [German](../de/) operator guides from the [development material](README.md).
 - [#73](https://github.com/nocusham/trailcam-smtp-bridge/issues/73) renamed the repository, package, CLI and deployment interfaces to Trailcam SMTP Bridge.
+- [#83](https://github.com/nocusham/trailcam-smtp-bridge/issues/83) added a global [mail language](../en/CONFIGURATION.md#mail-language) in [#91](https://github.com/nocusham/trailcam-smtp-bridge/pull/91). German remains the default. English is available for individual, grouped, video-derived and alert messages.
 - [#84](https://github.com/nocusham/trailcam-smtp-bridge/issues/84) replaced portal-specific settings with [generic SMTP routes](../en/CONFIGURATION.md#named-smtp-routes). Existing installations need to [review credentials before updating](../en/OPERATIONS.md#updates-and-rollback).
 
 ## Baselines and phases
