@@ -4,14 +4,15 @@ import io
 import ipaddress
 import socket
 import ssl
+import sys
 import unittest
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import httpcore
 
-from trailcam_smtp_bridge.cloud_api import ApiError, ProviderSession, list_devices, open_session
+from trailcam_smtp_bridge.cloud_api import ApiError, ProviderSession, list_devices, open_session, post_json
 from trailcam_smtp_bridge.cloud_providers import (
     DisallowedApiHostError,
     REGIONAL_API_RULES,
@@ -649,6 +650,304 @@ class RegionalTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(warning.getvalue().splitlines(), [UNVERIFIED_REGIONAL_API_WARNING] * 2)
         for marker in (REGIONAL_HOST, SYNTHETIC_PUBLIC_IPV4, 'synthetic-token', 'synthetic-session'):
             self.assertNotIn(marker, warning.getvalue())
+
+
+class RegionalReviewRegressionTests(unittest.IsolatedAsyncioTestCase):
+    async def make_session(self, assignment, token, *, device_error=None, capture_warning=True):
+        calls = []
+
+        def login_handler(request):
+            calls.append(('login-client', request))
+            if request.url.path == UBOX_PROVIDER.login_path:
+                data = login_data(assignment, token=token)
+                data['uuid'] = f'{token}-uuid'
+                return httpx.Response(
+                    200, json={'code': 0, 'data': data},
+                    headers={'Set-Cookie': 'login_state=one; Path=/'}, request=request,
+                )
+            return httpx.Response(200, json={'code': 0, 'data': {'infos': []}}, request=request)
+
+        def factory():
+            def device_handler(request):
+                calls.append(('regional-client', request))
+                if device_error is not None:
+                    raise device_error
+                return httpx.Response(
+                    200,
+                    json={'code': 0, 'data': {'infos': [{
+                        'device_uid': f'{token}-device',
+                        'device_name': 'Synthetic camera',
+                    }]}},
+                    headers={'Set-Cookie': 'regional_state=two; Path=/'},
+                    request=request,
+                )
+            return httpx.MockTransport(device_handler)
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(login_handler), trust_env=False)
+        self.addAsyncCleanup(client.aclose)
+        if capture_warning:
+            with contextlib.redirect_stderr(io.StringIO()):
+                session, devices = await open_session(
+                    client, 'fixture@example.invalid', 'synthetic', provider='ubox',
+                    regional_transport_factory=factory,
+                )
+        else:
+            session, devices = await open_session(
+                client, 'fixture@example.invalid', 'synthetic', provider='ubox',
+                regional_transport_factory=factory,
+            )
+        return client, session, calls, devices
+
+    async def test_session_binding_rejects_header_mutation_and_decision_transfer(self):
+        for scenario in ('swapped_headers', 'mutated_headers', 'transferred_decision'):
+            with self.subTest(scenario=scenario), regional_rule(), simulated_dns() as resolver:
+                client_a, session_a, calls_a, _ = await self.make_session(REGIONAL_ORIGIN, 'token-a')
+                client_b, session_b, calls_b, _ = await self.make_session(OTHER_REGIONAL_ORIGIN, 'token-b')
+                calls_a.clear()
+                calls_b.clear()
+                resolver.reset_mock()
+                warning = io.StringIO()
+                with contextlib.redirect_stderr(warning):
+                    if scenario == 'swapped_headers':
+                        candidate = replace(session_a, headers=session_b.headers)
+                    elif scenario == 'mutated_headers':
+                        try:
+                            session_a.headers['X-Ubia-Auth-UserToken'] = 'mutated-secret'
+                        except TypeError:
+                            pass
+                        candidate = replace(session_a, headers=dict(session_a.headers))
+                    else:
+                        candidate = replace(
+                            session_a,
+                            api_origin=session_b.api_origin,
+                            origin_decision=session_b.origin_decision,
+                        )
+                    with self.assertRaises(ApiError) as caught:
+                        await list_devices(client_a, candidate, provider='ubox')
+                self.assertEqual((caught.exception.stage, caught.exception.diagnostic_kind),
+                                 ('device discovery', 'disallowed_host'))
+                self.assertEqual(calls_a, [])
+                self.assertEqual(calls_b, [])
+                self.assertEqual(resolver.call_count, 0)
+                self.assertEqual(warning.getvalue(), '')
+                for secret in ('token-a', 'token-b', 'mutated-secret'):
+                    self.assertNotIn(secret, str(caught.exception))
+                self.assertIsNotNone(client_b)
+
+    async def test_valid_sessions_remain_independent_and_repr_hides_secrets(self):
+        with regional_rule(), simulated_dns():
+            client_a, session_a, calls_a, _ = await self.make_session(REGIONAL_ORIGIN, 'token-a')
+            client_b, session_b, calls_b, _ = await self.make_session(OTHER_REGIONAL_ORIGIN, 'token-b')
+            for session in (session_a, session_b):
+                self.assertNotIn('token-a', repr(session))
+                self.assertNotIn('token-b', repr(session))
+                self.assertNotIn('-uuid', repr(session))
+            calls_a.clear()
+            calls_b.clear()
+            warning = io.StringIO()
+            with contextlib.redirect_stderr(warning):
+                self.assertEqual(len(await list_devices(client_a, session_a, provider='ubox')), 1)
+                self.assertEqual(len(await list_devices(client_b, session_b, provider='ubox')), 1)
+            regional_a = [request for channel, request in calls_a if channel == 'regional-client']
+            regional_b = [request for channel, request in calls_b if channel == 'regional-client']
+            self.assertEqual(len(regional_a), 1)
+            self.assertEqual(len(regional_b), 1)
+            self.assertEqual(regional_a[0].headers['X-Ubia-Auth-UserToken'], 'token-a')
+            self.assertEqual(regional_b[0].headers['X-Ubia-Auth-UserToken'], 'token-b')
+            self.assertEqual(regional_a[0].headers['Host'], REGIONAL_HOST)
+            self.assertEqual(regional_b[0].headers['Host'], 'api-two.example.invalid')
+            self.assertEqual(warning.getvalue().splitlines(), [UNVERIFIED_REGIONAL_API_WARNING] * 2)
+            self.assertEqual(client_a.cookies.get('login_state'), 'one')
+            self.assertEqual(client_b.cookies.get('login_state'), 'one')
+            self.assertIsNone(client_a.cookies.get('regional_state'))
+            self.assertIsNone(client_b.cookies.get('regional_state'))
+
+    async def test_post_json_rejects_foreign_regional_path_before_dns(self):
+        with regional_rule(), simulated_dns() as resolver:
+            client, session, calls, _ = await self.make_session(REGIONAL_ORIGIN, 'token-a')
+            calls.clear()
+            resolver.reset_mock()
+            warning = io.StringIO()
+            with contextlib.redirect_stderr(warning):
+                with self.assertRaises(ApiError) as caught:
+                    await post_json(
+                        client, '/api/not-the-device-list', session.headers, {}, 'device discovery',
+                        origin=session.api_origin,
+                        decision=session.origin_decision,
+                        regional_transport_factory=session.regional_transport_factory,
+                    )
+            self.assertEqual((caught.exception.stage, caught.exception.diagnostic_kind),
+                             ('device discovery', 'disallowed_host'))
+            self.assertEqual(calls, [])
+            self.assertEqual(resolver.call_count, 0)
+            self.assertEqual(warning.getvalue(), '')
+
+    async def test_post_json_rejects_raw_regional_origin_before_post(self):
+        with regional_rule(), simulated_dns() as resolver:
+            client, session, calls, _ = await self.make_session(REGIONAL_ORIGIN, 'token-a')
+            calls.clear()
+            resolver.reset_mock()
+            warning = io.StringIO()
+            with contextlib.redirect_stderr(warning):
+                with self.assertRaises(ApiError) as caught:
+                    await post_json(
+                        client, UBOX_PROVIDER.devices_path,
+                        {'X-Ubia-Auth-UserToken': 'raw-secret'}, {}, 'device discovery',
+                        origin=REGIONAL_ORIGIN,
+                    )
+            self.assertEqual((caught.exception.stage, caught.exception.diagnostic_kind),
+                             ('device discovery', 'disallowed_host'))
+            self.assertEqual(calls, [])
+            self.assertEqual(resolver.call_count, 0)
+            self.assertEqual(warning.getvalue(), '')
+            self.assertNotIn('raw-secret', str(caught.exception))
+            self.assertTrue(session.origin_decision.is_regional)
+
+    async def test_removed_rule_rejects_existing_session_before_dns(self):
+        with regional_rule(), simulated_dns() as resolver:
+            client, session, calls, _ = await self.make_session(REGIONAL_ORIGIN, 'token-a')
+            calls.clear()
+            resolver.reset_mock()
+            warning = io.StringIO()
+            with patch('trailcam_smtp_bridge.cloud_providers.REGIONAL_API_RULES', frozenset()), \
+                    contextlib.redirect_stderr(warning):
+                with self.assertRaises(ApiError) as caught:
+                    await list_devices(client, session, provider='ubox')
+            self.assertEqual((caught.exception.stage, caught.exception.diagnostic_kind),
+                             ('device discovery', 'disallowed_host'))
+            self.assertEqual(calls, [])
+            self.assertEqual(resolver.call_count, 0)
+            self.assertEqual(warning.getvalue(), '')
+
+    async def test_incomplete_simulation_cannot_share_login_client_or_cookies(self):
+        class SharedTransport(httpx.AsyncBaseTransport):
+            def __init__(self):
+                self.requests = []
+
+            async def handle_async_request(self, request):
+                self.requests.append(request)
+                if request.url.path == UBOX_PROVIDER.login_path:
+                    return httpx.Response(
+                        200, json={'code': 0, 'data': login_data()},
+                        headers={'Set-Cookie': 'login_state=one; Path=/'}, request=request,
+                    )
+                return httpx.Response(
+                    200, json={'code': 0, 'data': {'infos': []}},
+                    headers={'Set-Cookie': 'regional_state=two; Path=/'}, request=request,
+                )
+
+        transport = SharedTransport()
+        with regional_rule(), simulated_dns():
+            async with httpx.AsyncClient(transport=transport, trust_env=False) as client:
+                with self.assertRaises(ApiError) as caught:
+                    await open_session(client, 'fixture@example.invalid', 'synthetic', provider='ubox')
+                self.assertEqual(client.cookies.get('login_state'), 'one')
+                self.assertIsNone(client.cookies.get('regional_state'))
+        self.assertEqual((caught.exception.stage, caught.exception.diagnostic_kind),
+                         ('login', 'disallowed_host'))
+        self.assertEqual([request.url.path for request in transport.requests], [UBOX_PROVIDER.login_path])
+
+    async def test_mapped_and_native_ipv4_answers_are_mixed_in_both_orders(self):
+        mapped = '::ffff:192.0.2.11'
+        for addresses in ((SYNTHETIC_PUBLIC_IPV4, mapped), (mapped, SYNTHETIC_PUBLIC_IPV4)):
+            with self.subTest(addresses=addresses), patch(
+                    'trailcam_smtp_bridge.cloud_transport._is_public_address', return_value=True):
+                answers = [dns_answer(address) for address in addresses]
+                with self.assertRaises(RegionalTargetError):
+                    resolve_public_addresses(REGIONAL_HOST, 443, resolver=lambda *_args: answers)
+
+    async def test_concurrent_device_diagnostics_are_task_local_and_reset(self):
+        from trailcam_smtp_bridge import devices as devices_mod
+        import tomllib
+
+        a_started = asyncio.Event()
+        b_started = asyncio.Event()
+        a_done = asyncio.Event()
+        out_a, out_b = io.StringIO(), io.StringIO()
+        err_a, err_b = io.StringIO(), io.StringIO()
+        background = io.StringIO()
+        original_stderr = sys.stderr
+
+        async def discover_a(account, password):
+            a_started.set()
+            await b_started.wait()
+            *_, devices = await self.make_session(
+                REGIONAL_ORIGIN, 'token-a', capture_warning=False,
+            )
+            return devices
+
+        async def discover_b(account, password):
+            b_started.set()
+            await a_done.wait()
+            *_, devices = await self.make_session(
+                OTHER_REGIONAL_ORIGIN, 'token-b', capture_warning=False,
+            )
+            return devices
+
+        args = devices_mod.build_parser().parse_args(['--provider', 'ubox', '--toml', '--tz', 'UTC'])
+
+        async def run_a():
+            try:
+                return await devices_mod.run(
+                    args, out=out_a, err=err_a, discover=discover_a, interactive=False,
+                    now=1797960000,
+                )
+            finally:
+                a_done.set()
+
+        async def run_b():
+            return await devices_mod.run(
+                args, out=out_b, err=err_b, discover=discover_b, interactive=False,
+                now=1797960000,
+            )
+
+        with regional_rule(), simulated_dns(), patch(
+                'trailcam_smtp_bridge.devices.load_provider_credentials',
+                return_value=('fixture@example.invalid', 'synthetic')), \
+                contextlib.redirect_stderr(background):
+            task_a = asyncio.create_task(run_a())
+            await a_started.wait()
+            task_b = asyncio.create_task(run_b())
+            await b_started.wait()
+            results = await asyncio.gather(task_a, task_b)
+            self.assertIs(sys.stderr, background)
+        self.assertIs(sys.stderr, original_stderr)
+        self.assertEqual(results, [0, 0])
+        self.assertEqual(err_a.getvalue().splitlines().count(UNVERIFIED_REGIONAL_API_WARNING), 1)
+        self.assertEqual(err_b.getvalue().splitlines().count(UNVERIFIED_REGIONAL_API_WARNING), 1)
+        self.assertNotIn(UNVERIFIED_REGIONAL_API_WARNING, background.getvalue())
+        self.assertEqual(tomllib.loads(out_a.getvalue())['cameras'][0]['uid'], 'token-a-device')
+        self.assertEqual(tomllib.loads(out_b.getvalue())['cameras'][0]['uid'], 'token-b-device')
+
+    async def test_device_diagnostic_context_resets_after_error(self):
+        from trailcam_smtp_bridge import devices as devices_mod
+
+        out, err, background = io.StringIO(), io.StringIO(), io.StringIO()
+        original_stderr = sys.stderr
+        args = devices_mod.build_parser().parse_args(['--provider', 'ubox', '--toml', '--tz', 'UTC'])
+
+        async def discover(account, password):
+            *_, devices = await self.make_session(
+                REGIONAL_ORIGIN, 'token-a', capture_warning=False,
+                device_error=httpx.ConnectError('synthetic transport secret'),
+            )
+            return devices
+
+        with regional_rule(), simulated_dns(), patch(
+                'trailcam_smtp_bridge.devices.load_provider_credentials',
+                return_value=('fixture@example.invalid', 'synthetic')), \
+                contextlib.redirect_stderr(background):
+            result = await devices_mod.run(
+                args, out=out, err=err, discover=discover, interactive=False,
+                now=1797960000,
+            )
+            self.assertIs(sys.stderr, background)
+        self.assertIs(sys.stderr, original_stderr)
+        self.assertEqual(result, 1)
+        self.assertEqual(out.getvalue(), '')
+        self.assertEqual(err.getvalue().splitlines().count(UNVERIFIED_REGIONAL_API_WARNING), 1)
+        self.assertNotIn('synthetic transport secret', err.getvalue())
+        self.assertNotIn(UNVERIFIED_REGIONAL_API_WARNING, background.getvalue())
 
 
 if __name__ == '__main__':
