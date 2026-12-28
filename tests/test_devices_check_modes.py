@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 from trailcam_smtp_bridge import devices as devices_mod
 from trailcam_smtp_bridge import trailcam_service
 from trailcam_smtp_bridge.camera import dl04_relay, dl04_sd, p4p_relay, ubox_relay
+from trailcam_smtp_bridge.camera_selection import SelectionError
 from trailcam_smtp_bridge.camera_smtp import load_profiles
 from trailcam_smtp_bridge.media_evidence import MODE_FRESH_SECONDS
 
@@ -26,7 +27,15 @@ from .test_dl04_sd import ListRelay, T
 from .test_ubox_relay import FIRST, SECOND, ClipRelay
 
 NOW = T + 100
-PASSWORD = 'SynthRelayPwd999'
+PASSWORD = 'SynthRelayPwd9'
+
+
+class _Yield:
+    """Awaitable that suspends once; returned by synchronous sleep doubles."""
+
+    def __await__(self):
+        yield
+        return None
 UID_A = 'SYNTHETIC-CHECK-A'
 UID_B = 'SYNTHETIC-CHECK-B'
 
@@ -60,6 +69,7 @@ class CheckModesCliTests(unittest.TestCase):
         def fake_sleep(seconds):
             self.sleeps.append(seconds)
             self.clock.now += seconds
+            return _Yield()
 
         self.sleep = fake_sleep
         self.wall = [NOW]
@@ -79,14 +89,17 @@ class CheckModesCliTests(unittest.TestCase):
             {
                 'device_uid': uid,
                 'device_name': f'Camera {uid}',
-                'device_pwd': PASSWORD,
                 'secret_extra': SECRET_EXTRA,
                 'dynamic_info': {'device_uid': uid, 'online_state': '1', 'battery': 80},
             }
             for uid in uids
         ]
 
-    def run_cli(self, argv, *, transport, peers=(), discover=None, provider='ucon'):
+    def fake_relay_credentials(self, device):
+        return device['device_uid'], PASSWORD, ''
+
+    def run_cli(self, argv, *, transport, peers=(), discover=None, provider='ucon',
+                credentials=None):
         args = devices_mod.build_parser().parse_args(argv)
         out = io.StringIO()
         err = RecordingStream(self.events, 'err')
@@ -119,6 +132,10 @@ class CheckModesCliTests(unittest.TestCase):
         for context in patches:
             self.enterContext(context)
         self.enterContext(patch.object(IPv4Address, 'is_global', True))
+        self.enterContext(patch(
+            'trailcam_smtp_bridge.camera_selection.relay_credentials',
+            side_effect=credentials or self.fake_relay_credentials,
+        ))
         with patch.dict(os.environ, {}, clear=True):
             code = devices_mod.asyncio.run(devices_mod.run(
                 args, out=out, err=err, now=NOW, discover=discover, interactive=False,
@@ -317,12 +334,17 @@ class CheckModesCliTests(unittest.TestCase):
     def test_missing_reader_credentials_isolated_per_camera(self):
         secrets = self.write_secrets()
         infos = self.infos(UID_A, UID_B)
-        del infos[1]['device_pwd']
+
+        def missing_for_b(device):
+            if device['device_uid'] == UID_B:
+                raise SelectionError('synthetic missing credentials')
+            return self.fake_relay_credentials(device)
+
         peers = [self.ucon_peer(mode=1)]
         transport = mock_ucon_transport([login_ok(), devices_ok(infos)])
         code, stdout, stderr = self.run_cli(
             ['--secrets-file', str(secrets), '--check-modes'],
-            transport=transport, peers=peers,
+            transport=transport, peers=peers, credentials=missing_for_b,
         )
         self.assertEqual(code, 1)
         self.assertIn('camera #2 failed (camera_credentials)', stderr)
@@ -369,6 +391,7 @@ class CheckModesCliTests(unittest.TestCase):
             self.sleeps.append(seconds)
             self.clock.now += seconds
             self.wall[0] += MODE_FRESH_SECONDS + 1
+            return _Yield()
 
         self.sleep = aging_sleep
         code, stdout, stderr = self.run_cli(

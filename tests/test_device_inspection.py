@@ -8,6 +8,7 @@ from trailcam_smtp_bridge import device_inspection as inspection
 from trailcam_smtp_bridge import devices as devices_mod
 from trailcam_smtp_bridge import ubox_download
 from trailcam_smtp_bridge.camera import CameraError, Reason, Stage
+from trailcam_smtp_bridge.camera_selection import SelectionError
 from trailcam_smtp_bridge.camera import dl04_relay, dl04_sd, p4p_relay, ubox_relay
 from trailcam_smtp_bridge.media_evidence import (
     CONFIRMED,
@@ -23,6 +24,14 @@ from .test_ubox_relay import FIRST, SECOND, ClipRelay
 
 PASSWORD = 'synthetic-relay'
 NOW = T + 100
+
+
+class _Yield:
+    """Awaitable that suspends once; returned by synchronous sleep doubles."""
+
+    def __await__(self):
+        yield
+        return None
 WINDOW = (NOW - inspection.SD_WINDOW_S, NOW + inspection.SD_END_GRACE_S)
 
 
@@ -30,8 +39,20 @@ def make_identity(provider, uid):
     return CameraIdentity.create(provider, uid)
 
 
-def make_device(uid, password=PASSWORD):
-    return {'device_uid': uid, 'device_pwd': password, 'device_name': 'Synthetic'}
+def make_device(uid):
+    return {'device_uid': uid, 'device_name': 'Synthetic'}
+
+
+def fake_relay_credentials(device):
+    """Synthetic double at the existing credential-reading boundary."""
+    return device['device_uid'], PASSWORD, ''
+
+
+def patch_credentials(test_case, side_effect=None):
+    return test_case.enterContext(patch(
+        'trailcam_smtp_bridge.camera_selection.relay_credentials',
+        side_effect=side_effect or fake_relay_credentials,
+    ))
 
 
 class IdentityTests(unittest.TestCase):
@@ -132,11 +153,12 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         def fake_sleep(seconds):
             self.sleeps.append(seconds)
             self.clock.now += seconds
+            return _Yield()
 
         self.sleep = fake_sleep
         self.calls = []
 
-        async def fake_session(identity, device, evidence, *, now_utc, begin, end):
+        async def fake_session(identity, device, evidence, *, now_utc, begin, end, **kwargs):
             self.calls.append((identity.uid, begin, end, device['device_uid']))
             return inspection._SessionResult(inventory_records=1)
 
@@ -169,7 +191,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([o.index for o in outcomes], [1, 2, 3])
 
     async def test_budget_defers_remaining_cameras_without_sleeping(self):
-        outcomes = await self.run_runner(total_budget_s=5)
+        outcomes = await self.run_runner(total_budget_s=130)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.sleeps, [])
         self.assertEqual(outcomes[0].status, 'inspected')
@@ -178,7 +200,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(outcome.error, 'camera_budget_exhausted')
 
     async def test_uncertain_local_close_stops_further_sessions(self):
-        async def failing(identity, device, evidence, *, now_utc, begin, end):
+        async def failing(identity, device, evidence, *, now_utc, begin, end, **kwargs):
             self.calls.append(identity.uid)
             return inspection._SessionResult(error='camera_open_timeout', local_closed=False)
 
@@ -190,7 +212,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(outcome.error, 'camera_close_uncertain')
 
     async def test_safe_close_with_device_fault_continues(self):
-        async def flaky(identity, device, evidence, *, now_utc, begin, end):
+        async def flaky(identity, device, evidence, *, now_utc, begin, end, **kwargs):
             self.calls.append(identity.uid)
             if identity.uid == 'SYN-A':
                 return inspection._SessionResult(error='camera_open_timeout', local_closed=True)
@@ -227,6 +249,7 @@ class UconSessionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.clock = Clock()
         self.peers = []
+        patch_credentials(self)
         self.enterContext(patch.object(dl04_relay, 'monotonic', self.clock))
         self.enterContext(patch.object(dl04_relay.secrets, 'token_bytes', return_value=CONV))
         self.enterContext(patch.object(IPv4Address, 'is_global', True))
@@ -312,7 +335,9 @@ class UconSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(peer.closed, 1)
 
     async def test_missing_relay_credentials_fail_without_network(self):
-        result, evidence, identity = await self.inspect(device={'device_uid': 'SYN-UCON-1'})
+        with patch('trailcam_smtp_bridge.camera_selection.relay_credentials',
+                   side_effect=SelectionError('synthetic missing credentials')):
+            result, evidence, identity = await self.inspect(device=make_device('SYN-UCON-1'))
         self.assertEqual(result.error, 'camera_credentials')
         self.assertFalse(result.attempted)
         self.discover.assert_not_awaited()
@@ -368,6 +393,7 @@ class UBoxSessionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.clock = Clock()
         self.peers = []
+        patch_credentials(self)
         self.enterContext(patch.object(ubox_relay, 'monotonic', self.clock))
         self.enterContext(patch.object(ubox_relay.secrets, 'token_bytes', return_value=CONV))
         self.enterContext(patch.object(IPv4Address, 'is_global', True))
@@ -445,7 +471,9 @@ class UBoxSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evidence.snapshot(identity, NOW).capture_mode, UNKNOWN)
 
     async def test_missing_credentials_and_uid_mismatch_skip_network(self):
-        result, _, _ = await self.inspect(device={'device_uid': 'SYN-UBOX-1'})
+        with patch('trailcam_smtp_bridge.camera_selection.relay_credentials',
+                   side_effect=SelectionError('synthetic missing credentials')):
+            result, _, _ = await self.inspect(device=make_device('SYN-UBOX-1'))
         self.assertEqual(result.error, 'camera_credentials')
         self.assertFalse(result.attempted)
         result, _, _ = await self.inspect(device=make_device('SYN-OTHER'))
@@ -499,6 +527,7 @@ class RunnerWithRealReadersTests(unittest.IsolatedAsyncioTestCase):
         def fake_sleep(seconds):
             sleeps.append(seconds)
             clock.now += seconds
+            return _Yield()
 
         identities = [make_identity('ucon', 'SYN-A'), make_identity('ucon', 'SYN-B')]
         devices = [make_device('SYN-B'), make_device('SYN-A')]
@@ -507,6 +536,8 @@ class RunnerWithRealReadersTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(dl04_relay.secrets, 'token_bytes', return_value=CONV), \
                 patch.object(IPv4Address, 'is_global', True), \
                 patch.object(dl04_relay, 'socket', side_effect=lambda *_: peers.pop(0)), \
+                patch('trailcam_smtp_bridge.camera_selection.relay_credentials',
+                      side_effect=fake_relay_credentials), \
                 patch('trailcam_smtp_bridge.camera.dl04_discovery.discover_relays',
                       new=AsyncMock(return_value=((ADDRESS, 20001),))) as discover:
             outcomes = await inspection.run_inspection(

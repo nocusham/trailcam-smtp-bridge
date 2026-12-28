@@ -1,4 +1,11 @@
-"""List Ucon or UBox account cameras and stable UIDs for initial setup; no relay or SMTP."""
+"""List Ucon or UBox account cameras and stable UIDs for initial setup.
+
+Passive by default: one cloud login and the authenticated device list only; no
+relay, no camera wake and no SMTP. With --check-modes, optionally inspect each
+listed camera read-only over one bounded serial relay session, which can wake
+cameras and consume battery and mobile data; it never changes settings,
+requests media or writes to any queue.
+"""
 import argparse
 import asyncio
 import contextlib
@@ -93,14 +100,16 @@ CHECK_MODES_WARNING = (
 INSPECTION_LIMIT_NOTE = (
     'Inspection note: CAPTURE_MODE is a fresh read-only observation of the current setting. '
     'PHOTO and VIDEO reflect only separately validated capability evidence and stay unknown '
-    'without it; SD rows, companion images, empty cards and read errors prove no capability.'
+    'without it; SD rows, companion images, empty cards and read errors prove neither a '
+    'capability nor its absence.'
 )
 INSPECTION_CLOSE_NOTE = (
     'Note: DL04 sessions closed their local socket; the remote release remains unconfirmed '
     '(known protocol limit).'
 )
 INSPECTION_INTERRUPTED = (
-    'Devices stopped: interrupted during camera inspection; any open session was closed.'
+    'Devices stopped: interrupted during camera inspection; cleanup was attempted and the '
+    'local close state may be unconfirmed. No regular results were output.'
 )
 _CAPABILITY_LABELS = {CONFIRMED: 'yes', EXCLUDED: 'no', UNKNOWN: 'unknown'}
 
@@ -545,16 +554,22 @@ async def run(args, *, out=None, err=None, now=None, discover=None, interactive=
             device_inspection.CameraIdentity.create(spec.name, record.uid) for record in records
         )
         evidence = MediaEvidence()
-        wall = wall_time if wall_time is not None else lambda: current
+        wall = wall_time if wall_time is not None else time.time
         sink = io.StringIO()
         try:
             with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
                 outcomes = await device_inspection.run_inspection(
                     identities, devices, evidence, provider=spec.name, now_utc=wall,
                     clock=monotonic_clock if monotonic_clock is not None else time.monotonic,
-                    sleep=sleep if sleep is not None else time.sleep,
+                    sleep=sleep if sleep is not None else asyncio.sleep,
                 )
         except KeyboardInterrupt:
+            err.write(INSPECTION_INTERRUPTED + '\n')
+            return 130
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None and hasattr(task, 'uncancel'):
+                task.uncancel()
             err.write(INSPECTION_INTERRUPTED + '\n')
             return 130
         except Exception as exc:
