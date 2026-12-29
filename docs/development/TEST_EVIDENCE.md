@@ -2,6 +2,19 @@
 
 This index records verification checkpoints and their source commits. Capture dates, counts and limitations belong to the recorded runs. The readiness matrix and roadmap track current decisions. [Readiness matrix](PRODUCTION_READINESS.md) · [Release roadmap](RELEASE_ROADMAP.md)
 
+## Schema 5 verification
+
+### Schema-5 cross-provider live verification (#85, 2026-12-29)
+
+Operator-reported live checks used [`71f2fbbf54da`](https://github.com/nocusham/trailcam-smtp-bridge/commit/71f2fbbf54da) in fresh disposable Ubuntu x86-64 environments with CPython 3.14.4, FFmpeg 8.0.1, Pillow 13.0.0 and kcp 0.1.6. The existing DL04 Ucon photo path was also live-checked on schema 5; together with the results below, representative checks covered all four provider/media combinations. Only public reference model names and aggregated technical facts are recorded.
+
+- **`ucon` + `video_jpeg`:** The DL04 verified an SD PIR clip, skipped network-wake calls with `event_type=3`, rendered `Trigger: PIR` in mail and footer, exercised `global_disturbance` fallback image selection, and reported `CAPTURE_MODE = video` through `devices --check-modes`. The WT08, after enrollment in Ucon, delivered a real live PIR trigger through `latest_active_utc` with `classification = motion`, `Trigger: PIR`, pacing and follow-up delivery without a second wake.
+- **`ubox` + `video_jpeg`:** The XG-23 and WT08 verified schema-5 `sd_intake`, `Trigger: PIR` in mail and footer, pacing and follow-up delivery without a second wake.
+- **`ubox` + `photo`:** The DL04 in a UBox account stored an existing 5120 × 2880 type-3 SD original unchanged and delivered a footer copy over STARTTLS with `Event: Photo` / `Ereignis: Foto` and `Trigger: PIR` / `Auslöser: PIR`. The tested UBox app offers no photo toggle and reset the DL04 active mode to `video` when re-enrolled; the XG-23 and WT08 are video-only.
+- **4G echo observation:** The DL04 reported a new `latest_active_utc` about 85–95 s after logout, including after empty `downloaded=0` scans. This motivated the follow-up increase of `SELF_ACTIVITY_GRACE_S` to 130 s.
+
+These bounded checks do not establish sustained idle behavior after the 130 s fix or grant production approval. Private identifiers, addresses, paths, capture times, filenames and media hashes remain outside the repository.
+
 ## Step 9 acceptance
 
 The owner [accepted the single-image trial](https://github.com/nocusham/trailcam-smtp-bridge/issues/41#step-9-acceptance) on [`b38f3aff167e`](https://github.com/nocusham/trailcam-smtp-bridge/commit/b38f3aff167e224d6ac80de02eb1dac1513be631) before the SDK was removed. The native reader used the configured camera clock zone and SMTP over immediate TLS. The SDK was installed. The [historical plan](DL04_STEP_9.md) records the limits.

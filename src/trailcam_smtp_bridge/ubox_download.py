@@ -32,7 +32,7 @@ from .video_jpeg import render_clip_scene, video_attachment_filename
 
 UBOX_OVERLAP_S = 15 * 60
 MIN_SESSION_GAP_S = 30
-SELF_ACTIVITY_GRACE_S = 30
+SELF_ACTIVITY_GRACE_S = 130
 UBOX_FAILURE_REASONS = (*FAILURE_REASONS, 'video_decode')
 
 

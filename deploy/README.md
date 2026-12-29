@@ -48,7 +48,7 @@ For a separate [dependency review](../docs/development/DEPENDENCY_REVIEW.md), a 
 
 ## Schema 5 compatibility
 
-UBox clips and type-3 originals share passive SD intake. Original delivery has offline coverage only. The XG-23 and WT08 reference cameras support video only.
+UBox clips and type-3 originals share passive SD intake. Representative live checks covered both paths on schema 5; the DL04 original-photo check and its UBox app mode limit are recorded in the [live evidence](../docs/development/TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29). The XG-23 and WT08 reference cameras support video only.
 
 [`config_compatibility.py`](config_compatibility.py) uses the candidate parsers with an explicit secrets file and no inherited credential fallback. It checks enabled provider credentials, routes and alert settings. [`schema_compatibility.py`](schema_compatibility.py) requires `user_version = 5`, `application_id = 0` and the exact reviewed SQLite catalog, including constraints and indexes. Older queues require [separate installations](../docs/en/OPERATIONS.md#sqlite-schema-5).
 

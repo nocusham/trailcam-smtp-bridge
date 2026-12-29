@@ -106,8 +106,8 @@ Konfigurationssyntax und ausführbarer Transport sind getrennt:
 
 | Provider | `media_mode = "photo"` | `media_mode = "video_jpeg"` |
 | --- | --- | --- |
-| `ucon` | Cloud-Fotoereignis, eindeutige SD-Zuordnung und natives Original | Passive Aktivität, geprüfter SD-Clip wird nach Sitzungsende in ein JPEG umgewandelt (nur offline getestet) |
-| `ubox` | Geprüftes Typ-3-Original von der SD-Karte (nur offline getestet) | Geprüfter SD-Clip, nach Sitzungsende in ein JPEG umgewandelt |
+| `ucon` | Cloud-Fotoereignis, eindeutige SD-Zuordnung und natives Original (live verifiziert) | Passive Aktivität, geprüfter SD-Clip wird nach Sitzungsende in ein JPEG umgewandelt (live verifiziert mit DL04 und WT08) |
+| `ubox` | Geprüftes Typ-3-Original von der SD-Karte (live verifiziert mit DL04; siehe App-Modusgrenze unten) | Geprüfter SD-Clip, nach Sitzungsende in ein JPEG umgewandelt (live verifiziert mit XG-23 und WT08) |
 
 Bei einem aktivierten Profil ohne implementierten Pfad meldet der Worker `reason=path_not_implemented`, bevor Intake, Cursor oder Relay dieser Kamera zugreifen. Es entstehen keine unzustellbaren Aufträge und kein Cursorfortschritt für dieses Profil. Andere Profile laufen weiter, und bereits lokal verifizierte Medien können weiterhin zugestellt werden. Der Lauf meldet einen Fehler. Deaktivierte Profile dürfen jeden gültigen Wunsch enthalten. Die Offline-Konfigurationsprüfung weist ein aktiviertes Profil mit explizitem Wunsch ohne ausführbaren Pfad zurück.
 
@@ -133,7 +133,7 @@ Das folgende synthetische Beispiel zeigt zwei Kameras desselben Ucon-Kontos; es 
 | Kamera | Fotofähigkeit | Videofähigkeit | Aktueller Modus | Gewünschte Verarbeitung | Ausführbarer Bridge-Pfad |
 | --- | --- | --- | --- | --- | --- |
 | A | `confirmed` | `unknown` | `video` | `photo` | Vorhanden: natives Ucon-Original |
-| B | `unknown` | `confirmed` | `photo` | `video_jpeg` | Vorhanden: Ucon-SD-Clip zu JPEG (nur offline getestet) |
+| B | `unknown` | `confirmed` | `photo` | `video_jpeg` | Vorhanden: Ucon-SD-Clip zu JPEG |
 
 `provider` bestimmt weiterhin Konto, Portal, Sitzung, Telemetrie und Kameraidentität. `media_mode` fügt keinen Bestandteil zu Queue-, Routen-, Empfänger- oder Ereignisschlüsseln hinzu; gespeicherte Identitäten bleiben unverändert. `[cameras.video_jpeg]` enthält nur Renderparameter und wählt niemals einen Modus. `[cameras.download].reader`, das SMTP-Routenfeld `mode`, `mail_language`, Zeitregeln und Footer bleiben unabhängig. Manuelles `video-jpeg`, `history` und lokale Werkzeuge behalten ihre Funktion; die automatische Verarbeitung filtert manuelle Eingaben oder bestehende Zustellungen nicht zusätzlich.
 
@@ -147,13 +147,13 @@ Pro Kamera und Durchlauf lädt der Dienst höchstens ein Original oder einen Cli
 
 ### Ucon-Videoclips
 
-Mit `media_mode = "video_jpeg"` nutzt die Kamera passive `latest_active_utc`-Aktivität und den gemeinsamen `sd_intake`-Zustand. Bei Fälligkeit öffnet der Dienst eine begrenzte Ucon-P4P/KCP-Sitzung, lädt und prüft einen SD-MP4-Clip, meldet sich ab und erst danach beginnt die vorhandene FFmpeg-Video-zu-JPEG-Verarbeitung. Das erzeugte JPEG kann im selben Durchlauf ohne Warten auf einen Ucon-Cloud-Foto-Cursor zugestellt werden. Dieser Pfad ist bisher nur offline getestet; die Abnahme an Live-Hardware steht noch aus.
+Mit `media_mode = "video_jpeg"` nutzt die Kamera passive `latest_active_utc`-Aktivität und den gemeinsamen `sd_intake`-Zustand. Bei Fälligkeit öffnet der Dienst eine begrenzte Ucon-P4P/KCP-Sitzung, lädt und prüft einen SD-MP4-Clip, meldet sich ab und erst danach beginnt die vorhandene FFmpeg-Video-zu-JPEG-Verarbeitung. Das erzeugte JPEG kann im selben Durchlauf ohne Warten auf einen Ucon-Cloud-Foto-Cursor zugestellt werden. Repräsentative Live-Prüfungen verifizierten einen SD-PIR-Clip der DL04 mit `CAPTURE_MODE = video` und einen echten PIR-Auslöser der WT08 nach dem Einbinden in Ucon; siehe die [Schema-5-Live-Nachweise](../development/TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29). Dies ist keine Fähigkeitszusage für andere Modelle.
 
 Ein Ucon-Konto kann eine Kamera mit ausdrücklich gewähltem `photo` und eine weitere mit `video_jpeg` kombinieren. Nur die Foto-Kamera verwendet `cloud_cursors` und Cloud-Ereignisabfragen; die Video-Kamera verwendet `sd_intake` und fragt keine Cloud-Fotoereignisse ab. Ohne `media_mode` bleibt Ucon beim bisherigen Ablauf für fällige Cloud-Fotos. Siehe [automatische Ucon-Videodownloads](OPERATIONS.md#automatische-ucon-videodownloads).
 
 ### UBox-Originalfotos
 
-Wähle `media_mode = "photo"` nur für Kameras, die eigenständige Typ-3-Fotos auf der SD-Karte speichern. Der Dienst verlangt eine eindeutige Aufnahme pro Sekunde, schließt Netzwerk-Weckvorgänge (Code 3) aus und speichert das geprüfte JPEG unverändert. Er verwendet keine Begleitbilder, Vorschaubilder oder Videoframes als Ersatz. Dieser Ablauf wurde nur offline geprüft. Die getesteten XG-23 und WT08 nehmen ausschließlich Videos auf.
+Wähle `media_mode = "photo"` nur für Kameras, die eigenständige Typ-3-Fotos auf der SD-Karte speichern. Der Dienst verlangt eine eindeutige Aufnahme pro Sekunde, schließt Netzwerk-Weckvorgänge (Code 3) aus und speichert das geprüfte JPEG unverändert. Er verwendet keine Begleitbilder, Vorschaubilder oder Videoframes als Ersatz. Eine Live-Prüfung der DL04 in einem UBox-Konto bewahrte ein vorhandenes 5120 × 2880 Typ-3-SD-Original unverändert und stellte eine Fußzeilen-Kopie mit `Event: Photo` / `Ereignis: Foto` sowie `Trigger: PIR` / `Auslöser: PIR` zu. Die getestete UBox-App bietet keinen Foto-Umschalter und setzte die DL04 beim erneuten Einbinden auf Videomodus zurück; XG-23 und WT08 sind reine Videokameras. Siehe die [Schema-5-Live-Nachweise](../development/TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29).
 
 ### UBox-PIR-Clips
 
@@ -161,7 +161,7 @@ Wähle bei XEGA XG-23 und WOLFANG WT08 die bewegungsgesteuerte PIR-Videoaufnahme
 
 In beiden UBox-Modi dient der erste Wert von `latest_active_utc` als Ausgangswert. Mit `--download` kann neue Aktivität oder ein Rückstand je Durchlauf einen [SD-Abruf](OPERATIONS.md#automatische-ubox-downloads) auslösen. Neustarts ohne offene Aufträge wecken die Kamera nicht. Nur Clips benötigen FFmpeg, das nach Sitzungsende startet.
 
-`SELF_ACTIVITY_GRACE_S = 30` Sekunden filtert Meldungen, die durch die eigene Verbindung entstehen. Für Bewegungen in diesem Zeitfenster kann der nächste Auslöser nötig sein. In den [Praxistests](../development/TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26) kam beim Wechsel in den 4G-Ruhezustand nach etwa 80–110 s eine verspätete Meldung. Sie löste je Download höchstens eine zusätzliche begrenzte SD-Abfrage ohne Treffer aus. Die Kameras wurden nicht fortlaufend geweckt.
+`SELF_ACTIVITY_GRACE_S = 130` Sekunden filtert Eigenaktivität und verzögerte 4G-Ruhezustandsmeldungen etwa 80–110 s nach dem Abmelden, auch nach Suchen ohne Treffer, die im Dauerbetrieb sonst erneute Abfragen auslösen könnten. Bewegungen innerhalb dieses Schutzfensters werden beim nächsten Auslöser durch die 15-minütige Suchüberlappung (`UBOX_OVERLAP_S = 15 * 60`) im Rahmen der Erfassungs- und Aufbewahrungsgrenzen mit erfasst. Der Mindestabstand von 30 Sekunden zwischen Sitzungen bleibt unverändert. Siehe die [Schema-5-Live-Nachweise](../development/TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29).
 
 ### JPEGs aus Videos
 

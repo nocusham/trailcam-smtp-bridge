@@ -2,7 +2,7 @@ English | [Deutsch](README.de.md)
 
 # Trailcam SMTP Bridge
 
-Send photos from Ucon and UBox (UBIA) trail cameras to SMTP mailboxes or third-party image portals. This self-hosted bridge verifies **Ucon SD originals** (reference camera DEATTI DL04) and uses FFmpeg and Pillow to turn **UBox PIR clips** into JPEGs (verified on XEGA XG-23 and WOLFANG WT08). [UBox originals](docs/en/CONFIGURATION.md#ubox-originals) and [Ucon SD video clips](docs/en/CONFIGURATION.md#ucon-video-clips) have passed offline tests only.
+Send photos from Ucon and UBox (UBIA) trail cameras to SMTP mailboxes or third-party image portals. All four schema-5 provider/media combinations have representative live checks: Ucon `photo` and `video_jpeg` (DEATTI DL04; Ucon video also WOLFANG WT08), plus UBox `video_jpeg` (XEGA XG-23 and WT08) and `photo` (DL04). FFmpeg and Pillow convert PIR clips to JPEGs. The UBox photo check used an existing type-3 SD original; the tested UBox app offers no photo toggle and returned the DL04 to video mode when re-enrolled, while XG-23 and WT08 are video-only. [Media modes](docs/en/CONFIGURATION.md#automatic-media-mode) · [Live evidence](docs/development/TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29)
 
 Give each camera named SMTP routes, such as a STARTTLS archive and a [single-image portal](docs/en/CONFIGURATION.md#third-party-image-portals). An optional footer identifies the camera on the emailed copy. A persistent SQLite schema-5 queue tracks retries and receipts across restarts. Health alerts, retention, backups, updates and software rollback support unattended operation.
 
