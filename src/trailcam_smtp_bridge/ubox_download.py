@@ -61,6 +61,16 @@ def _reset_close_uncertain():
     _close_uncertain = False
 
 
+def close_uncertain():
+    """Return True when an uncertain local close blocks all further relay openings.
+
+    Checked centrally by the worker before any provider's relay reservation,
+    discovery, or opening, so one camera's uncertain UDP close() also stops
+    Ucon retrievals in the same process run. A process restart clears the block.
+    """
+    return _close_uncertain
+
+
 def _block_sessions(db, key, now):
     """Mark the camera and set the process-wide block after an uncertain close.
 
@@ -84,8 +94,11 @@ def _activity(device, uid):
     return integer(info.get('latest_active_utc'), 1, 4102444800)
 
 
-def sync_ubox_activity(db, key, device, now):
-    """Baseline the first valid hint. Set each mode flag independently on new activity.
+def _apply_hint(db, key, stamp, now):
+    """Apply one activity hint: baseline it, absorb it as echo, or set mode flags.
+
+    Shared by the cloud poll path (sync_ubox_activity) and the post-session
+    refresh path (_complete/_complete_photo) so both treat hints identically.
 
     Photo due-ness uses pending_active_utc; video due-ness uses more_clips. On
     genuinely new activity BOTH flags are set independently: the hint alone cannot
@@ -98,15 +111,13 @@ def sync_ubox_activity(db, key, device, now):
     documented delayed own-session echo. After a productive session a short grace
     applies, but hints inside it are NOT silently absorbed: they set the mode flags
     so a bounded recheck can distinguish a genuine follow-up capture from an echo.
-    Once a flag is set it is never moved forward by a newer hint, so own-session
-    echoes can neither move the recheck anchor nor extend the recheck window.
+    The other mode's backlog flag is never a reason to absorb a hint — it marks
+    open work, not covered activity. Once a flag is set it is never moved forward
+    by a newer hint, so own-session echoes can neither move the recheck anchor nor
+    extend the recheck window.
     """
-    provider, uid = split_camera_key(key)
-    if provider != 'ubox' or device.get('device_uid') != uid or type(now) is not int or now <= 0:
-        raise ValueError('Invalid UBox observation')
-    stamp = _activity(device, uid)
-    if stamp is None:
-        return
+    if type(stamp) is not int or type(now) is not int or now <= 0:
+        raise ValueError('Invalid UBox activity hint')
     if stamp > now + FUTURE_TOLERANCE_S:
         # Implausible future hint (clock skew or corrupt data). Do not baseline it
         # and do not wake; a future anchor would also never expire a recheck window.
@@ -123,19 +134,20 @@ def sync_ubox_activity(db, key, device, now):
             return
         if last is not None and stamp <= last + (
                 EMPTY_SESSION_GRACE_S if reason == 'empty_scan' else SELF_ACTIVITY_GRACE_S):
-            if reason == 'empty_scan' or pending is not None or more:
-                # Inside the post-session grace after an unproductive session, or
-                # while work is already pending: this is a likely own-session echo.
-                # Absorb it into the baseline. The due flags and the recheck anchor
-                # (pending_active_utc) are preserved, so a running recheck still
-                # covers this hint through the full-window scan.
+            if reason == 'empty_scan':
+                # Inside the longer grace after an unproductive session: this is a
+                # likely own-session echo. Absorb it into the baseline. The due
+                # flags and the recheck anchor (pending_active_utc) are preserved,
+                # so a running recheck still covers this hint through the
+                # full-window scan.
                 db.execute('UPDATE ubox_intake SET baseline_active_utc=? WHERE camera_uid=?',
                            (stamp, key))
                 return
-            # Inside the short grace after a productive session with no work
-            # pending: ambiguous hint. Do NOT absorb it; set the flags below so a
-            # bounded recheck can distinguish a genuine follow-up capture from an
-            # echo. Absorbing here would lose genuine near-session activity.
+            # Inside the short grace after a productive session: ambiguous hint.
+            # Do NOT absorb it — not even when the other mode's flag is set,
+            # because that flag is a backlog marker, not evidence that this hint
+            # was already covered. Set the flags below so a bounded recheck can
+            # distinguish a genuine follow-up capture from an echo.
         # Genuinely new or ambiguous activity: set each mode flag independently.
         # Never move an existing flag forward; the full-window scan covers newer
         # seconds and the recheck anchor must stay fixed.
@@ -144,23 +156,36 @@ def sync_ubox_activity(db, key, device, now):
                       more_clips=1 WHERE camera_uid=?''', (stamp, key))
 
 
+def sync_ubox_activity(db, key, device, now):
+    """Validate the device observation and apply its activity hint via _apply_hint."""
+    provider, uid = split_camera_key(key)
+    if provider != 'ubox' or device.get('device_uid') != uid or type(now) is not int or now <= 0:
+        raise ValueError('Invalid UBox observation')
+    stamp = _activity(device, uid)
+    if stamp is None:
+        return
+    _apply_hint(db, key, stamp, now)
+
+
 def ubox_due(db, key, now, *, routes=None):
-    """Video due-ness: clip-series flag, plus a legacy path for pre-separation state.
+    """Video due-ness: clip-series flag, plus legacy paths for pre-separation state.
 
     Rows written before the mode separation carry pending_active_utc with
-    more_clips=0 (the old shared hint). The legacy path treats a pending hint newer
-    than the baseline as potential video work so existing installations keep
-    draining after the update. Once a video session has seen that hint, completion
-    advances the baseline past it and the legacy path stops waking; photo work
-    handed off by the new code always has baseline >= pending, so it never wakes
-    video mode through this path.
+    more_clips=0 (the old shared hint). The first legacy path treats a pending
+    hint newer than the baseline as potential video work so existing installations
+    keep draining after the update. The second legacy path covers error retries:
+    the old code let an echo raise the baseline above the pending hint during the
+    error backoff, so a failed video job with failures>0 must still wake. New-code
+    photo handoff and recheck states always have failures=0 and never match either
+    legacy path.
     """
     if _close_uncertain:
         # Process-wide block after an uncertain local close: no relay opening.
         return False
     if not db.execute('''SELECT 1 FROM ubox_intake WHERE camera_uid=?
-            AND (more_clips=1 OR (pending_active_utc IS NOT NULL
-                 AND pending_active_utc>COALESCE(baseline_active_utc,0)))
+            AND (more_clips=1 OR (pending_active_utc IS NOT NULL AND (
+                 pending_active_utc>COALESCE(baseline_active_utc,0)
+                 OR (failures>0 AND reason NOT IN ('empty_scan','local_close_uncertain')))))
             AND next_due<=?
             AND (last_session_utc IS NULL OR last_session_utc<=?)''',
                       (key, now, now - MIN_SESSION_GAP_S)).fetchone():
@@ -317,13 +342,16 @@ async def _complete(db, profile, opened, closed, stamp, clips_left, photos_pendi
     Video due-ness (more_clips) and photo due-ness (pending_active_utc) are
     independent. This session clears only more_clips when no clips remain; it sets
     or preserves pending_active_utc when unprocessed photo candidates exist OR a
-    bounded recheck is running. A session that found no new work (unproductive) may
-    reflect delayed SD visibility or an ambiguous activity hint, so a recheck
-    anchored to the original hint keeps both flags until the window expires. The
-    anchor never moves: pending_active_utc is preserved during the recheck and own
-    sessions cannot extend the deadline. Unproductive sessions set
-    reason='empty_scan' so the next hint inside the longer grace is absorbed as a
-    likely own-session echo instead of waking again.
+    bounded recheck is running. Unproductive is judged by the SELECTED mode only:
+    the other mode's backlog is neither evidence of a productive scan nor a reason
+    to skip the recheck. A session that found no new video work may reflect delayed
+    SD visibility or an ambiguous activity hint, so a recheck anchored to the
+    original hint keeps the flags until the window expires. The anchor never moves:
+    pending_active_utc is preserved during the recheck and own sessions cannot
+    extend the deadline. Unproductive sessions set reason='empty_scan' so the next
+    hint inside the longer grace is absorbed as a likely own-session echo. A
+    post-refresh hint is applied through _apply_hint exactly like a poll hint, so
+    activity reported only by the refresh is never silently absorbed.
     """
     key = profile.queue_key
     post_active = None
@@ -331,10 +359,6 @@ async def _complete(db, profile, opened, closed, stamp, clips_left, photos_pendi
         try:
             devices = await refresh_devices()
             post_active = _activity(select_device(devices, uid=profile.uid), profile.uid)
-            if post_active is not None and post_active > closed + FUTURE_TOLERANCE_S:
-                # Implausible future hint from the refresh: same bound as the poll
-                # path; never let it poison the baseline or the recheck anchor.
-                post_active = None
         except sqlite3.Error:
             raise
         except Exception:
@@ -346,7 +370,7 @@ async def _complete(db, profile, opened, closed, stamp, clips_left, photos_pendi
             'SELECT baseline_active_utc,pending_active_utc FROM ubox_intake WHERE camera_uid=?',
             (key,)).fetchone()
         anchor = pending if pending is not None else (baseline or closed)
-        unproductive = stamp is None and not clips_left and not photos_pending
+        unproductive = stamp is None and not clips_left
         recheck = unproductive and closed < anchor + MAX_RECHECK_WINDOW_S
         # Video flag: stays set while unprocessed clips remain or a bounded recheck runs.
         more_clips = int(clips_left > 0 or recheck)
@@ -358,7 +382,7 @@ async def _complete(db, profile, opened, closed, stamp, clips_left, photos_pendi
             new_pending = None
         next_due = (closed + MIN_SESSION_GAP_S if clips_left
                     else closed + RECHECK_DELAY_S if recheck else 0)
-        hint = max(post_active or 0, new_pending or 0, closed if new_pending is None else 0)
+        hint = max(new_pending or 0, closed if new_pending is None else 0)
         db.execute('''UPDATE ubox_intake SET last_session_utc=?,
                       last_scan_utc=MAX(last_scan_utc,start_utc,?),more_clips=?,
                       pending_active_utc=?,next_due=?,baseline_active_utc=?,
@@ -366,6 +390,11 @@ async def _complete(db, profile, opened, closed, stamp, clips_left, photos_pendi
                       WHERE camera_uid=?''',
                    (closed, stamp or opened - 2, more_clips, new_pending, next_due,
                     max(baseline or 0, hint), 'empty_scan' if unproductive else None, key))
+    if post_active is not None:
+        # Same plausibility bound and grace logic as the poll path; a refresh hint
+        # newer than the baseline sets the mode flags for a bounded recheck instead
+        # of being absorbed into the baseline.
+        _apply_hint(db, key, post_active, closed)
     observe(db, 'camera', key, healthy=True, now=closed)
 
 
@@ -545,15 +574,17 @@ async def _complete_photo(db, profile, opened, closed, stamp, photos_left, clips
     """Photo completion: hand off to video mode, bound rechecks for ambiguous hints.
 
     Symmetric to _complete: photo due-ness (pending_active_utc) and video due-ness
-    (more_clips) are independent. This session clears only the photo flag when no
-    photo work remains and no recheck is running; it sets more_clips only when
-    unprocessed clips exist. A session that found no new work (unproductive) may
-    reflect delayed SD visibility or an ambiguous activity hint, so a bounded
-    recheck anchored to the original hint keeps the photo flag until the window
-    expires. The anchor never moves: pending_active_utc is preserved during the
-    recheck and own sessions cannot extend the deadline. Unproductive sessions set
-    reason='empty_scan' so the next hint inside the longer grace is absorbed as a
-    likely own-session echo instead of waking again.
+    (more_clips) are independent. Unproductive is judged by the SELECTED mode only:
+    the other mode's backlog is neither evidence of a productive scan nor a reason
+    to skip the recheck. This session clears only the photo flag when no photo work
+    remains and no recheck is running; it sets more_clips only when unprocessed
+    clips exist. A session that found no new photo work may reflect delayed SD
+    visibility or an ambiguous activity hint, so a bounded recheck anchored to the
+    original hint keeps the photo flag until the window expires. The anchor never
+    moves: pending_active_utc is preserved during the recheck and own sessions
+    cannot extend the deadline. Unproductive sessions set reason='empty_scan' so
+    the next hint inside the longer grace is absorbed as a likely own-session echo.
+    A post-refresh hint is applied through _apply_hint exactly like a poll hint.
     """
     key = profile.queue_key
     post_active = None
@@ -561,10 +592,6 @@ async def _complete_photo(db, profile, opened, closed, stamp, photos_left, clips
         try:
             devices = await refresh_devices()
             post_active = _activity(select_device(devices, uid=profile.uid), profile.uid)
-            if post_active is not None and post_active > closed + FUTURE_TOLERANCE_S:
-                # Implausible future hint from the refresh: same bound as the poll
-                # path; never let it poison the baseline or the recheck anchor.
-                post_active = None
         except sqlite3.Error:
             raise
         except Exception:
@@ -576,7 +603,7 @@ async def _complete_photo(db, profile, opened, closed, stamp, photos_left, clips
             'SELECT baseline_active_utc,pending_active_utc FROM ubox_intake WHERE camera_uid=?',
             (key,)).fetchone()
         anchor = pending if pending is not None else (baseline or closed)
-        unproductive = stamp is None and not photos_left and not clips_pending
+        unproductive = stamp is None and not photos_left
         recheck = unproductive and closed < anchor + MAX_RECHECK_WINDOW_S
         # Photo flag: stays set while photo work remains or a bounded recheck runs.
         if photos_left or recheck:
@@ -587,7 +614,7 @@ async def _complete_photo(db, profile, opened, closed, stamp, photos_left, clips
         more_clips = int(clips_pending > 0)
         next_due = (closed + MIN_SESSION_GAP_S if photos_left
                     else closed + RECHECK_DELAY_S if recheck else 0)
-        hint = max(post_active or 0, new_pending or 0, closed if new_pending is None else 0)
+        hint = max(new_pending or 0, closed if new_pending is None else 0)
         db.execute('''UPDATE ubox_intake SET last_session_utc=?,
                       last_scan_utc=MAX(last_scan_utc,start_utc,?),more_clips=?,
                       pending_active_utc=?,next_due=?,baseline_active_utc=?,
@@ -595,6 +622,8 @@ async def _complete_photo(db, profile, opened, closed, stamp, photos_left, clips
                       WHERE camera_uid=?''',
                    (closed, stamp or opened - 2, more_clips, new_pending, next_due,
                     max(baseline or 0, hint), 'empty_scan' if unproductive else None, key))
+    if post_active is not None:
+        _apply_hint(db, key, post_active, closed)
     observe(db, 'camera', key, healthy=True, now=closed)
 
 

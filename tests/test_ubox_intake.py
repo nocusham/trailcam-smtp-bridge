@@ -467,13 +467,30 @@ class WorkerTests(unittest.TestCase):
         self.sent.assert_called_once()
         self.assertEqual(len(self.temp_paths), 1)
 
-    def test_post_session_hint_advances_baseline_even_when_clock_is_ahead(self):
+    def test_post_session_hint_uses_poll_validation_and_flag_logic(self):
+        """Post-refresh hints go through _apply_hint exactly like poll hints.
+
+        A hint outside the post-session grace sets the mode flags (it is genuine
+        new activity, not an own-session echo); it is never folded directly into
+        the baseline, which would silently drop the activity. The same future
+        tolerance applies on both paths.
+        """
         self.worker((T, T))
         self.post = T+102
         self.worker((T+60, T+10))
-        self.assertEqual(self.rows('SELECT baseline_active_utc,pending_active_utc FROM ubox_intake'), [(T+102, None)])
+        # Productive session (clip T+10 downloaded). post_active=T+102 is outside
+        # the 30s grace, so it sets the flags like a poll hint would.
+        self.assertEqual(self.rows('SELECT baseline_active_utc,pending_active_utc,more_clips FROM ubox_intake'),
+                         [(T+60, T+102, 1)])
+        # The flagged hint wakes one bounded recheck; the clip is not duplicated.
         self.worker((T+120, T+102))
-        self.directory.assert_awaited_once()
+        self.assertEqual(self.rows('SELECT count(*) FROM downloads'), [(1,)])
+        self.assertEqual(len(self.sessions), 2)
+        # A far-future post-refresh hint is rejected on the completion path too.
+        self.post = T + 86400
+        self.worker((T+300, T+102))
+        baseline, = self.rows('SELECT baseline_active_utc FROM ubox_intake')[0]
+        self.assertLess(baseline, T + 86400)
 
     def test_failure_during_burst_preserves_drain_and_avoids_early_wake(self):
         self.clips = [T+10, T+20]

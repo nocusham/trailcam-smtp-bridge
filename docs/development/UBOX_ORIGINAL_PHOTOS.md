@@ -62,15 +62,19 @@ work — so a mode switch cannot move the window past the other mode's unprocess
 seconds. The 30 s minimum session gap (`last_session_utc`, `next_due`) remains
 camera-wide.
 
-**Legacy state compatibility (round 2 #1).** Rows written before the mode separation
-carry `pending_active_utc` with `more_clips=0` (the old shared hint). `ubox_due`
-keeps a legacy path: a pending hint newer than the baseline (`pending >
-COALESCE(baseline,0)`) wakes video mode so existing installations keep draining
-after the update. Once a video session has seen that hint, completion advances the
-baseline past it and the legacy path stops waking. Photo handoff produced by the new
-code always has `baseline >= pending`, so it never wakes video through this path.
-The upgrade and rollback paths were verified against a real schema-4 queue created
-by the base commit in a separate process.
+**Legacy state compatibility (round 2 #1, error-retry path round 3 #1).** Rows
+written before the mode separation carry `pending_active_utc` with `more_clips=0`
+(the old shared hint). `ubox_due` keeps two legacy paths. The first wakes video
+when a pending hint is newer than the baseline (`pending > COALESCE(baseline,0)`)
+so existing installations keep draining after the update. The second covers error
+retries: the old code let an own-session echo raise the baseline above the pending
+hint during the error backoff, so a failed video job with `failures>0` and a reason
+other than `empty_scan`/`local_close_uncertain` must still wake at `next_due`.
+Photo handoff and recheck states produced by the new code always have `failures=0`,
+so they never wake video through either legacy path. The upgrade and rollback paths
+were verified against a real schema-4 queue created by the base commit in a separate
+process; the old and new `ubox_due` were additionally cross-checked against the
+exact echo-raised error state in isolated processes.
 
 | Transition | Photo due (`pending_active_utc`) | Video due (`more_clips`) | Window | Isolation |
 | --- | --- | --- | --- | --- |
@@ -80,10 +84,10 @@ by the base commit in a separate process.
 | New hint (no work pending) | set = hint | set = 1 | full: `[max(start,cutoff), now+60)` | both flags set; configured mode wakes |
 | New hint while work pending | unchanged (anchor fixed) | unchanged | full window covers it | own echo cannot move the anchor |
 | Photo session, candidates remain | kept | set if unprocessed clips found | full | one original per session, oldest first |
-| Photo session, no photo work, clips pending | cleared | set = 1 | full | handoff to video mode |
+| Photo session, no photo work, clips pending | kept for bounded recheck | set = 1 | full | clip backlog neither marks the scan productive nor suppresses the recheck (round 3 #2); clip flag preserved for video |
 | Photo session, empty photo inventory | kept for bounded recheck | cleared | full | recheck anchored to hint |
 | Video session, clips remain | set if unprocessed photos found | kept = 1 | full | one clip per session |
-| Video session, no clip work, photos pending | set | cleared | full | handoff to photo mode |
+| Video session, no clip work, photos pending | set | kept for bounded recheck | full | photo backlog neither marks the scan productive nor suppresses the recheck (round 3 #2); photo flag preserved |
 | Video session, empty clip inventory | cleared | kept for bounded recheck | full | recheck anchored to hint |
 | Photo → video mid-series | preserved (video does not clear it) | video sets/clears own flag | full | open photo work survives the interlude |
 | Video → photo mid-series | photo sets/clears own flag | preserved (photo does not clear it) | full | open clip series does not wake photo |
@@ -105,17 +109,25 @@ by the base commit in a separate process.
 - While work is pending, newer hints never move an existing flag forward, so
   own-session echoes can neither move the recheck anchor nor extend the recheck
   window. A post-session refresh is best effort; a refresh failure never re-triggers
-  stored work. Refresh hints are plausibility-checked against the same
-  `FUTURE_TOLERANCE_S = 300 s` bound as poll hints, so a future timestamp from the
-  refresh path cannot poison the baseline.
+  stored work. **Post-refresh hints go through the same `_apply_hint` path as poll
+  hints** (round 3 #2): the same future tolerance (`FUTURE_TOLERANCE_S = 300 s`),
+  the same grace-period logic, and the same flag-setting behavior apply on both
+  paths. A refresh hint outside the grace sets the mode flags like a poll hint
+  would; it is never folded directly into the baseline, which would silently drop
+  genuine new activity reported only by the refresh.
 
-### Bounded recheck for ambiguous activity and delayed visibility (round 2 #3)
+### Bounded recheck for ambiguous activity and delayed visibility (round 2 #3, round 3 #2)
 
-- When a session finds **no new work** (unproductive: nothing processed, nothing
-  left, no cross-mode work pending), the hint may reflect delayed SD visibility or
-  an ambiguous activity signal. A recheck is scheduled after
+- When a session finds **no new work in the selected mode** (unproductive: nothing
+  processed and nothing left *for that mode*), the hint may reflect delayed SD
+  visibility or an ambiguous activity signal. A recheck is scheduled after
   `RECHECK_DELAY_S = 120 s`, whether the inventory is completely empty or holds only
-  already-processed rows.
+  already-processed rows or rows belonging only to the other mode.
+- **The other mode's backlog is never used as evidence of a productive scan and
+  never suppresses the recheck** (round 3 #2). Unproductiveness is judged solely by
+  the selected mode: a photo session that finds only clip rows is unproductive for
+  photo mode and gets a bounded recheck; the clip flag is still handed off for
+  video. Symmetrically for video sessions finding only photo rows.
 - The recheck window is anchored to the original hint timestamp
   (`pending_active_utc`, preserved during the recheck) and expires after
   `MAX_RECHECK_WINDOW_S = 180 s`. Own sessions never move the anchor forward, so the
@@ -152,17 +164,23 @@ by the base commit in a separate process.
   attempt fails. `close()` also clears the grant. A missing `camera_zone` consumes the
   photo grant (refused with `Reason.UNAVAILABLE`) so no clip can follow from the same
   listing.
-- **Uncertain local close (round 2 #4):** a missing remote `CLOSE_REPLY` is harmless
-  (the local socket is closed). An `OSError` from the local UDP `close()` leaves the
-  port state uncertain; `close()` then raises `CameraError(Stage.CLOSE,
-  Reason.UNAVAILABLE)` and sets `evidence.local_close_uncertain`. The worker sets a
-  **process-wide** block (`_close_uncertain`) that prevents every further relay
-  opening in the same worker run — for all cameras, not just the affected one —
-  because a new session could collide with the old binding. The documented resume
-  path is a **restart**: process exit releases all sockets, so a fresh run starts
-  from a known-clean local state. The per-camera marker `reason='local_close_uncertain'`
-  keeps the event visible in the queue, applies only the normal session gap (no
-  manual SQL change is ever needed), and is cleared by the next successful session.
+- **Uncertain local close (round 2 #4, provider-wide since round 3 #3):** a missing
+  remote `CLOSE_REPLY` is harmless (the local socket is closed). An `OSError` from
+  the local UDP `close()` leaves the port state uncertain; `close()` then raises
+  `CameraError(Stage.CLOSE, Reason.UNAVAILABLE)` and sets
+  `evidence.local_close_uncertain`. The worker sets a **process-wide** block
+  (`_close_uncertain`) that prevents every further relay opening in the same worker
+  run — for all cameras and **all providers**, not just the affected one — because
+a new session could collide with the old binding. The block is checked centrally in
+  the worker's per-camera dispatch (`trailcam_service.download`) before any relay
+  reservation, discovery, or opening, so a UBox uncertain close also stops Ucon
+  `DL04Reader.open()` and `discover_relays()` in the same run (round 3 #3). A blocked
+  retrieval consumes no retry attempt and returns no failure; verified local
+  deliveries continue. The documented resume path is a **restart**: process exit
+  releases all sockets, so a fresh run starts from a known-clean local state. The
+  per-camera marker `reason='local_close_uncertain'` keeps the event visible in the
+  queue, applies only the normal session gap (no manual SQL change is ever needed),
+  and is cleared by the next successful session.
 
 ## Strict offer and metadata validation (corrections #3 and #6)
 

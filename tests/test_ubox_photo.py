@@ -463,7 +463,7 @@ class PhotoWorkerTests(PhotoWorkerFixture):
         self.assertEqual(dict(self.rows('SELECT route_name,state FROM event_routes')), states)
         self.assertEqual(self.rows('SELECT count(*) FROM downloads'), [(1,)])
 
-    def test_empty_or_video_only_inventory_absorbs_hint_without_loop(self):
+    def test_video_only_inventory_bounded_recheck_ends_without_loop(self):
         self.config.write_text(PHOTO_CONFIG.replace(ROUTE_B, ''), encoding='utf-8')
         # A video-only device: the inventory holds a clip row, no photo candidate.
         self.rows_override = [(T + 10, 8, 4, 1)]
@@ -472,10 +472,22 @@ class PhotoWorkerTests(PhotoWorkerFixture):
         self.assertEqual(len(self.sessions), 1)
         self.assertEqual(self.rows('SELECT count(*) FROM downloads'), [(0,)])
         self.sent.assert_not_called()
-        # The hint was absorbed; unchanged activity never re-wakes (no loop).
-        self.assertEqual(self.rows('SELECT pending_active_utc FROM ubox_intake'), [(None,)])
+        # The photo session is unproductive (judged by the selected mode only);
+        # the clip backlog neither marks it productive nor suppresses the recheck.
+        # A bounded recheck anchored to the original hint keeps the photo flag.
+        self.assertEqual(self.rows('SELECT pending_active_utc,more_clips,reason FROM ubox_intake'),
+                         [(T + 10, 1, 'empty_scan')])
+        # The recheck runs inside the window, then ends: the anchor never moves.
         self.worker((T + 120, T + 10), (T + 180, T + 10))
-        self.assertEqual(len(self.sessions), 1)
+        self.assertEqual(len(self.sessions), 2)
+        self.worker((T + 300, T + 10))
+        self.assertEqual(len(self.sessions), 3)
+        self.assertEqual(self.rows('SELECT pending_active_utc FROM ubox_intake'), [(None,)])
+        # Stable end state: unchanged activity never re-wakes (no loop).
+        self.worker((T + 420, T + 10), (T + 600, T + 10), (T + 1200, T + 10))
+        self.assertEqual(len(self.sessions), 3)
+        # The clip handoff is preserved for a later video-mode switch.
+        self.assertEqual(self.rows('SELECT more_clips FROM ubox_intake'), [(1,)])
 
     def test_mode_switch_defers_then_recovers_without_duplication(self):
         self.config.write_text(PHOTO_CONFIG.replace(ROUTE_B, ''), encoding='utf-8')

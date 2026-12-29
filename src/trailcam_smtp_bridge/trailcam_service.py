@@ -255,6 +255,11 @@ async def run(args, *, monitor=None):
                 )
 
             async def download(profile, devices):
+                from trailcam_smtp_bridge.ubox_download import close_uncertain
+                if close_uncertain():
+                    print(f'Camera {profile.name}: relay opening blocked after uncertain '
+                          f'local close; process restart required.')
+                    return 0
                 now = int(time.time())
                 mode = profile.media_mode
                 if mode is None:
