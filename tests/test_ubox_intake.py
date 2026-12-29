@@ -62,14 +62,14 @@ class ActivityTests(unittest.TestCase):
         mismatch = device(T)
         mismatch['dynamic_info']['device_uid'] = 'another'
         intake.sync_ubox_activity(db, UBOX_KEY, mismatch, T)
-        self.assertEqual(db.execute('SELECT baseline_active_utc,pending_active_utc FROM ubox_intake').fetchone(),
+        self.assertEqual(db.execute('SELECT baseline_active_utc,pending_active_utc FROM sd_intake').fetchone(),
                          (None, None))
         for stamp in (T - 10, T - 10, T - 20, T + 5, T + 4):
             intake.sync_ubox_activity(db, UBOX_KEY, device(stamp), T + 10)
         init_intake(db, [UCON_KEY, UBOX_KEY], T + 20)
         self.assertEqual(db.execute('SELECT camera_uid FROM cloud_cursors').fetchall(), [(UCON_KEY,)])
         self.assertEqual(db.execute('SELECT camera_uid,start_utc,last_scan_utc,baseline_active_utc,'
-                                    'pending_active_utc FROM ubox_intake').fetchall(),
+                                    'pending_active_utc FROM sd_intake').fetchall(),
                          [(UBOX_KEY, T, T, T - 10, T + 5)])
 
     def test_bounded_order_longest_ties_and_all_four_deduplication_sources(self):
@@ -111,7 +111,7 @@ class ActivityTests(unittest.TestCase):
         route, = self.profile.selected()
         other = replace(route, route_name='other', recipient='other@example.invalid')
         with self.db:
-            self.db.execute('UPDATE ubox_intake SET pending_active_utc=?', (T+1,))
+            self.db.execute('UPDATE sd_intake SET pending_active_utc=?', (T+1,))
             route_state.create_event(self.db, UBOX_KEY, 'held', T, '{}', [(route.route_name, route.recipient)])
             route_state.change_state(self.db, UBOX_KEY, 'held', route.route_name, 'open', 'uncertain')
         self.assertFalse(intake.ubox_due(self.db, UBOX_KEY, T+2, routes=[route]))
@@ -150,7 +150,7 @@ class EvidenceWorkerTests(unittest.IsolatedAsyncioTestCase):
             with closing(open_queue(queue)) as db:
                 init_intake(db, [UCON_KEY, UBOX_KEY], T - 60)
                 with db:
-                    db.execute('UPDATE ubox_intake SET pending_active_utc=? WHERE camera_uid=?',
+                    db.execute('UPDATE sd_intake SET pending_active_utc=? WHERE camera_uid=?',
                                (T + 10, UBOX_KEY))
                 with (
                     patch('time.time', return_value=T + 120),
@@ -297,7 +297,7 @@ class WorkerTests(unittest.TestCase):
         self.worker((T+40, T-60), (T+50, T+10))
         self.assertEqual((len(self.sessions), len(self.temp_paths), self.sent.call_count), (1, 1, 1))
         self.assertEqual(self.refresh.await_count, 4)
-        self.assertEqual(self.rows('SELECT baseline_active_utc,pending_active_utc,last_session_utc FROM ubox_intake'),
+        self.assertEqual(self.rows('SELECT baseline_active_utc,pending_active_utc,last_session_utc FROM sd_intake'),
                          [(T+50, None, T+50)])
         msg = self.sent.call_args.args[0]
         self.assertEqual(msg['X-Trailcam-Source-Kind'], 'video-derived')
@@ -344,11 +344,11 @@ class WorkerTests(unittest.TestCase):
     def test_burst_drains_by_epoch_and_only_refreshes_after_last_clip(self):
         self.clips = [T+11, T+10]
         self.worker((T, T-60), (T+30, T+20), (T+59, T+20))
-        self.assertEqual(self.rows('SELECT more_clips,next_due,last_scan_utc FROM ubox_intake'), [(1, T+60, T+10)])
+        self.assertEqual(self.rows('SELECT more_items,next_due,last_scan_utc FROM sd_intake'), [(1, T+60, T+10)])
         self.assertEqual(self.rows('SELECT sd_time FROM downloads'), [(T+10,)])
         self.assertEqual(self.refresh.await_count, 2)
         self.worker((T+60, T+20))
-        self.assertEqual(self.rows('SELECT more_clips,next_due,last_scan_utc,pending_active_utc FROM ubox_intake'),
+        self.assertEqual(self.rows('SELECT more_items,next_due,last_scan_utc,pending_active_utc FROM sd_intake'),
                          [(0, 0, T+11, None)])
         self.assertEqual((len(self.sessions), self.sent.call_count, self.refresh.await_count), (2, 2, 3))
 
@@ -359,7 +359,7 @@ class WorkerTests(unittest.TestCase):
         self.worker((T+60, T+30))
         self.worker((T+120, T+60))
         self.assertEqual(len(self.sessions), 1)
-        self.assertEqual(self.rows('SELECT last_scan_utc,baseline_active_utc FROM ubox_intake'), [(T+58, T+60)])
+        self.assertEqual(self.rows('SELECT last_scan_utc,baseline_active_utc FROM sd_intake'), [(T+58, T+60)])
         self.sent.assert_not_called()
 
     def test_ucon_block_and_failed_post_refresh_leave_ubox_delivery_intact(self):
@@ -368,7 +368,7 @@ class WorkerTests(unittest.TestCase):
         self.fail_refresh = True
         self.worker((T+60, T+10), expected=1)
         self.assertEqual(self.rows('SELECT state FROM events'), [('sent',)])
-        self.assertEqual(self.rows('SELECT failures,pending_active_utc FROM ubox_intake'), [(0, None)])
+        self.assertEqual(self.rows('SELECT failures,pending_active_utc FROM sd_intake'), [(0, None)])
         self.native.assert_not_awaited()
         self.sent.assert_called_once()
 
@@ -387,7 +387,7 @@ class WorkerTests(unittest.TestCase):
     def test_timeout_backoff_alert_and_recovery(self):
         self.directory.side_effect = CameraError(Stage.OPEN, Reason.TIMEOUT)
         self.worker((T, T), (T+60, T+10), expected=1)
-        self.assertEqual(self.rows('SELECT failures,pending_active_utc,reason,next_due FROM ubox_intake'),
+        self.assertEqual(self.rows('SELECT failures,pending_active_utc,reason,next_due FROM sd_intake'),
                          [(1, T+10, 'relay_timeout', T+60+RetryPolicy().delay(1))])
         self.worker((T+90, T+10))
         self.directory.assert_awaited_once()
@@ -399,7 +399,7 @@ class WorkerTests(unittest.TestCase):
         self.directory.side_effect = None
         self.worker((T+60+DAY+RetryPolicy().delay(2), T+10))
         self.assertFalse(self.rows("SELECT scope FROM health_incidents WHERE category='camera'"))
-        self.assertEqual(self.rows('SELECT failures,pending_active_utc,reason,next_due FROM ubox_intake'),
+        self.assertEqual(self.rows('SELECT failures,pending_active_utc,reason,next_due FROM sd_intake'),
                          [(0, None, None, 0)])
         self.sent.assert_called_once()
 
@@ -424,7 +424,7 @@ class WorkerTests(unittest.TestCase):
         self.native.assert_awaited_once()
         self.sent.assert_called_once()
         self.assertEqual(self.rows("SELECT state FROM events WHERE itemid='already'"), [('sent',)])
-        self.assertEqual(self.rows('SELECT failures,pending_active_utc,reason FROM ubox_intake'),
+        self.assertEqual(self.rows('SELECT failures,pending_active_utc,reason FROM sd_intake'),
                          [(1, T+10, 'video_decode')])
         self.assertFalse(self.rows("SELECT state FROM events WHERE camera_uid LIKE 'ubox:%'"))
         self.assertEqual(len(self.temp_paths), 1)
@@ -438,7 +438,7 @@ class WorkerTests(unittest.TestCase):
         self.worker((T, T), (T+60, T+10), expected=1)
         self.assertEqual(self.rows('SELECT state FROM events'), [('uncertain',)])
         self.worker((T+95, T+95), expected=1)
-        self.assertEqual(self.rows('SELECT pending_active_utc FROM ubox_intake'), [(T+95,)])
+        self.assertEqual(self.rows('SELECT pending_active_utc FROM sd_intake'), [(T+95,)])
         self.assertEqual(len(self.sessions), 1)
         self.sent.assert_called_once()
         (mid,), = self.rows('SELECT message_id FROM deliveries')
@@ -465,7 +465,7 @@ class WorkerTests(unittest.TestCase):
         self.worker((T, T))
         self.post = T+102
         self.worker((T+60, T+10))
-        self.assertEqual(self.rows('SELECT baseline_active_utc,pending_active_utc FROM ubox_intake'), [(T+102, None)])
+        self.assertEqual(self.rows('SELECT baseline_active_utc,pending_active_utc FROM sd_intake'), [(T+102, None)])
         self.worker((T+120, T+102))
         self.directory.assert_awaited_once()
 
@@ -474,11 +474,11 @@ class WorkerTests(unittest.TestCase):
         self.worker((T, T), (T+60, T+10))
         self.render_error = True
         self.worker((T+90, T+10), expected=1)
-        self.assertEqual(self.rows('SELECT more_clips,last_scan_utc,pending_active_utc FROM ubox_intake'),
+        self.assertEqual(self.rows('SELECT more_items,last_scan_utc,pending_active_utc FROM sd_intake'),
                          [(1, T+10, T+10)])
         self.worker((T+120, T+120))
         self.assertEqual(len(self.sessions), 2)
         self.render_error = False
         self.worker((T+90+RetryPolicy().delay(1), T+120))
-        self.assertEqual(self.rows('SELECT more_clips,failures,last_scan_utc FROM ubox_intake'), [(0, 0, T+20)])
+        self.assertEqual(self.rows('SELECT more_items,failures,last_scan_utc FROM sd_intake'), [(0, 0, T+20)])
         self.assertEqual(self.sent.call_count, 2)

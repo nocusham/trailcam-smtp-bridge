@@ -46,20 +46,20 @@ def sync_ubox_activity(db, key, device, now):
         return
     with db:
         db.execute('BEGIN IMMEDIATE')
-        baseline, last = db.execute('SELECT baseline_active_utc,last_session_utc FROM ubox_intake '
+        baseline, last = db.execute('SELECT baseline_active_utc,last_session_utc FROM sd_intake '
                                     'WHERE camera_uid=?', (key,)).fetchone()
         if baseline is not None and stamp <= baseline:
             return
         if baseline is None or (last is not None and stamp <= last + SELF_ACTIVITY_GRACE_S):
-            db.execute('UPDATE ubox_intake SET baseline_active_utc=? WHERE camera_uid=?', (stamp, key))
+            db.execute('UPDATE sd_intake SET baseline_active_utc=? WHERE camera_uid=?', (stamp, key))
         else:
-            db.execute('UPDATE ubox_intake SET pending_active_utc=MAX(COALESCE(pending_active_utc,0),?) '
+            db.execute('UPDATE sd_intake SET pending_active_utc=MAX(COALESCE(pending_active_utc,0),?) '
                        'WHERE camera_uid=?', (stamp, key))
 
 
 def ubox_due(db, key, now, *, routes=None):
-    if not db.execute('''SELECT 1 FROM ubox_intake WHERE camera_uid=?
-            AND (pending_active_utc IS NOT NULL OR more_clips=1) AND next_due<=?
+    if not db.execute('''SELECT 1 FROM sd_intake WHERE camera_uid=?
+            AND (pending_active_utc IS NOT NULL OR more_items=1) AND next_due<=?
             AND (last_session_utc IS NULL OR last_session_utc<=?)''',
                       (key, now, now - MIN_SESSION_GAP_S)).fetchone():
         return False
@@ -88,7 +88,7 @@ def select_unprocessed_clips(db, key, records, *, start_utc, now, automatic_days
 
 async def _read_one(db, profile, device, now, automatic_days, *, evidence=None):
     key = profile.queue_key
-    start, last = db.execute('SELECT start_utc,last_scan_utc FROM ubox_intake WHERE camera_uid=?',
+    start, last = db.execute('SELECT start_utc,last_scan_utc FROM sd_intake WHERE camera_uid=?',
                              (key,)).fetchone()
     begin = max(start, last - UBOX_OVERLAP_S, capture_cutoff(now, automatic_days))
     uid, password, _ = relay_credentials(device)
@@ -117,7 +117,7 @@ async def _read_one(db, profile, device, now, automatic_days, *, evidence=None):
             # Even a failed session may produce a delayed cloud activity echo.
             closed = int(time.time())
             with db:
-                db.execute('UPDATE ubox_intake SET last_session_utc=? WHERE camera_uid=?', (closed, key))
+                db.execute('UPDATE sd_intake SET last_session_utc=? WHERE camera_uid=?', (closed, key))
             if evidence is not None:
                 evidence.observe_mode(
                     profile, device, reader.capture_mode, source='ubox_access_reply',
@@ -171,11 +171,11 @@ def _failure(db, key, now, reason, policy, settings):
         raise ValueError('Invalid UBox retry reason')
     with db:
         db.execute('BEGIN IMMEDIATE')
-        failures, first = db.execute('SELECT failures,first_failure FROM ubox_intake WHERE camera_uid=?',
+        failures, first = db.execute('SELECT failures,first_failure FROM sd_intake WHERE camera_uid=?',
                                      (key,)).fetchone()
         first = first if first is not None else now
         failures += 1
-        db.execute('''UPDATE ubox_intake SET failures=?,first_failure=?,last_failure=?,next_due=?,reason=?
+        db.execute('''UPDATE sd_intake SET failures=?,first_failure=?,last_failure=?,next_due=?,reason=?
                       WHERE camera_uid=?''', (failures, first, now, now + policy.delay(failures), reason, key))
         if failures >= 2 and now - first >= settings.threshold('camera'):
             record_camera_incident(db, key, first, now, failures)
@@ -195,13 +195,13 @@ async def _complete(db, profile, opened, closed, stamp, remaining, refresh_devic
             print(f'Camera {profile.name}: post-session activity refresh unavailable.')
     with db:
         db.execute('BEGIN IMMEDIATE')
-        db.execute('''UPDATE ubox_intake SET last_session_utc=?,
-                      last_scan_utc=MAX(last_scan_utc,start_utc,?),more_clips=?,next_due=?,
+        db.execute('''UPDATE sd_intake SET last_session_utc=?,
+                      last_scan_utc=MAX(last_scan_utc,start_utc,?),more_items=?,next_due=?,
                       failures=0,first_failure=NULL,last_failure=NULL,reason=NULL WHERE camera_uid=?''',
                    (closed, stamp or opened - 2, int(remaining > 0),
                     closed + MIN_SESSION_GAP_S if remaining else 0, key))
         if not remaining:
-            db.execute('''UPDATE ubox_intake SET baseline_active_utc=MAX(COALESCE(baseline_active_utc,0),
+            db.execute('''UPDATE sd_intake SET baseline_active_utc=MAX(COALESCE(baseline_active_utc,0),
                           COALESCE(pending_active_utc,0),?,?),pending_active_utc=NULL WHERE camera_uid=?''',
                        (post_active or 0, closed, key))
     observe(db, 'camera', key, healthy=True, now=closed)
@@ -218,7 +218,7 @@ async def download_ubox_one(db, args, profile, devices, policy, settings, *, aut
         return 0
     # Reserve the gap before network I/O, including across worker interruption.
     with db:
-        db.execute('UPDATE ubox_intake SET next_due=? WHERE camera_uid=?', (now + MIN_SESSION_GAP_S, key))
+        db.execute('UPDATE sd_intake SET next_due=? WHERE camera_uid=?', (now + MIN_SESSION_GAP_S, key))
     try:
         device = select_evidence_device(profile, devices)
         clip, remaining, closed = await _read_one(

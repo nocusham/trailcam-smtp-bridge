@@ -49,8 +49,8 @@ def init_intake(db, camera_keys, now):
         db.execute(DDL['cloud_cursors'])
         db.executemany('INSERT OR IGNORE INTO cloud_cursors VALUES (?,?,?)',
                        [(key, now, now) for key in ucon_keys])
-        db.execute(DDL['ubox_intake'])
-        db.executemany('INSERT OR IGNORE INTO ubox_intake (camera_uid,start_utc,last_scan_utc) VALUES (?,?,?)',
+        db.execute(DDL['sd_intake'])
+        db.executemany('INSERT OR IGNORE INTO sd_intake (camera_uid,start_utc,last_scan_utc) VALUES (?,?,?)',
                        [(key, now, now) for key, prov in parsed if prov == 'ubox'])
 
 

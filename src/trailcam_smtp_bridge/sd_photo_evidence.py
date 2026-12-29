@@ -1,4 +1,4 @@
-"""Read-only schema-4 evidence checks for conservative SD photo candidates."""
+"""Read-only schema-5 evidence checks for conservative SD photo candidates."""
 import json
 import re
 import sqlite3
@@ -8,11 +8,12 @@ from enum import StrEnum
 
 from .camera.contracts import Recording
 from .cloud_providers import camera_key, split_camera_key
+from .queue_schema import SCHEMA_VERSION
 from .sd_photo_selection import MAX_SD_TIME, _is_photo_candidate
 
 MAX_CLOUD_TIME = 4102444800
 CLOUD_TOLERANCE = 2
-UBOX_SD_ID = re.compile(r'ubox-sd-(0|[1-9][0-9]*)', re.ASCII)
+UBOX_SD_ID = re.compile(r'ubox-(?:sd|photo)-(0|[1-9][0-9]*)', re.ASCII)
 
 
 class EvidenceStatus(StrEnum):
@@ -241,7 +242,7 @@ def assess_photo_candidates(db: sqlite3.Connection, key: str,
         seconds.append(candidate.start_time)
     if len(set(seconds)) != len(seconds):
         raise ValueError('Duplicate SD photo candidate second')
-    if (db.execute('PRAGMA user_version').fetchone() != (4,)
+    if (db.execute('PRAGMA user_version').fetchone() != (SCHEMA_VERSION,)
             or db.execute('PRAGMA application_id').fetchone() != (0,)):
         raise ValueError('Unsupported queue schema')
 
