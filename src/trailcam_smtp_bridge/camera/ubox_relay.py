@@ -1,5 +1,4 @@
 """One read-only UBox binding, one SD inventory and at most one clip or original."""
-import hashlib
 import secrets
 import struct
 from dataclasses import dataclass
@@ -12,12 +11,19 @@ from ..h4_compat import matches_requested_conv
 from ..video_jpeg import MAX_CLIP_BYTES
 from . import _p4p as wire
 from . import dl04, dl04_original, dl04_sd, p4p_relay
-from .contracts import NETWORK_WAKE_EVENT, CameraError, Original, Reason, Recording, SDPage, Stage
+from .contracts import CameraError, Original, Reason, Recording, SDPage, Stage
 from .dl04_relay import CaptureMode, _frames, parse_capture_mode
+from .sd_clip import (
+    ClipOffer,
+    ClipTransfer,
+    VerifiedClip,
+    clip_data_request,
+    clip_metadata_request,
+    parse_clip_offer,
+    unique_videos,
+)
 
 UBOX_WAKE_ROUNDS = 30
-_BLOCK = 1200
-_VIDEO = 1
 
 
 @dataclass
@@ -32,23 +38,6 @@ class UBoxSessionEvidence(p4p_relay.WakeEvidence):
     duplicates: int = 0
     close_reply: bool = False
     local_closed: bool = False
-
-
-@dataclass(frozen=True, repr=False)
-class ClipOffer:
-    size: int
-    digest: bytes
-    filename: str
-
-
-@dataclass(frozen=True, repr=False)
-class VerifiedClip:
-    recording: Recording
-    filename: str
-    data: bytes
-    md5_hex: str
-    sha256_hex: str
-    brand: str
 
 
 def ubox_request_packet(uid: bytes, password: bytes, conv: bytes, local: tuple[str, int], *,
@@ -68,75 +57,6 @@ def ubox_request_packet(uid: bytes, password: bytes, conv: bytes, local: tuple[s
     body[92:96] = b'\x09\x00\x00\x01'
     struct.pack_into('<I', body, 100, session_seconds)
     return wire.encode(0x00241205, bytes(body))
-
-
-def parse_clip_offer(body: bytes) -> ClipOffer:
-    if len(body) < 28 or not 1 <= body[6] <= len(body) - 28 or body[7] != 0:
-        raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
-    size = int.from_bytes(body[8:12], 'little')
-    digest = body[12:28]
-    name = body[28:28 + body[6]]
-    if (not 0 < size <= MAX_CLIP_BYTES or not any(digest) or not name.strip(b' .')
-            or any(c < 32 or c > 126 for c in name) or any(t in name for t in (b'/', b'\\', b'..', b':'))):
-        raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
-    return ClipOffer(size, digest, name.decode('ascii'))
-
-
-def unique_videos(records, begin, end):
-    """Select one full wire identity per SD second, longest first on collisions."""
-    by_time = {}
-    for row in records:
-        if (row.valid() and 0 < row.length < 65535
-                and row.event_type != NETWORK_WAKE_EVENT
-                and begin <= row.start_time < end
-                and (row.start_time not in by_time or row.key > by_time[row.start_time].key)):
-            by_time[row.start_time] = row
-    return tuple(by_time[t] for t in sorted(by_time))
-
-
-class ClipTransfer:
-    """The camera may repeat or reorder full blocks and pad the final block."""
-
-    def __init__(self, recording: Recording, offer: ClipOffer):
-        self.recording = recording
-        self.offer = offer
-        self.count = (offer.size + _BLOCK - 1) // _BLOCK
-        self.blocks = {}
-        self.duplicates = 0
-
-    @property
-    def complete(self) -> bool:
-        return len(self.blocks) == self.count
-
-    def add(self, body: bytes) -> None:
-        if len(body) < 24:
-            raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
-        stamp, = struct.unpack_from('<I', body, 4)
-        if stamp != self.recording.start_time or body[10] != _VIDEO:
-            raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
-        offset, size = struct.unpack_from('<II', body, 16)
-        if (offset >= self.offer.size or offset % _BLOCK or size != min(_BLOCK, self.offer.size - offset)
-                or len(body) - 24 not in (size, _BLOCK)):
-            raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
-        chunk = body[24:24 + size]
-        if offset in self.blocks:
-            if self.blocks[offset] != chunk:
-                raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
-            self.duplicates += 1
-        else:
-            self.blocks[offset] = chunk
-
-    def finish(self) -> VerifiedClip:
-        if not self.complete:
-            raise CameraError(Stage.DOWNLOAD, Reason.INCOMPLETE)
-        data = b''.join(self.blocks[offset] for offset in range(0, self.offer.size, _BLOCK))
-        if hashlib.md5(data, usedforsecurity=False).digest() != self.offer.digest:
-            raise CameraError(Stage.DOWNLOAD, Reason.CHECKSUM)
-        if (len(data) < 16 or data[4:8] != b'ftyp'
-                or not 16 <= int.from_bytes(data[:4], 'big') <= len(data)):
-            raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
-        return VerifiedClip(self.recording, self.offer.filename, data, self.offer.digest.hex(),
-                            hashlib.sha256(data).hexdigest(), data[8:12].decode('ascii', errors='replace'))
 
 
 class UBoxReader:
@@ -326,7 +246,7 @@ class UBoxReader:
 
     def _offer(self, row):
         self.evidence.phase = 'metadata'
-        self._batch(struct.pack('<4I5xB2xIHBB', 3, 0, 16, 0x0104, _VIDEO, *row.key))
+        self._batch(clip_metadata_request(row))
         deadline = monotonic() + 15
         while monotonic() < deadline:
             offers = [parse_clip_offer(body) for k, code, _, body in self._poll(deadline)
@@ -354,9 +274,7 @@ class UBoxReader:
             raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
         offer = self._offer(recording)
         transfer = ClipTransfer(recording, offer)
-        request = struct.pack('<4I4xIBB1202xIII', 3, 0, 1224, 0x0106, recording.start_time,
-                              0, _VIDEO, transfer.count, 0, offer.size)
-        self._receive_blocks(request, transfer, offer)
+        self._receive_blocks(clip_data_request(recording, transfer), transfer, offer)
         self.evidence.blocks = len(transfer.blocks)
         self.evidence.duplicates = transfer.duplicates
         result = transfer.finish()

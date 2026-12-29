@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Ucon SD video to JPEG ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
+
+- Explicit Ucon `video_jpeg` profiles now use passive `latest_active_utc` activity and the provider-neutral schema-5 `sd_intake` table. A bounded DL04 P4P/KCP session verifies one SD MP4 clip through the shared `sd_clip` protocol before logout; the existing FFmpeg pipeline can deliver the derived JPEG in the same cycle without a cloud photo cursor. Mixed Ucon accounts keep photo event polling separate, and omitting `media_mode` preserves the legacy Ucon photo and UBox clip workflows. Offline KCP, worker, FFmpeg and SMTP tests pass; live hardware acceptance remains pending. UBox SD original mail text now says `Event: Photo` / `Ereignis: Foto` instead of the numeric type.
+
 ### UBox SD originals ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 
 - Start with a [fresh schema-5 queue](docs/en/OPERATIONS.md#sqlite-schema-5). UBox `photo` and `video_jpeg` share `sd_intake` and deduplicate by SD second. Original photos have offline coverage only. Omitting `media_mode` preserves the clip workflow.

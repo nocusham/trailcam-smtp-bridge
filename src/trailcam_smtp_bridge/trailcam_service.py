@@ -144,6 +144,9 @@ async def run(args, *, monitor=None):
     cleanup_enabled = retention.enabled and (args.send or args.cleanup)
     active_providers = tuple(prov for prov in PROVIDERS if any(p.provider == prov for p in download_profiles))
     by_provider = {prov: [p for p in download_profiles if p.provider == prov] for prov in active_providers}
+    sd_keys = [p.queue_key for p in download_profiles
+               if p.provider == 'ubox' or p.media_mode == 'video_jpeg']
+    sd_key_set = set(sd_keys)
     with batch_lock(args.queue_db, create=True), ExitStack() as stack:
         require_startable(args.config, args.queue_db)
         db = stack.enter_context(closing(open_queue(args.queue_db)))
@@ -151,7 +154,11 @@ async def run(args, *, monitor=None):
         check_bindings(db, configured)
         warn_paused(db, configured, retention.automatic_days, int(time.time()))
         routes = {p.queue_key: p.selected() for p in profiles}
-        init_intake(db, [p.queue_key for p in download_profiles], int(time.time()))
+        intake_keys = [p.queue_key for p in download_profiles]
+        if any(p.provider == 'ucon' and p.media_mode == 'video_jpeg' for p in download_profiles):
+            init_intake(db, intake_keys, int(time.time()), sd_keys=sd_keys)
+        else:
+            init_intake(db, intake_keys, int(time.time()))
         init_telemetry(db)
         init_retry(db)
         for prov in dict.fromkeys(args.resume_login or ()):
@@ -172,12 +179,12 @@ async def run(args, *, monitor=None):
                         continue
                     observations[p.queue_key] = camera_observation(device, now)
                     photo = None
-                    if prov == 'ucon':
-                        photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
-                                            "AND json_extract(metadata_json,'$.type')=1", (p.queue_key, now)).fetchone()
-                    else:
+                    if p.queue_key in sd_key_set:
                         from trailcam_smtp_bridge.ubox_download import sync_sd_activity
                         sync_sd_activity(db, p.queue_key, device, now)
+                    elif prov == 'ucon':
+                        photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
+                                            "AND json_extract(metadata_json,'$.type')=1", (p.queue_key, now)).fetchone()
                     status = record_snapshot(db, p.queue_key, device, now, enabled=p.inactivity_warning,
                                              days=p.inactivity_days, photo_utc=photo,
                                              coverage_end=now if p.queue_key in covered else None)
@@ -252,6 +259,8 @@ async def run(args, *, monitor=None):
                     api_error=ApiError, interval=args.interval,
                     refresh_devices=refresh, on_devices=make_on_devices(prov),
                     automatic_days=retention.automatic_days,
+                    sd_uids=([p.queue_key for p in by_provider[prov] if p.queue_key in sd_key_set]
+                             if prov == 'ucon' else None),
                 )
 
             async def download(profile, devices):
@@ -281,6 +290,11 @@ async def run(args, *, monitor=None):
                     from trailcam_smtp_bridge.ubox_download import download_ubox_one, download_ubox_photo_one
                     read_one = download_ubox_photo_one if mode == 'photo' else download_ubox_one
                     return await read_one(
+                        db, args, profile, devices, policy, settings, automatic_days=retention.automatic_days,
+                        refresh_devices=intakes[profile.provider].refresh_now, evidence=evidence)
+                if profile.provider == 'ucon' and mode == 'video_jpeg':
+                    from trailcam_smtp_bridge.ubox_download import download_ucon_video_one
+                    return await download_ucon_video_one(
                         db, args, profile, devices, policy, settings, automatic_days=retention.automatic_days,
                         refresh_devices=intakes[profile.provider].refresh_now, evidence=evidence)
                 if mode == 'photo':

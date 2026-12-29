@@ -31,6 +31,9 @@ _PATH_DETAILS = {
     ('ucon', MEDIA_MODE_PHOTO): (
         'ucon_cloud_photo', 'native_original', 'cloud_cursors+events', 'ucon_session',
     ),
+    ('ucon', MEDIA_MODE_VIDEO_JPEG): (
+        'ucon_passive_activity', 'ucon_sd_clip', 'sd_intake', 'ucon_session_refresh',
+    ),
     ('ubox', MEDIA_MODE_VIDEO_JPEG): (
         'ubox_passive_activity', 'ubox_sd_clip', 'sd_intake', 'ubox_session_refresh',
     ),
@@ -104,19 +107,21 @@ def assess_download_path(db, profile, mode, intake):
         session_ref, _ = intake.session
         if getattr(session_ref, 'provider', path.provider) != path.provider:
             reason = 'provider_session_mismatch'
-    if reason is None and path.provider == 'ucon':
+    if reason is None and path.queue == 'cloud_cursors+events':
         if not callable(intake.query) or not callable(intake.store):
             reason = 'event_source_unavailable'
         elif not db.execute('SELECT 1 FROM cloud_cursors WHERE camera_uid=?',
                             (profile.queue_key,)).fetchone():
             reason = 'cloud_cursor_unavailable'
-    if reason is None and path.provider == 'ubox':
-        if intake.query is not None or intake.store is not None:
+    if reason is None and path.queue == 'sd_intake':
+        if path.provider == 'ubox' and (intake.query is not None or intake.store is not None):
             reason = 'event_source_mismatch'
         elif not callable(intake.refresh_devices):
             reason = 'refresh_unavailable'
         elif not db.execute('SELECT 1 FROM sd_intake WHERE camera_uid=?',
                             (profile.queue_key,)).fetchone():
+            reason = 'sd_intake_unavailable'
+        elif path.provider == 'ucon' and profile.queue_key not in getattr(intake, 'sd_uids', ()):
             reason = 'sd_intake_unavailable'
     return replace(path, available=reason is None, reason=reason) if reason else path
 

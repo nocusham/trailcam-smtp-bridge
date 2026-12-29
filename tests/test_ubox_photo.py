@@ -55,9 +55,12 @@ class UBoxPhotoTests(UBoxWorkerFixture):
             msg = call.args[0]
             self.assertIsNone(msg['X-Trailcam-Source-Kind'])
             attachment, = msg.iter_attachments()
+            body = msg.get_body().get_content()
+            self.assertIn('Ereignis: Foto', body)
+            self.assertIn('Auslöser: Code 5', body)
             if msg['To'] == 'labelled@example.invalid':
                 self.assertNotEqual(attachment.get_payload(decode=True), HD)
-                self.assertIn('ubox_shared | 5 | BAT 82% | SIG 5', msg.get_body().get_content())
+                self.assertIn('ubox_shared | 5 | BAT 82% | SIG 5', body)
             else:
                 self.assertEqual(attachment.get_payload(decode=True), HD)
         self.assertEqual(self.rows('SELECT state FROM events'), [('sent',)])
@@ -73,6 +76,10 @@ class UBoxPhotoTests(UBoxWorkerFixture):
         self.assertEqual(len(self.sessions), 2)
         self.assertEqual(self.rows('SELECT et_utc,state FROM events ORDER BY et_utc'), [(T+10, 'sent'), (T+11, 'sent')])
         self.assertEqual(self.sent.call_count, 4)
+        for call in self.sent.call_args_list:
+            self.assertIn('Ereignis: Foto', call.args[0].get_body().get_content())
+        self.assertTrue(any('Auslöser: PIR' in call.args[0].get_body().get_content()
+                            for call in self.sent.call_args_list))
         self.assertTrue(any('ubox_shared | PIR |' in call.args[0].get_body().get_content()
                             for call in self.sent.call_args_list))
 

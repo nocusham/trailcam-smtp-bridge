@@ -42,7 +42,7 @@ The selected language does not change the IANA zone, daylight-saving transitions
 Set `enabled = true` in `[alerts]` and start the worker with `--send-alerts`. Configure an independent `[alerts.smtp]` account with `host`, `port`, `from`, `to` and, for authentication, `username` and `password_env`. Only certificate-verified `security = "starttls"` (587) or `"tls"` (implicit SSL/TLS, 465) is allowed. The parser rejects `allow_insecure_auth` in `[alerts.smtp]`, even when set to `false`. Alert subjects begin with `Wildkamera: ...` in German and `Trail camera: ...` in English. The manual test uses `Wildkamera: Test der Fehlerbenachrichtigung` or `Trail camera: Health alert test`; failure, repeat and recovery subjects and body labels follow the same global language.
 
 - Provider login and API failures default to `login_minutes = 15` and `api_minutes = 30`. A confirmed login rejection persists even without more attempts.
-- Repeated camera download or decode failures must span `camera_hours = 24`. A successful UBox scan, even an empty one, clears the failure. Idle polling alone cannot confirm recovery.
+- Repeated camera download or decode failures must span `camera_hours = 24`. A successful UBox or passive Ucon video scan, even an empty one, clears the failure. Idle polling alone cannot confirm recovery.
 - Set `inactivity_warning = true` in a camera profile to warn after `inactivity_days = 7` (1–365). A fresh cloud activity reading is required. Inactivity alone cannot establish that the camera is offline.
 - `repeat_hours = 24` spaces reminders. `retry_minutes = 60` applies to known submission failures. `recovery = true` permits a recovery notice for an announced incident. An uncertain recovery notice is never repeated.
 
@@ -52,7 +52,7 @@ To validate the alert settings locally, run `"$INSTALL/.venv/bin/python" -m trai
 
 | Section | Defaults and effect |
 | --- | --- |
-| `[download_retry]` | `initial_minutes = 5`, `max_minutes = 360`. Delays double up to the cap. UBox starts at twice the initial interval. |
+| `[download_retry]` | `initial_minutes = 5`, `max_minutes = 360`. Delays double up to the cap. Passive SD downloads start at twice the initial interval. |
 | `[smtp_pacing]` | `interval_seconds = 30` between SMTP attempts across the queue, including alerts. This survives restarts and is independent of `--interval`. |
 | `[logging]` | `max_mib = 5`, `backups = 5`, `retention_days = 30` for the optional private `--log-file`. The unit defaults to journald. `--log-level DEBUG` requires a file. |
 
@@ -106,7 +106,7 @@ Configuration syntax and executable transport are separate:
 
 | Provider | `media_mode = "photo"` | `media_mode = "video_jpeg"` |
 | --- | --- | --- |
-| `ucon` | Cloud photo event, unique SD match and native original | Unavailable |
+| `ucon` | Cloud photo event, unique SD match and native original | Passive activity, verified SD clip converted to JPEG after logout (offline tests only) |
 | `ubox` | Verified type-3 SD original (offline tests only) | Verified SD clip converted to JPEG after logout |
 
 For an enabled profile with an unimplemented path, the worker reports `reason=path_not_implemented` before that camera's intake, cursor or relay access. It does not create undeliverable jobs or advance that camera's cursor. Other profiles continue, and already verified local media can still be delivered. The run reports a failure. Disabled profiles may retain either valid wish. The offline configuration check rejects an enabled profile whose explicit wish has no executable path.
@@ -133,7 +133,7 @@ The following synthetic example shows two cameras in the same Ucon account; it i
 | Camera | Photo capability | Video capability | Current mode | Requested processing | Executable bridge path |
 | --- | --- | --- | --- | --- | --- |
 | A | `confirmed` | `unknown` | `video` | `photo` | Available: Ucon native original |
-| B | `unknown` | `confirmed` | `photo` | `video_jpeg` | Missing: reports `path_not_implemented` |
+| B | `unknown` | `confirmed` | `photo` | `video_jpeg` | Available: Ucon SD clip to JPEG (offline tests only) |
 
 `provider` still determines account, portal, session, telemetry and camera identity. `media_mode` adds no component to queue, route, recipient or event keys, so stored identities remain unchanged. `[cameras.video_jpeg]` contains render parameters only and never selects a mode. `[cameras.download].reader`, the SMTP route field `mode`, `mail_language`, time rules and footers remain independent. Manual `video-jpeg`, `history` and local tools keep their previous function; automatic processing is not an additional filter for manual inputs or existing deliveries.
 
@@ -144,6 +144,12 @@ The bridge never changes camera settings or wakes a camera to detect a mode. Dur
 Set the DEATTI DL04 to photo mode. The native reader checks capture mode read-only during a session and warns on `capture_mode=video`. Ambiguous SD matches stop the read. A photo candidate is an SD still (`length == 65535`) with any trigger code except network wake (code 3); the source status byte and a high source bit no longer exclude it. An offered original may use any safe ASCII JPEG filename. A name that starts with a valid `YYYYMMDD_HHMMSS` prefix is still compared with the camera's local second when that local time is unambiguous (no DST fold). See [delivery timing](OPERATIONS.md#dl04-downloads).
 
 The worker reads at most one original or clip per camera per cycle. For `history --download`, `--batch-limit` overrides `[cameras.download]` `batch_limit`, then the global `[download]` `batch_limit` (default 3, range 1–100). A selection over the remote limit stops before waking the camera.
+
+### Ucon video clips
+
+Set `media_mode = "video_jpeg"` to use passive `latest_active_utc` activity and the shared `sd_intake` state. A due camera opens one bounded Ucon P4P/KCP session, downloads and verifies one SD MP4 clip, logs out, and only then enters the existing FFmpeg video-to-JPEG pipeline. The derived JPEG can be delivered in the same cycle without waiting for a Ucon cloud photo cursor. This path has passed offline tests only; live hardware acceptance is still pending.
+
+A Ucon account can combine an explicit `photo` camera with a `video_jpeg` camera. Only the photo camera uses `cloud_cursors` and cloud event polling; the video camera uses `sd_intake` and does not query cloud photo events. Omitting `media_mode` keeps Ucon on the legacy due-cloud-photo workflow. See [automatic Ucon video downloads](OPERATIONS.md#automatic-ucon-video-downloads).
 
 ### UBox originals
 
@@ -159,7 +165,7 @@ For both UBox modes, the first `latest_active_utc` sets a baseline. With `--down
 
 ### Video-derived JPEGs
 
-Automatic UBox clip conversion and manual [`video-jpeg`](OPERATIONS.md#manual-video-conversion) share `[cameras.video_jpeg]`. Explicit CLI options override these defaults for one invocation.
+Automatic Ucon and UBox clip conversion and manual [`video-jpeg`](OPERATIONS.md#manual-video-conversion) share `[cameras.video_jpeg]`. Explicit CLI options override these defaults for one invocation.
 
 | Keys and defaults | Effect |
 | --- | --- |

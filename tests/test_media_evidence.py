@@ -9,10 +9,11 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from PIL import Image
 
-from trailcam_smtp_bridge import devices
+from trailcam_smtp_bridge import devices, media_paths
 from trailcam_smtp_bridge.camera import CameraError, Original, Recording
 from trailcam_smtp_bridge.camera.ubox_relay import ClipOffer, ClipTransfer
 from trailcam_smtp_bridge.camera_selection import SelectionError
@@ -308,9 +309,14 @@ class DownloadPathTests(unittest.TestCase):
                     with self.subTest(provider=provider, mode=mode, enabled=enabled):
                         profile = make_profile(provider, 'SYNTHETIC-A', mode, enabled=enabled)
                         path = download_path(profile, mode)
-                        expected = provider == 'ubox' or mode == 'photo'
-                        self.assertEqual(path.available, expected)
-                        self.assertEqual(bool(missing_download_paths([profile])), enabled and not expected)
+                        self.assertTrue(path.available)
+                        self.assertEqual(missing_download_paths([profile]), [])
+                        with patch.dict(media_paths._PATH_DETAILS):
+                            del media_paths._PATH_DETAILS[provider, mode]
+                            missing = download_path(profile, mode)
+                            self.assertEqual((missing.available, missing.reason),
+                                             (False, 'path_not_implemented'))
+                            self.assertEqual(bool(missing_download_paths([profile])), enabled)
             legacy = make_profile(provider, 'SYNTHETIC-A')
             self.assertIsNone(legacy.media_mode)
             self.assertEqual(missing_download_paths([legacy]), [])

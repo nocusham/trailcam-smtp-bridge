@@ -31,13 +31,18 @@ MAX_STEP = 3600
 OVERLAP = 15 * 60
 
 
-def init_intake(db, camera_keys, now):
+def init_intake(db, camera_keys, now, *, sd_keys=None):
     parsed = [(key, split_camera_key(key)[0]) for key in camera_keys]
+    if sd_keys is not None:
+        sd_keys = frozenset(sd_keys)
+        if not sd_keys.issubset({key for key, _ in parsed}):
+            raise ValueError('SD intake camera keys must be configured')
     if db.execute('SELECT 1 FROM diagnostic_events LIMIT 1').fetchone():
         raise ValueError('Diagnostic queue cannot be used for managed intake')
     init_health(db)
     active_providers = [p for p in PROVIDERS if any(prov == p for _, prov in parsed)]
-    ucon_keys = [key for key, prov in parsed if prov == 'ucon']
+    ucon_keys = [key for key, prov in parsed
+                 if prov == 'ucon' and (sd_keys is None or key not in sd_keys)]
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute(DDL['cloud_runtime'])
@@ -51,7 +56,8 @@ def init_intake(db, camera_keys, now):
                        [(key, now, now) for key in ucon_keys])
         db.execute(DDL['sd_intake'])
         db.executemany('INSERT OR IGNORE INTO sd_intake (camera_uid,start_utc,last_scan_utc) VALUES (?,?,?)',
-                       [(key, now, now) for key, prov in parsed if prov == 'ubox'])
+                       [(key, now, now) for key, prov in parsed
+                        if prov == 'ubox' or (sd_keys is not None and key in sd_keys)])
 
 
 def login_blocked(db, provider=DEFAULT_PROVIDER):
@@ -114,13 +120,20 @@ class Intake:
     def __init__(self, db, uids, *, discover, query=None, store=None, api_error,
                  provider=DEFAULT_PROVIDER, interval=60, emit=print,
                  refresh_devices=None, on_devices=None, automatic_days=90,
-                 include_invalid_timestamps=False):
+                 include_invalid_timestamps=False, sd_uids=None):
         self.provider = get_provider(provider).name
         parsed = tuple(uids)
         for key in parsed:
             if split_camera_key(key)[0] != self.provider:
                 raise ValueError('Intake camera keys must match provider')
-        if self.provider == 'ucon' and (query is None or store is None):
+        if sd_uids is None:
+            sd_uids = parsed if self.provider == 'ubox' else ()
+        self.sd_uids = frozenset(sd_uids)
+        if (not self.sd_uids.issubset(parsed)
+                or (self.provider == 'ubox' and self.sd_uids != frozenset(parsed))):
+            raise ValueError('SD intake camera keys must match intake cameras')
+        if (self.provider == 'ucon' and any(key not in self.sd_uids for key in parsed)
+                and (query is None or store is None)):
             raise ValueError('Ucon intake requires query and store callbacks')
         self.db, self.uids = db, parsed
         self.discover, self.query, self.store = discover, query, store
@@ -164,9 +177,9 @@ class Intake:
             record_history(self.db, list(selected), list(selected.values()), now)
 
     async def refresh_now(self):
-        """Refresh UBox activity once on the current authenticated session."""
-        if self.provider != 'ubox' or self.session is None or self.refresh_devices is None:
-            raise ValueError('No active UBox session')
+        """Refresh SD activity once on the current authenticated session."""
+        if not self.sd_uids or self.session is None or self.refresh_devices is None:
+            raise ValueError('No active SD session')
         session_ref, _ = self.session
         devices = await self.refresh_devices(session_ref)
         if not isinstance(devices, list):
@@ -201,7 +214,7 @@ class Intake:
                 observe(db, 'login', self.provider, healthy=True, now=now)
             session_ref, devices = self.session
             if (not fresh_devices and self.refresh_devices is not None
-                    and (self.provider == 'ubox' or self.last_refresh is None
+                    and (bool(self.sd_uids) or self.last_refresh is None
                          or now - self.last_refresh >= REFRESH_SECONDS)):
                 devices = await self.refresh_devices(session_ref)
                 self.session = (session_ref, devices)
@@ -217,7 +230,7 @@ class Intake:
                     if key not in selected:
                         raise self.api_error('Configured camera missing or ambiguous', stage='device discovery',
                                              diagnostic_kind='camera_selection')
-                    if self.query is not None:
+                    if key not in self.sd_uids and self.query is not None:
                         if await self.poll_camera(session_ref, key, selected[key]['device_uid'], now):
                             covered.add(key)
                 except self.api_error as exc:
@@ -312,13 +325,20 @@ async def run(args):
         retention = parse_retention(tomllib.load(source).get('retention'))
     active_providers = tuple(prov for prov in PROVIDERS if any(p.provider == prov for p in download_profiles))
     by_provider = {prov: [p for p in download_profiles if p.provider == prov] for prov in active_providers}
+    sd_keys = [p.queue_key for p in download_profiles
+               if p.provider == 'ubox' or p.media_mode == 'video_jpeg']
+    sd_key_set = set(sd_keys)
     with batch_lock(args.queue_db, create=True), ExitStack() as stack:
         require_startable(args.config, args.queue_db)
         db = stack.enter_context(closing(open_queue(args.queue_db)))
         from trailcam_smtp_bridge.route_state import check_bindings
         check_bindings(db, configured)
         routes = {p.queue_key: p.selected() for p in download_profiles}
-        init_intake(db, [p.queue_key for p in download_profiles], int(time.time()))
+        intake_keys = [p.queue_key for p in download_profiles]
+        if any(p.provider == 'ucon' and p.media_mode == 'video_jpeg' for p in download_profiles):
+            init_intake(db, intake_keys, int(time.time()), sd_keys=sd_keys)
+        else:
+            init_intake(db, intake_keys, int(time.time()))
         init_telemetry(db)
         for prov in dict.fromkeys(args.resume_login or ()):
             resume_login(db, prov)
@@ -336,12 +356,12 @@ async def run(args):
                     except ValueError:
                         continue
                     photo = None
-                    if prov == 'ucon':
+                    if p.queue_key in sd_key_set:
+                        from trailcam_smtp_bridge.ubox_download import sync_sd_activity
+                        sync_sd_activity(db, p.queue_key, device, now)
+                    elif prov == 'ucon':
                         photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
                                             "AND json_extract(metadata_json,'$.type')=1", (p.queue_key, now)).fetchone()
-                    else:
-                        from trailcam_smtp_bridge.ubox_download import sync_ubox_activity
-                        sync_ubox_activity(db, p.queue_key, device, now)
                     status = record_snapshot(db, p.queue_key, device, now, enabled=p.inactivity_warning,
                                              days=p.inactivity_days, photo_utc=photo,
                                              coverage_end=now if p.queue_key in covered else None)
@@ -390,6 +410,8 @@ async def run(args):
                     refresh_devices=refresh, on_devices=make_on_devices(prov),
                     automatic_days=retention.automatic_days,
                     include_invalid_timestamps=record_evidence and prov == 'ucon',
+                    sd_uids=([p.queue_key for p in by_provider[prov] if p.queue_key in sd_key_set]
+                             if prov == 'ucon' else None),
                 )
             results = []
             next_history_cleanup = 0

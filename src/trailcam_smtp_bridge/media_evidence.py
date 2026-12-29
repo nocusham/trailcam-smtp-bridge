@@ -16,7 +16,7 @@ MAX_OBSERVATION_UTC = 4102444800
 
 _MODE_SOURCES = frozenset(('dl04_access_reply', 'ubox_access_reply', 'synthetic_mode'))
 _PHOTO_SOURCES = frozenset(('native_original', 'synthetic_verified_original'))
-_VIDEO_SOURCES = frozenset(('ubox_verified_clip', 'synthetic_verified_clip'))
+_VIDEO_SOURCES = frozenset(('ucon_verified_clip', 'ubox_verified_clip', 'synthetic_verified_clip'))
 _EXCLUSION_SOURCES = frozenset(('synthetic_documented_capability',))
 _SOURCE_RE = re.compile(r'[a-z][a-z0-9_]{0,63}', re.ASCII)
 
@@ -190,8 +190,8 @@ class MediaEvidence:
         )
 
     def observe_clip(self, profile, device, clip, *, source, observed_utc):
-        """Confirm video only from a completely verified UBox ClipTransfer result."""
-        from trailcam_smtp_bridge.camera.ubox_relay import VerifiedClip
+        """Confirm video only from a completely verified ClipTransfer result."""
+        from trailcam_smtp_bridge.camera.sd_clip import VerifiedClip
         if not isinstance(clip, VerifiedClip):
             raise ValueError('Unverified video clip object')
         return self._observe_capability(

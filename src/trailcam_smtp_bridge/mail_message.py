@@ -122,7 +122,7 @@ def photo_details(image, event, camera_name, observation, sd_original, timezone,
         if type(kind) is int:
             if is_video:
                 value = catalog.text('value.event_video')
-            elif kind == 1:
+            elif kind == 1 or sd_original or footer_text is not None:
                 value = catalog.text('value.event_photo')
             else:
                 value = catalog.text('value.event_type', kind=kind)

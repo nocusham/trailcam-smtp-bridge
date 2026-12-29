@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from deploy.config_compatibility import check_config
+from trailcam_smtp_bridge import media_paths
 from trailcam_smtp_bridge.camera_smtp import DeliveryError, load_profiles
 from trailcam_smtp_bridge.local_credentials import CredentialError
 
@@ -104,9 +105,9 @@ class ConfigCompatibilityTests(unittest.TestCase):
             explicit = CONFIG.replace('provider = "ucon"', f'provider = "ucon"\nmedia_mode = "{mode}"')
             self.config.write_text(explicit)
             with self.subTest(mode=mode):
-                if mode == 'photo':
-                    self.assertEqual(check_config(self.config, self.secrets)['enabled_cameras'], 1)
-                else:
+                self.assertEqual(check_config(self.config, self.secrets)['enabled_cameras'], 1)
+                with patch.dict(media_paths._PATH_DETAILS):
+                    del media_paths._PATH_DETAILS['ucon', mode]
                     with self.assertRaisesRegex(ValueError, 'path_not_implemented'):
                         check_config(self.config, self.secrets)
                 disabled = explicit.replace('enabled = true', 'enabled = false')

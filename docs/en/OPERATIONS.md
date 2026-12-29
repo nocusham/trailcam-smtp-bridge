@@ -62,13 +62,17 @@ Generated units require `install-info.json`. Negative `ConditionPathExists=` che
 
 ### DL04 downloads
 
-Automatic intake waits for the cloud cursor to pass the capture second plus four seconds before a read. After download, a successful poll must advance beyond the saved attempt time. A single cycle can leave a verified original waiting. Continue polling the same queue. Ambiguous events or incomplete SD listings block delivery. Preserve the receipts and original for review. A preview never substitutes for a verified original.
+Automatic Ucon photo intake waits for the cloud cursor to pass the capture second plus four seconds before a read. After download, a successful poll must advance beyond the saved attempt time. These cursor holds do not apply to passive Ucon `video_jpeg` SD clips. A single cycle can leave a verified original waiting. Continue polling the same queue. Ambiguous events or incomplete SD listings block delivery. Preserve the receipts and original for review. A preview never substitutes for a verified original.
 
 ### Automatic UBox downloads
 
 Schema 5 stores activity, scan progress and retries in `sd_intake`. When a route is available, each eligible cycle fetches at most one [original or clip](CONFIGURATION.md#automatic-media-mode), oldest first. Sessions are at least 30 seconds apart. The scan overlaps by up to 15 minutes within the intake and retention limits and ends 60 seconds beyond the cycle time. Activity hints cannot guarantee complete coverage.
 
 After the last item or an empty scan, the worker refreshes the baseline. A failed transfer keeps the hint for retry. Photos and clips share the same SD second for deduplication per camera. Adjacent seconds remain independent. SMTP retries use the stored original or base JPEG without waking the camera.
+
+### Automatic Ucon video downloads
+
+Explicit Ucon `video_jpeg` profiles also use `sd_intake`, alongside UBox clips and photos. The first `latest_active_utc` value baselines the camera; new activity can trigger one bounded DL04 P4P/KCP session and verified SD MP4 download. Logout precedes FFmpeg conversion, and the derived JPEG can be delivered immediately in the same cycle without a Ucon cloud photo cursor. Failed transfers retain pending activity and backoff; idle or empty scans do not create a wake loop. Ucon photo cameras in the same account keep their separate cloud cursor and event polling. This Ucon video path has offline coverage only, not live hardware acceptance.
 
 ### SMTP receipts
 
@@ -191,7 +195,7 @@ Purge requires the exact canonical absolute path and no embedded mounts. It can 
 | --- | --- |
 | Login remains blocked after restart (`20005`) | Correct the account, stop other clients and add `--resume-login ucon` or `--resume-login ubox` to one foreground poll. |
 | Credentials missing | Check `TRAILCAM_SECRETS_FILE`, ownership and permissions. Regenerate old units and repeat the [offline check](CONFIGURATION.md#offline-preflight). |
-| UBox `video_decode` | Check `ffmpeg -version` and HEVC support under the service account. Pending work retries with backoff. |
+| UBox or Ucon `video_decode` | Check `ffmpeg -version` and codec support under the service account. Pending work retries with backoff. |
 | Extra UBox scan with `downloaded=0` | A 4G sleep update can arrive 80–110 s after logout. Check [PIR mode](CONFIGURATION.md#ubox-pir-clips). Disable unsupported 24/7 recording. |
 | Portal misses images or mixes cameras | Check the recipient and use `mode = "single"`. For a shared address, enable the [image footer](CONFIGURATION.md#image-footer). |
 | TLS failure or unencrypted SMTP warning | Check the server, port and certificate. The warning lists only `<camera>/<route>` and flags unencrypted logins. Review the [third-party image portal settings](CONFIGURATION.md#third-party-image-portals) before enabling plain SMTP. |

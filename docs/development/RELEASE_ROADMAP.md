@@ -7,7 +7,7 @@
 | Issue | Next step |
 | --- | --- |
 | [#74 · Pillow](https://github.com/nocusham/trailcam-smtp-bridge/issues/74) | Once 13.1.0 is on PyPI, verify wheel availability and advisory status, update all three pins and repeat the full package and OSV checks. |
-| [#85 · UBIA compatibility](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) | UBox originals have passed offline tests. Next, implement [Ucon video-to-JPEG](#remaining-camera-work) on the same schema. |
+| [#85 · UBIA compatibility](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) | UBox originals and Ucon `video_jpeg` have offline coverage. Next, validate both on suitable hardware; offline results grant no live approval. |
 | [#87 · Grouped SMTP](https://github.com/nocusham/trailcam-smtp-bridge/issues/87) | Send three originals with a two-image limit. Check both messages in the inbox, all three receipts and restart deduplication. |
 | [#88 · Power loss](https://github.com/nocusham/trailcam-smtp-bridge/issues/88) | Verify interrupted update and rollback recovery on isolated equipment. Record physical power loss separately from VM and process interruptions. |
 | [#89 · Additional camera models](https://github.com/nocusham/trailcam-smtp-bridge/issues/89) | Validate another model on hardware and report results by firmware, provider and capture mode. Track runtime changes under #85. |
@@ -44,7 +44,7 @@ The [offline tests](TEST_EVIDENCE.md#per-camera-photo-and-video-evidence-2026-12
 
 **#85.6b · UBox originals.** The worker uses [provider-independent SD selection](SD_PHOTO_SELECTION.md), the shared type-3 verifier and schema-5 `sd_intake` for passive activity, retries and restart progress. [Offline tests](../../tests/test_ubox_photo.py) cover delivery and deduplication. Live verification needs a photo-capable UBox camera. The XG-23 and WT08 reference devices are video-only.
 
-**#85.7 · Ucon video-to-JPEG.** Reuse `sd_intake` for passive Ucon video work while retaining the cloud cursor for Ucon photos.
+**#85.7 · Ucon video-to-JPEG.** Implemented on the provider-neutral `sd_intake` and `sd_clip` foundation: passive activity, a bounded DL04 session, verified SD MP4 transfer, logout, FFmpeg conversion and same-cycle delivery. [Offline tests](../../tests/test_ucon_video.py) cover mixed Ucon accounts, retries, idle baselines and legacy mode separation. Live hardware verification remains open; Ucon photos retain their cloud cursor and omitted `media_mode` preserves both legacy workflows.
 
 Validate additional triggers and statuses separately. Track new hardware evidence in [#89](https://github.com/nocusham/trailcam-smtp-bridge/issues/89).
 

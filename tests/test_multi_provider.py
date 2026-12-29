@@ -1442,12 +1442,10 @@ class MediaModeWorkerTests(unittest.TestCase):
         video_reader.assert_not_awaited()
 
     def _paired_camera_config(self, provider, *, include_working=True):
-        # Both UBox paths now exist. Simulate an unavailable reader for the isolation tests.
-        if provider == 'ubox':
-            self.enterContext(patch.dict(media_paths._PATH_DETAILS))
-            del media_paths._PATH_DETAILS['ubox', 'photo']
         blocked_mode = 'video_jpeg' if provider == 'ucon' else 'photo'
         working_mode = 'photo' if provider == 'ucon' else 'video_jpeg'
+        self.enterContext(patch.dict(media_paths._PATH_DETAILS))
+        del media_paths._PATH_DETAILS[provider, blocked_mode]
         route = UCON_ROUTE if provider == 'ucon' else UBOX_ROUTE
         blocked = (f'[[cameras]]\nname = "blocked"\nprovider = "{provider}"\n'
                    f'media_mode = "{blocked_mode}"\nuid = "SYNTHETIC-BLOCKED"\nenabled = true\n'
