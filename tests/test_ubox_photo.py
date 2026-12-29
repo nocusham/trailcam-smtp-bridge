@@ -433,7 +433,7 @@ class PhotoWorkerTests(PhotoWorkerFixture):
         self.directory.side_effect = CameraError(Stage.OPEN, Reason.TIMEOUT)
         self.worker((T, T - 60), (T + 60, T + 10), expected=1)
         self.assertEqual(self.rows('SELECT failures,pending_active_utc,reason FROM ubox_intake'),
-                         [(1, T + 10, 'relay_timeout')])
+                         [(1, T + 10, 'photo_relay_timeout')])
         self.assertEqual(self.rows('SELECT count(*) FROM downloads'), [(0,)])
         self.directory.side_effect = None
         self.worker((T + 60 + RetryPolicy().delay(1), T + 10))

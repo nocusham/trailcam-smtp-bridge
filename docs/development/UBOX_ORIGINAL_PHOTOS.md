@@ -71,10 +71,13 @@ retries: the old code let an own-session echo raise the baseline above the pendi
 hint during the error backoff, so a failed video job with `failures>0` and a reason
 other than `empty_scan`/`local_close_uncertain` must still wake at `next_due`.
 Photo handoff and recheck states produced by the new code always have `failures=0`,
-so they never wake video through either legacy path. The upgrade and rollback paths
-were verified against a real schema-4 queue created by the base commit in a separate
-process; the old and new `ubox_due` were additionally cross-checked against the
-exact echo-raised error state in isolated processes.
+so they never wake video through either legacy path. New photo failures use the
+explicit, documented `photo_` reason prefix and are excluded from the legacy video
+error path; unqualified transport and decode reasons remain valid for genuine
+schema-4 video retries. The upgrade and rollback paths were verified against real
+schema-4 queues created by the base commit in separate processes, including an
+echo-raised generic `relay_timeout` that waited until `next_due` and then delivered
+exactly one clip through the SMTP stub.
 
 | Transition | Photo due (`pending_active_utc`) | Video due (`more_clips`) | Window | Isolation |
 | --- | --- | --- | --- | --- |
@@ -82,7 +85,7 @@ exact echo-raised error state in isolated processes.
 | Unchanged/older/invalid hint | none | none | none | no wake |
 | Implausible future hint (`> now+300 s`) | ignored, baseline not poisoned | ignored | none | no wake |
 | New hint (no work pending) | set = hint | set = 1 | full: `[max(start,cutoff), now+60)` | both flags set; configured mode wakes |
-| New hint while work pending | unchanged (anchor fixed) | unchanged | full window covers it | own echo cannot move the anchor |
+| New hint while work pending | genuine newer hint moves the anchor monotonically; ambiguous hint preserves it | set = 1; the same current anchor is used | full window covers all open seconds | own echoes inside the grace cannot move the anchor |
 | Photo session, candidates remain | kept | set if unprocessed clips found | full | one original per session, oldest first |
 | Photo session, no photo work, clips pending | kept for bounded recheck | set = 1 | full | clip backlog neither marks the scan productive nor suppresses the recheck (round 3 #2); clip flag preserved for video |
 | Photo session, empty photo inventory | kept for bounded recheck | cleared | full | recheck anchored to hint |
@@ -95,6 +98,36 @@ exact echo-raised error state in isolated processes.
 | explicit → unset | legacy due work only | legacy due work only | legacy window | no silent photo↔video switch |
 | crash / restart | persisted row + evidence | persisted row + evidence | full re-scan | evidence-deduped resume, no double commit |
 
+### Timing reproduction and required restart state (round 4)
+
+The four unchanged regression tests in `tests/test_ubox_photo_timing.py` fail on head
+`49aa247ead7a41a95b15ca4913651957d297e9d2` (4 tests, 4 failures). The faulty
+transitions and the states required after a restart are:
+
+| Finding | Faulty transition | Required durable state after restart |
+| --- | --- | --- |
+| Follow-up between listing and close | `_complete` / `_complete_photo` advance the activity baseline to `closed` before `_apply_hint` evaluates the refresh hint, so a capture reported at T+63 after a T+60 listing and T+66 close is treated as already covered. | The listing must not prove coverage through close. The T+63 hint and the due work for the selected mode must survive restart; applying the same hint again must be idempotent and must not duplicate or erase work. |
+| Video recheck with stale photo backlog | The shared `pending_active_utc` anchor remains at the old photo T+9 when a new video hint T+1010 arrives. The video recheck therefore uses T+9 and expires before the new clip becomes visible. | Photo work at T+9 and the video recheck anchored at T+1010 must coexist. The video deadline remains T+1190 across restart and own sessions; the photo backlog remains available for a later mode switch. |
+| Failed photo retry in video mode | The shared failure counter and reason make a new photo transport failure indistinguishable from a legacy video retry, so `ubox_due` wakes an extra video session at `next_due`. | The failure's mode, its backoff and the open photo work must survive restart. Video and unset modes must not wake for this photo failure, while genuine legacy video failures retain their existing retry behavior. |
+
+**Resolution (round 4).** When no mode has open work, `_complete` and
+`_complete_photo` advance the baseline only to the listing-derived `opened - 2`,
+not to `closed`. A refresh hint therefore remains new even when it arrived between
+listing and close; a failed refresh cannot hide a later report of that capture.
+Ambiguous hints preserve an existing anchor with `COALESCE`, while a genuinely
+newer hint advances it monotonically with `MAX`. This gives the current recheck the
+current hint without allowing own-session echoes to extend its 180 s deadline.
+Full-window scans and durable evidence preserve the other mode's backlog.
+
+New photo failures store `photo_` plus the validated existing failure reason (for
+example `photo_relay_timeout`) in `ubox_intake.reason`. This is an explicit mode
+contract in the existing schema-4 text column, not packed JSON, a bit encoding or a
+side file. `ubox_due` excludes that prefix only from its legacy error-retry path;
+new video failures and old schema-4 rows keep their unqualified reasons. The shared
+counter, `next_due`, open hint and mode-qualified reason persist across restart.
+Schema 4 can represent the reproduced states unambiguously, so no schema migration,
+queue rebuild, backup/restore format change or rollback change is needed.
+
 ### Self-activity and session gap
 
 - At least 30 s between sessions (`last_session_utc`), reserved before network I/O and
@@ -106,9 +139,11 @@ exact echo-raised error state in isolated processes.
   flags so a bounded recheck can distinguish a genuine follow-up capture from an
   echo. This prevents genuine near-session activity from disappearing into the
   baseline while still bounding echo-driven wake loops.
-- While work is pending, newer hints never move an existing flag forward, so
-  own-session echoes can neither move the recheck anchor nor extend the recheck
-  window. A post-session refresh is best effort; a refresh failure never re-triggers
+- Ambiguous hints inside the grace preserve an existing anchor. A genuinely newer
+  hint outside the grace advances it monotonically, which prevents an old backlog
+  in the other mode from expiring the current recheck. Own-session echoes inside
+  either grace period cannot move the anchor or extend the window. A post-session
+  refresh is best effort; a refresh failure never re-triggers
   stored work. **Post-refresh hints go through the same `_apply_hint` path as poll
   hints** (round 3 #2): the same future tolerance (`FUTURE_TOLERANCE_S = 300 s`),
   the same grace-period logic, and the same flag-setting behavior apply on both
@@ -128,14 +163,15 @@ exact echo-raised error state in isolated processes.
   the selected mode: a photo session that finds only clip rows is unproductive for
   photo mode and gets a bounded recheck; the clip flag is still handed off for
   video. Symmetrically for video sessions finding only photo rows.
-- The recheck window is anchored to the original hint timestamp
-  (`pending_active_utc`, preserved during the recheck) and expires after
-  `MAX_RECHECK_WINDOW_S = 180 s`. Own sessions never move the anchor forward, so the
-  end is fixed and restart-safe
-  (persisted in `ubox_intake`).
-- Once the window expires, the flag is cleared and the baseline absorbs everything up
-  to the session close. A capture that becomes visible only after the window expired
-  is found on the next genuinely new hint; this remainder is a documented limit.
+- The recheck window is anchored to the current genuine hint timestamp in
+  `pending_active_utc` and expires after `MAX_RECHECK_WINDOW_S = 180 s`. Ambiguous
+  hints and own sessions preserve the anchor, so the end is fixed and restart-safe
+  (persisted in `ubox_intake`). A genuinely newer hint moves it monotonically rather
+  than leaving the current recheck anchored to an old backlog in the other mode.
+- Once the window expires, the flag is cleared and the baseline advances only to the
+  listing-derived `opened - 2`, never to the session close. A capture that becomes
+  visible only after the window expired is found on the next genuinely new hint;
+  this remainder is a documented limit.
 - There are no periodic idle SD scans: a session runs only when a due flag is set.
 
 ### Per-candidate failure bounding (correction #4)
@@ -151,7 +187,9 @@ exact echo-raised error state in isolated processes.
 - Permanent candidate errors do **not** apply the growing camera-level backoff; the
   next session is scheduled after the minimum 30 s gap so other candidates are
   reached quickly. Transient transport errors (timeout, unavailable, incomplete) and
-  local storage problems keep the camera-level backoff and health alerts.
+  local storage problems keep the camera-level backoff and health alerts. New photo
+  failures carry the explicit `photo_` reason prefix, so their backoff does not wake
+  video or unset mode through the legacy video retry path.
 - The one-original-per-camera-cycle limit is unchanged.
 
 ## Reader grant and session close (correction #5)
@@ -228,6 +266,14 @@ Original photos keep byte-identical archive attachments; footers render only on 
 per-route copy; no video header or video marking is applied.
 
 ## Verification
+
+The unchanged [four timing regressions](../../tests/test_ubox_photo_timing.py)
+produced 4 failures on `49aa247` and pass after the correction. The separate
+[timing controls](../../tests/test_ubox_photo_timing_controls.py) add 10 passing
+cases for both T+62 control runs, duplicate hints and restart, failed refreshes,
+both cross-mode backlog directions, a permanently missing clip, photo backoff in
+video/unset mode and legacy video delivery. Existing empty-card, video-recheck and
+echo-chain tests continue to prove bounded self-activity.
 
 Offline only: synthetic inventories and type-3 vectors, real parsers, simulated relay
 counterparts, temporary SQLite databases, controlled clocks and intercepted SMTP. See

@@ -299,7 +299,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual((len(self.sessions), len(self.temp_paths), self.sent.call_count), (1, 1, 1))
         self.assertEqual(self.refresh.await_count, 4)
         self.assertEqual(self.rows('SELECT baseline_active_utc,pending_active_utc,last_session_utc FROM ubox_intake'),
-                         [(T+50, None, T+50)])
+                         [(T+48, None, T+50)])
         msg = self.sent.call_args.args[0]
         self.assertEqual(msg['X-Trailcam-Source-Kind'], 'video-derived')
         self.assertIn('BAT 82% | SIG 5', msg.get_body().get_content())
@@ -481,7 +481,7 @@ class WorkerTests(unittest.TestCase):
         # Productive session (clip T+10 downloaded). post_active=T+102 is outside
         # the 30s grace, so it sets the flags like a poll hint would.
         self.assertEqual(self.rows('SELECT baseline_active_utc,pending_active_utc,more_clips FROM ubox_intake'),
-                         [(T+60, T+102, 1)])
+                         [(T+58, T+102, 1)])
         # The flagged hint wakes one bounded recheck; the clip is not duplicated.
         self.worker((T+120, T+102))
         self.assertEqual(self.rows('SELECT count(*) FROM downloads'), [(1,)])

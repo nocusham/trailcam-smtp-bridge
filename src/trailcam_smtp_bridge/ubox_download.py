@@ -38,6 +38,7 @@ RECHECK_DELAY_S = 120  # Wait between bounded rechecks of an empty inventory.
 MAX_RECHECK_WINDOW_S = 180  # Recheck anchored to the hint, never extended by own sessions.
 MAX_PHOTO_ATTEMPTS = 3  # Permanent data/identity failures per candidate before skipping.
 UBOX_FAILURE_REASONS = (*FAILURE_REASONS, 'video_decode')
+PHOTO_FAILURE_PREFIX = 'photo_'
 
 # Photo transfer errors that indicate a permanently unsuitable candidate rather
 # than a transient transport problem. These are bounded per candidate.
@@ -112,9 +113,9 @@ def _apply_hint(db, key, stamp, now):
     applies, but hints inside it are NOT silently absorbed: they set the mode flags
     so a bounded recheck can distinguish a genuine follow-up capture from an echo.
     The other mode's backlog flag is never a reason to absorb a hint — it marks
-    open work, not covered activity. Once a flag is set it is never moved forward
-    by a newer hint, so own-session echoes can neither move the recheck anchor nor
-    extend the recheck window.
+    open work, not covered activity. Ambiguous hints preserve an existing anchor;
+    a genuinely newer hint moves it monotonically so the current recheck starts at
+    the current hint. Own-session echoes inside either grace period cannot extend it.
     """
     if type(stamp) is not int or type(now) is not int or now <= 0:
         raise ValueError('Invalid UBox activity hint')
@@ -132,28 +133,17 @@ def _apply_hint(db, key, stamp, now):
         if baseline is None:
             db.execute('UPDATE ubox_intake SET baseline_active_utc=? WHERE camera_uid=?', (stamp, key))
             return
-        if last is not None and stamp <= last + (
-                EMPTY_SESSION_GRACE_S if reason == 'empty_scan' else SELF_ACTIVITY_GRACE_S):
-            if reason == 'empty_scan':
-                # Inside the longer grace after an unproductive session: this is a
-                # likely own-session echo. Absorb it into the baseline. The due
-                # flags and the recheck anchor (pending_active_utc) are preserved,
-                # so a running recheck still covers this hint through the
-                # full-window scan.
-                db.execute('UPDATE ubox_intake SET baseline_active_utc=? WHERE camera_uid=?',
-                           (stamp, key))
-                return
-            # Inside the short grace after a productive session: ambiguous hint.
-            # Do NOT absorb it — not even when the other mode's flag is set,
-            # because that flag is a backlog marker, not evidence that this hint
-            # was already covered. Set the flags below so a bounded recheck can
-            # distinguish a genuine follow-up capture from an echo.
-        # Genuinely new or ambiguous activity: set each mode flag independently.
-        # Never move an existing flag forward; the full-window scan covers newer
-        # seconds and the recheck anchor must stay fixed.
+        ambiguous = last is not None and stamp <= last + (
+            EMPTY_SESSION_GRACE_S if reason == 'empty_scan' else SELF_ACTIVITY_GRACE_S)
+        if ambiguous and reason == 'empty_scan':
+            db.execute('UPDATE ubox_intake SET baseline_active_utc=? WHERE camera_uid=?',
+                       (stamp, key))
+            return
         db.execute('''UPDATE ubox_intake SET
-                      pending_active_utc=COALESCE(pending_active_utc,?),
-                      more_clips=1 WHERE camera_uid=?''', (stamp, key))
+                      pending_active_utc=CASE WHEN ?=1 THEN COALESCE(pending_active_utc,?)
+                      ELSE MAX(COALESCE(pending_active_utc,0),?) END,
+                      more_clips=1 WHERE camera_uid=?''',
+                   (int(ambiguous), stamp, stamp, key))
 
 
 def sync_ubox_activity(db, key, device, now):
@@ -177,7 +167,9 @@ def ubox_due(db, key, now, *, routes=None):
     the old code let an echo raise the baseline above the pending hint during the
     error backoff, so a failed video job with failures>0 must still wake. New-code
     photo handoff and recheck states always have failures=0 and never match either
-    legacy path.
+    legacy path. New photo failures carry the explicit `photo_` reason prefix and
+    are excluded from the legacy video error path; unqualified reasons remain
+    compatible with genuine schema-4 video retries.
     """
     if _close_uncertain:
         # Process-wide block after an uncertain local close: no relay opening.
@@ -185,10 +177,12 @@ def ubox_due(db, key, now, *, routes=None):
     if not db.execute('''SELECT 1 FROM ubox_intake WHERE camera_uid=?
             AND (more_clips=1 OR (pending_active_utc IS NOT NULL AND (
                  pending_active_utc>COALESCE(baseline_active_utc,0)
-                 OR (failures>0 AND reason NOT IN ('empty_scan','local_close_uncertain')))))
+                 OR (failures>0 AND reason NOT IN ('empty_scan','local_close_uncertain')
+                     AND substr(reason,1,?)<>?))))
             AND next_due<=?
             AND (last_session_utc IS NULL OR last_session_utc<=?)''',
-                      (key, now, now - MIN_SESSION_GAP_S)).fetchone():
+                      (key, len(PHOTO_FAILURE_PREFIX), PHOTO_FAILURE_PREFIX,
+                       now, now - MIN_SESSION_GAP_S)).fetchone():
         return False
     if routes is None:
         # Without a current profile, defer conservatively on any uncertain route.
@@ -320,9 +314,10 @@ def _store_clip(args, profile, routes, device, clip):
                    expected=expected, new_event=(json.dumps(meta, allow_nan=False), targets))
 
 
-def _failure(db, key, now, reason, policy, settings):
+def _failure(db, key, now, reason, policy, settings, *, photo=False):
     if reason not in UBOX_FAILURE_REASONS:
         raise ValueError('Invalid UBox retry reason')
+    stored_reason = f'{PHOTO_FAILURE_PREFIX}{reason}' if photo else reason
     with db:
         db.execute('BEGIN IMMEDIATE')
         failures, first = db.execute('SELECT failures,first_failure FROM ubox_intake WHERE camera_uid=?',
@@ -330,7 +325,8 @@ def _failure(db, key, now, reason, policy, settings):
         first = first if first is not None else now
         failures += 1
         db.execute('''UPDATE ubox_intake SET failures=?,first_failure=?,last_failure=?,next_due=?,reason=?
-                      WHERE camera_uid=?''', (failures, first, now, now + policy.delay(failures), reason, key))
+                      WHERE camera_uid=?''',
+                   (failures, first, now, now + policy.delay(failures), stored_reason, key))
         if failures >= 2 and now - first >= settings.threshold('camera'):
             record_camera_incident(db, key, first, now, failures)
 
@@ -351,7 +347,10 @@ async def _complete(db, profile, opened, closed, stamp, clips_left, photos_pendi
     extend the deadline. Unproductive sessions set reason='empty_scan' so the next
     hint inside the longer grace is absorbed as a likely own-session echo. A
     post-refresh hint is applied through _apply_hint exactly like a poll hint, so
-    activity reported only by the refresh is never silently absorbed.
+    activity reported only by the refresh is never silently absorbed. Without open
+    work the baseline advances only to the listing-derived `opened - 2`, never to
+    `closed`, so activity between listing and close remains reportable even after
+    a failed refresh.
     """
     key = profile.queue_key
     post_active = None
@@ -382,7 +381,7 @@ async def _complete(db, profile, opened, closed, stamp, clips_left, photos_pendi
             new_pending = None
         next_due = (closed + MIN_SESSION_GAP_S if clips_left
                     else closed + RECHECK_DELAY_S if recheck else 0)
-        hint = max(new_pending or 0, closed if new_pending is None else 0)
+        hint = max(new_pending or 0, opened - 2 if new_pending is None else 0)
         db.execute('''UPDATE ubox_intake SET last_session_utc=?,
                       last_scan_utc=MAX(last_scan_utc,start_utc,?),more_clips=?,
                       pending_active_utc=?,next_due=?,baseline_active_utc=?,
@@ -585,6 +584,9 @@ async def _complete_photo(db, profile, opened, closed, stamp, photos_left, clips
     cannot extend the deadline. Unproductive sessions set reason='empty_scan' so
     the next hint inside the longer grace is absorbed as a likely own-session echo.
     A post-refresh hint is applied through _apply_hint exactly like a poll hint.
+    Without open work the baseline advances only to the listing-derived
+    `opened - 2`, never to `closed`, so activity between listing and close remains
+    reportable even after a failed refresh.
     """
     key = profile.queue_key
     post_active = None
@@ -614,7 +616,7 @@ async def _complete_photo(db, profile, opened, closed, stamp, photos_left, clips
         more_clips = int(clips_pending > 0)
         next_due = (closed + MIN_SESSION_GAP_S if photos_left
                     else closed + RECHECK_DELAY_S if recheck else 0)
-        hint = max(new_pending or 0, closed if new_pending is None else 0)
+        hint = max(new_pending or 0, opened - 2 if new_pending is None else 0)
         db.execute('''UPDATE ubox_intake SET last_session_utc=?,
                       last_scan_utc=MAX(last_scan_utc,start_utc,?),more_clips=?,
                       pending_active_utc=?,next_due=?,baseline_active_utc=?,
@@ -687,6 +689,6 @@ async def download_ubox_photo_one(db, args, profile, devices, policy, settings, 
             print(f'Camera {profile.name}: UBox photos downloaded={int(original is not None)}, '
                   f'remaining={photos_left}.')
             return 0
-    _failure(db, key, int(time.time()), reason, policy, settings)
+    _failure(db, key, int(time.time()), reason, policy, settings, photo=True)
     print(f'Camera {profile.name}: UBox photo retry scheduled; reason={reason}.')
     return 1
