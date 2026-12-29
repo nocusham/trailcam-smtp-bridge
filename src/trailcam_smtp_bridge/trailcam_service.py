@@ -162,7 +162,7 @@ async def run(args, *, monitor=None):
         def make_on_devices(prov):
             group = by_provider[prov]
             group_keys = {p.queue_key for p in group}
-            def on_devices(devices, now, covered):
+            def on_devices(devices, now, covered, defer_activity_for=None):
                 for stale_key in group_keys:
                     observations.pop(stale_key, None)
                 for p in group:
@@ -177,7 +177,8 @@ async def run(args, *, monitor=None):
                                             "AND json_extract(metadata_json,'$.type')=1", (p.queue_key, now)).fetchone()
                     else:
                         from trailcam_smtp_bridge.ubox_download import sync_ubox_activity
-                        sync_ubox_activity(db, p.queue_key, device, now)
+                        if p.queue_key != defer_activity_for:
+                            sync_ubox_activity(db, p.queue_key, device, now)
                     status = record_snapshot(db, p.queue_key, device, now, enabled=p.inactivity_warning,
                                              days=p.inactivity_days, photo_utc=photo,
                                              coverage_end=now if p.queue_key in covered else None)

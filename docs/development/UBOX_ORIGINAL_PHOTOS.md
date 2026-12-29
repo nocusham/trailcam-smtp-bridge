@@ -128,6 +128,33 @@ counter, `next_due`, open hint and mode-qualified reason persist across restart.
 Schema 4 can represent the reproduced states unambiguously, so no schema migration,
 queue rebuild, backup/restore format change or rollback change is needed.
 
+### Completion consistency and identical hints (round 5)
+
+The eight tests in `tests/test_ubox_completion.py` reproduce two further boundary
+errors on `e326fa39f05d54f834b91af6b531f982505dbb8b`: four failures and four green
+controls. The appendix's missing comma in `self.same_hint(False 58)` was corrected
+to `self.same_hint(False, 58)` before the run; no assertion was changed.
+
+| Finding | Faulty transition | Required behavior |
+| --- | --- | --- |
+| Follow-up after an initially empty scan | `last_session_utc` already belongs to the productive session, but `reason='empty_scan'` still belongs to the previous one. `refresh_now` applies hint 183 through `on_devices` before completion and absorbs it using that stale reason; completion then preserves the raised baseline and clears the flags. | Refresh must not apply the completing camera's hint against mixed session states. The hint must be evaluated once after completion and remain due across restart, whether refresh succeeds or fails. |
+| Identical hint after proven processing | With recording and hint 59 at open 60, completion stores baseline 58 and clears the flags. The post-refresh evaluation of the same hint 59 sets both flags again, causing three sessions instead of one. | Activity known before listing must be distinguished from activity first reported later. An identical hint must not be reactivated after its exact second was processed; a different or later hint must remain due. |
+
+**Resolution (round 5).** `refresh_now(defer_activity_for=key)` passes the completing
+camera key to `on_devices`. The service skips only that camera's `sync_ubox_activity`
+call; device selection, observations, telemetry/history and every other camera's hint
+processing continue. `_complete` and `_complete_photo` apply the returned hint only
+after their consistent completion transaction. No refresh is disabled and no write
+transaction is held during network access.
+
+For the identical-hint boundary, `covered` is `stamp` only when no work remains and
+`stamp == pending`, where `pending` is the hint known before listing and preserved by
+the deferred refresh. The baseline is `max(opened - 2, covered)`. It therefore never
+jumps to `closed`, the latest refresh value or an arbitrary media timestamp. A newer
+media second does not cover an older unprocessed hint, and a follow-up reported during
+transfer remains due. This refines the round-4 baseline rule without changing schema
+4, the session gap, recheck bounds or mode-specific failure handling.
+
 ### Self-activity and session gap
 
 - At least 30 s between sessions (`last_session_utc`), reserved before network I/O and
@@ -147,7 +174,10 @@ queue rebuild, backup/restore format change or rollback change is needed.
   stored work. **Post-refresh hints go through the same `_apply_hint` path as poll
   hints** (round 3 #2): the same future tolerance (`FUTURE_TOLERANCE_S = 300 s`),
   the same grace-period logic, and the same flag-setting behavior apply on both
-  paths. A refresh hint outside the grace sets the mode flags like a poll hint
+  paths. For the camera currently completing a session, the poll-side call is
+  deferred until after completion (round 5), preventing a stale `empty_scan` reason
+  from absorbing a productive session's follow-up. Telemetry and other cameras are
+  not deferred. A refresh hint outside the grace sets the mode flags like a poll hint
   would; it is never folded directly into the baseline, which would silently drop
   genuine new activity reported only by the refresh.
 
@@ -168,8 +198,10 @@ queue rebuild, backup/restore format change or rollback change is needed.
   hints and own sessions preserve the anchor, so the end is fixed and restart-safe
   (persisted in `ubox_intake`). A genuinely newer hint moves it monotonically rather
   than leaving the current recheck anchored to an old backlog in the other mode.
-- Once the window expires, the flag is cleared and the baseline advances only to the
-  listing-derived `opened - 2`, never to the session close. A capture that becomes
+- Once the window expires, the flag is cleared and the baseline starts at the
+  listing-derived `opened - 2`. It may advance further only to a second that was both
+  the pre-listing hint and the actually processed second (round 5), never to the
+  session close or an arbitrary refresh/media timestamp. A capture that becomes
   visible only after the window expired is found on the next genuinely new hint;
   this remainder is a documented limit.
 - There are no periodic idle SD scans: a session runs only when a due flag is set.
@@ -274,6 +306,13 @@ cases for both T+62 control runs, duplicate hints and restart, failed refreshes,
 both cross-mode backlog directions, a permanently missing clip, photo backoff in
 video/unset mode and legacy video delivery. Existing empty-card, video-recheck and
 echo-chain tests continue to prove bounded self-activity.
+
+The [completion regressions](../../tests/test_ubox_completion.py) started with four
+failures and four controls passing on `e326fa3` and now pass all eight. Ten separate
+[completion controls](../../tests/test_ubox_completion_controls.py) cover T+60,
+refresh timeout with an identical hint, refresh-only restart state and telemetry,
+two-route delivery in both modes, two-camera refresh behavior, and proof that a newer
+media timestamp cannot cover an older unprocessed hint.
 
 Offline only: synthetic inventories and type-3 vectors, real parsers, simulated relay
 counterparts, temporary SQLite databases, controlled clocks and intercepted SMTP. See

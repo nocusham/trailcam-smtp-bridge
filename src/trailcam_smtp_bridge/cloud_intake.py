@@ -163,8 +163,12 @@ class Intake:
         if selected:
             record_history(self.db, list(selected), list(selected.values()), now)
 
-    async def refresh_now(self):
-        """Refresh UBox activity once on the current authenticated session."""
+    async def refresh_now(self, *, defer_activity_for=None):
+        """Refresh devices, deferring one camera's activity hint when requested.
+
+        Device selection, history, telemetry and other cameras still run; the named
+        camera's hint is left for its completion path to apply with consistent state.
+        """
         if self.provider != 'ubox' or self.session is None or self.refresh_devices is None:
             raise ValueError('No active UBox session')
         session_ref, _ = self.session
@@ -177,7 +181,10 @@ class Intake:
         now = int(time.time())
         self._history(selected, now)
         if self.on_devices is not None:
-            self.on_devices(list(selected.values()), now, set())
+            if defer_activity_for is None:
+                self.on_devices(list(selected.values()), now, set())
+            else:
+                self.on_devices(list(selected.values()), now, set(), defer_activity_for)
         return devices
 
     async def cycle(self, now):

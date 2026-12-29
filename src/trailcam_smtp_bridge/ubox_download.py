@@ -347,16 +347,17 @@ async def _complete(db, profile, opened, closed, stamp, clips_left, photos_pendi
     extend the deadline. Unproductive sessions set reason='empty_scan' so the next
     hint inside the longer grace is absorbed as a likely own-session echo. A
     post-refresh hint is applied through _apply_hint exactly like a poll hint, so
-    activity reported only by the refresh is never silently absorbed. Without open
-    work the baseline advances only to the listing-derived `opened - 2`, never to
-    `closed`, so activity between listing and close remains reportable even after
-    a failed refresh.
+    activity reported only by the refresh is never silently absorbed. The refresh
+    defers this camera's poll-side hint until completion while telemetry and other
+    cameras continue. Without open work the baseline starts at `opened - 2` and may
+    advance to `stamp` only when that exact pre-listing hint was processed. It never
+    advances to `closed` or to an arbitrary refresh/media timestamp.
     """
     key = profile.queue_key
     post_active = None
     if not clips_left and not photos_pending and refresh_devices is not None:
         try:
-            devices = await refresh_devices()
+            devices = await refresh_devices(defer_activity_for=key)
             post_active = _activity(select_device(devices, uid=profile.uid), profile.uid)
         except sqlite3.Error:
             raise
@@ -381,7 +382,8 @@ async def _complete(db, profile, opened, closed, stamp, clips_left, photos_pendi
             new_pending = None
         next_due = (closed + MIN_SESSION_GAP_S if clips_left
                     else closed + RECHECK_DELAY_S if recheck else 0)
-        hint = max(new_pending or 0, opened - 2 if new_pending is None else 0)
+        covered = stamp if new_pending is None and stamp is not None and stamp == pending else 0
+        hint = max(new_pending or 0, opened - 2 if new_pending is None else 0, covered)
         db.execute('''UPDATE ubox_intake SET last_session_utc=?,
                       last_scan_utc=MAX(last_scan_utc,start_utc,?),more_clips=?,
                       pending_active_utc=?,next_due=?,baseline_active_utc=?,
@@ -584,15 +586,17 @@ async def _complete_photo(db, profile, opened, closed, stamp, photos_left, clips
     cannot extend the deadline. Unproductive sessions set reason='empty_scan' so
     the next hint inside the longer grace is absorbed as a likely own-session echo.
     A post-refresh hint is applied through _apply_hint exactly like a poll hint.
-    Without open work the baseline advances only to the listing-derived
-    `opened - 2`, never to `closed`, so activity between listing and close remains
-    reportable even after a failed refresh.
+    The refresh defers this camera's poll-side hint until completion while telemetry
+    and other cameras continue. Without open work the baseline starts at
+    `opened - 2` and may advance to `stamp` only when that exact pre-listing hint
+    was processed. It never advances to `closed` or an arbitrary refresh/media
+    timestamp.
     """
     key = profile.queue_key
     post_active = None
     if not photos_left and not clips_pending and refresh_devices is not None:
         try:
-            devices = await refresh_devices()
+            devices = await refresh_devices(defer_activity_for=key)
             post_active = _activity(select_device(devices, uid=profile.uid), profile.uid)
         except sqlite3.Error:
             raise
@@ -616,7 +620,8 @@ async def _complete_photo(db, profile, opened, closed, stamp, photos_left, clips
         more_clips = int(clips_pending > 0)
         next_due = (closed + MIN_SESSION_GAP_S if photos_left
                     else closed + RECHECK_DELAY_S if recheck else 0)
-        hint = max(new_pending or 0, opened - 2 if new_pending is None else 0)
+        covered = stamp if new_pending is None and stamp is not None and stamp == pending else 0
+        hint = max(new_pending or 0, opened - 2 if new_pending is None else 0, covered)
         db.execute('''UPDATE ubox_intake SET last_session_utc=?,
                       last_scan_utc=MAX(last_scan_utc,start_utc,?),more_clips=?,
                       pending_active_utc=?,next_due=?,baseline_active_utc=?,
