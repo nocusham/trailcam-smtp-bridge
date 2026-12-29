@@ -102,7 +102,7 @@ def _event_kind(itemid: object, stamp: object, raw: object) -> str:
         return 'invalid'
     if 'video_derived' in metadata and not isinstance(metadata['video_derived'], dict):
         return 'invalid'
-    return 'manual'
+    return 'sd'
 
 
 def _collect_evidence(db: sqlite3.Connection, key: str, provider: str) -> list[_IdentityEvidence]:
@@ -149,7 +149,7 @@ def _manual_residual_times(group: _IdentityEvidence) -> tuple[set[int], bool]:
         kind = _event_kind(group.itemid, stamp, raw)
         if kind == 'invalid':
             invalid_metadata = True
-        if kind in ('manual', 'invalid') and _valid_sd_time(stamp):
+        if kind in ('sd', 'invalid') and _valid_sd_time(stamp):
             times.add(stamp)
     return times, invalid_metadata
 
@@ -188,7 +188,7 @@ def _evidence_times(groups: list[_IdentityEvidence], provider: str) -> tuple[set
                 unclear.add(group.ubox_time)
                 continue
             residual_times = _residual_times(group)
-            invalid_metadata = any(_event_kind(group.itemid, stamp, raw) != 'manual'
+            invalid_metadata = any(_event_kind(group.itemid, stamp, raw) != 'sd'
                                    for stamp, raw in group.event_records)
             affected = {group.ubox_time, *downloads}
             conflict = (invalid_download or invalid_cleanup or invalid_metadata

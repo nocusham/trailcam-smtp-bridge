@@ -34,6 +34,9 @@ _PATH_DETAILS = {
     ('ubox', MEDIA_MODE_VIDEO_JPEG): (
         'ubox_passive_activity', 'ubox_sd_clip', 'sd_intake', 'ubox_session_refresh',
     ),
+    ('ubox', MEDIA_MODE_PHOTO): (
+        'ubox_passive_activity', 'ubox_sd_original', 'sd_intake', 'ubox_session_refresh',
+    ),
 }
 
 

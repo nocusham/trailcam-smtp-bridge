@@ -39,6 +39,7 @@ from trailcam_smtp_bridge import (
     health_alerts,
     history,
     mail_message,
+    media_paths,
     queue_schema,
     route_state,
     trailcam_service,
@@ -612,7 +613,7 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
             self.assertIn('# media_mode = "photo"', generated)
             self.assertIn('# media_mode = "video_jpeg"', generated)
             self.assertNotIn('\nmedia_mode =', generated)
-        self.assertNotIn('Automatic UBox video-to-JPEG', ubox_toml)
+        self.assertNotIn('UBox photo requires type-3 SD originals', ubox_toml)
         self.assertIn('schema-5', devices.format_table([record], provider='ubox'))
         with tempfile.TemporaryDirectory() as tmp:
             for provider in ('ucon', 'ubox'):
@@ -1441,6 +1442,10 @@ class MediaModeWorkerTests(unittest.TestCase):
         video_reader.assert_not_awaited()
 
     def _paired_camera_config(self, provider, *, include_working=True):
+        # Both UBox paths now exist. Simulate an unavailable reader for the isolation tests.
+        if provider == 'ubox':
+            self.enterContext(patch.dict(media_paths._PATH_DETAILS))
+            del media_paths._PATH_DETAILS['ubox', 'photo']
         blocked_mode = 'video_jpeg' if provider == 'ucon' else 'photo'
         working_mode = 'photo' if provider == 'ucon' else 'video_jpeg'
         route = UCON_ROUTE if provider == 'ucon' else UBOX_ROUTE

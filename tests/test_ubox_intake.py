@@ -176,18 +176,7 @@ class EvidenceWorkerTests(unittest.IsolatedAsyncioTestCase):
                              (UNKNOWN, UNKNOWN, UNKNOWN))
 
 
-@unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg required for video delivery')
-class WorkerTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        with tempfile.TemporaryDirectory() as folder:
-            source = Path(folder) / 'fixture.mp4'
-            base = _base_frame((320, 180))
-            frames = [base.copy() for _ in range(10)]
-            frames[4] = _with_blob(base, (50, 50, 110, 110), (240, 210, 100))
-            _encode_mp4(source, frames, fps=2, codec=_fast_codec())
-            cls.payload = source.read_bytes()
-
+class UBoxWorkerFixture(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = _private_file(self.root / 'config.toml', CONFIG)
@@ -287,6 +276,19 @@ class WorkerTests(unittest.TestCase):
     def rows(self, query):
         with closing(open_queue(self.queue)) as db:
             return db.execute(query).fetchall()
+
+
+@unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg required for video delivery')
+class WorkerTests(UBoxWorkerFixture):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'fixture.mp4'
+            base = _base_frame((320, 180))
+            frames = [base.copy() for _ in range(10)]
+            frames[4] = _with_blob(base, (50, 50, 110, 110), (240, 210, 100))
+            _encode_mp4(source, frames, fps=2, codec=_fast_codec())
+            cls.payload = source.read_bytes()
 
     def test_idle_restart_motion_post_refresh_echo_and_later_motion(self):
         self.worker((T, T-60), (T+10, T-60), (T+20, T-60))

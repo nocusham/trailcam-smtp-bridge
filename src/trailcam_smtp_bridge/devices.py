@@ -86,9 +86,8 @@ TOML_REVIEW_REMINDER = (
     'path automatically from device settings.'
 )
 UBOX_TOML_REMINDER = (
-    'Automatic UBox video-to-JPEG path is implemented; the UBox original-photo path is not. '
-    'Check [cameras.video_jpeg] and [[cameras.smtp_routes]] before enabling. An explicit wish '
-    'does not prove hardware capability, and the bridge never changes camera settings.'
+    'UBox photo requires type-3 SD originals (verified offline only). Use video_jpeg for '
+    'video-only cameras and review [cameras.video_jpeg] before enabling.'
 )
 CHECK_MODES_WARNING = (
     'WARNING: --check-modes opens one bounded read-only relay session per listed camera; this '

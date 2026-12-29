@@ -983,12 +983,12 @@ class DevicesCliTests(unittest.TestCase):
         self.assert_no_secrets(stdout, stderr)
         self.assertIn('close the UBox app', stderr)
         self.assertIn('Keep this output private', stderr)
-        self.assertIn('Automatic UBox video-to-JPEG', stderr)
+        self.assertIn('UBox photo requires type-3 SD originals', stderr)
         self.assertIn('media_mode', stderr)
         self.assertIn('Verify the camera setting before enabling', stderr)
         self.assertIn('does not change it or select the processing path automatically', stderr)
         self.assertIn('# UBox device name: XEGA Wald', stdout)
-        self.assertNotIn('Automatic UBox video-to-JPEG', stdout)
+        self.assertNotIn('UBox photo requires type-3 SD originals', stdout)
         self.assertNotIn('Verify the camera setting before enabling', stdout)
         self.assertNotIn('Reminder:', stdout)
         self.assertIn('# Photo capability: unknown; video capability: unknown; current mode: unknown.', stdout)
@@ -1155,7 +1155,7 @@ class DevicesCliTests(unittest.TestCase):
         self.assertEqual(code_s, 0)
         mock_fetch.assert_awaited_once_with(SECRET_UBOX_ACCOUNT, SECRET_UBOX_PASSWORD, provider='ubox')
         self.assertIn('UBOX-PROMPT-01', out_s.getvalue())
-        self.assertIn('Automatic UBox video-to-JPEG', err_s.getvalue())
+        self.assertIn('UBox photo requires type-3 SD originals', err_s.getvalue())
         self.assert_no_secrets(out_s.getvalue(), err_s.getvalue())
 
 

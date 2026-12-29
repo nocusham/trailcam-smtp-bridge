@@ -94,6 +94,13 @@ class OriginalBlocks:
         evidence.expected_blocks = self.total
         self._parts: dict[int, bytes] = {}
 
+    def check_camera_time(self, zone: ZoneInfo) -> None:
+        """Compare a recognizable local timestamp only outside a DST fold."""
+        prefix = timestamp_prefix(self.name)
+        if (prefix is not None and not ambiguous_local_second(self.record, zone)
+                and prefix != motion_second(self.record, zone)):
+            self.evidence.reject('capture_second', Reason.IDENTITY)
+
     def request(self) -> bytes:
         return struct.pack('<4I4xIxB1202xH6xI', 3, 0, 1224, 262, self.record.start_time,
                            ORIGINAL_FILE_TYPE, self.total, self.size)

@@ -44,7 +44,7 @@ def add_download(db, key, itemid, sd_time):
 
 def add_event(db, key, itemid, stamp, raw=None):
     if raw is None:
-        match = re.fullmatch(r'ubox-sd-(0|[1-9][0-9]*)', itemid)
+        match = re.fullmatch(r'ubox-(?:sd|photo)-(0|[1-9][0-9]*)', itemid)
         automatic = (key.startswith('ubox:') and match is not None
                      and int(match.group(1)) <= 0xffffffff)
         raw = metadata(itemid, stamp, kind=4 if automatic else 1)

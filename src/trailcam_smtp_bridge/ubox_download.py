@@ -1,27 +1,30 @@
-"""Passive UBox activity hints and sequential, verified SD clip delivery."""
+"""Passive SD activity hints and sequential UBox clip or original delivery."""
 import hashlib
 import json
 import sqlite3
 import tempfile
 import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from . import route_state
 from .camera import CameraError, Reason, Stage, p4p_relay
 from .camera.ubox_relay import UBoxReader, unique_videos
 from .camera_selection import SelectionError, relay_credentials, select_device
 from .camera_telemetry import device_info, integer
-from .cloud_image import validate_video_jpeg
+from .cloud_image import validate_original, validate_video_jpeg
 from .cloud_providers import split_camera_key
 from .download_retry import FAILURE_REASONS, record_camera_incident
 from .event_metadata import event_battery
 from .health_alerts import observe
 from .media_evidence import select_evidence_device
 from .media_retention import capture_cutoff
-from .native_download import retry_reason
+from .native_download import receipt, retry_reason, write_native
 from .queue_download import store_download
 from .queue_smtp import DeliveryError
 from .safe_diagnostics import VideoDecodeError, VideoValidationError
+from .sd_photo_evidence import new_photo_candidates
+from .sd_photo_selection import InventoryError, InventoryFailure, select_photo_candidates
 from .video_delivery import _encode_base_jpeg, _save_private_new
 from .video_jpeg import render_clip_scene, video_attachment_filename
 
@@ -36,18 +39,21 @@ def _activity(device, uid):
     return integer(info.get('latest_active_utc'), 1, 4102444800)
 
 
-def sync_ubox_activity(db, key, device, now):
+def sync_sd_activity(db, key, device, now):
     """Baseline the first valid hint. Preserve pending work across idle polls and failures."""
-    provider, uid = split_camera_key(key)
-    if provider != 'ubox' or device.get('device_uid') != uid or type(now) is not int or now <= 0:
-        raise ValueError('Invalid UBox observation')
+    _, uid = split_camera_key(key)
+    if device.get('device_uid') != uid or type(now) is not int or now <= 0:
+        raise ValueError('Invalid SD observation')
     stamp = _activity(device, uid)
     if stamp is None:
         return
     with db:
         db.execute('BEGIN IMMEDIATE')
-        baseline, last = db.execute('SELECT baseline_active_utc,last_session_utc FROM sd_intake '
-                                    'WHERE camera_uid=?', (key,)).fetchone()
+        row = db.execute('SELECT baseline_active_utc,last_session_utc FROM sd_intake '
+                         'WHERE camera_uid=?', (key,)).fetchone()
+        if row is None:
+            raise ValueError('Missing SD intake state')
+        baseline, last = row
         if baseline is not None and stamp <= baseline:
             return
         if baseline is None or (last is not None and stamp <= last + SELF_ACTIVITY_GRACE_S):
@@ -57,7 +63,7 @@ def sync_ubox_activity(db, key, device, now):
                        'WHERE camera_uid=?', (stamp, key))
 
 
-def ubox_due(db, key, now, *, routes=None):
+def sd_due(db, key, now, *, routes=None):
     if not db.execute('''SELECT 1 FROM sd_intake WHERE camera_uid=?
             AND (pending_active_utc IS NOT NULL OR more_items=1) AND next_due<=?
             AND (last_session_utc IS NULL OR last_session_utc<=?)''',
@@ -69,8 +75,16 @@ def ubox_due(db, key, now, *, routes=None):
     return any(not route_state.blocked(db, key, r.recipient.lower()) for r in routes)
 
 
-def _itemid(stamp):
+sync_ubox_activity = sync_sd_activity
+ubox_due = sd_due
+
+
+def _clip_id(stamp):
     return f'ubox-sd-{stamp}'
+
+
+def _photo_id(stamp):
+    return f'ubox-photo-{stamp}'
 
 
 def select_unprocessed_clips(db, key, records, *, start_utc, now, automatic_days=90):
@@ -78,15 +92,16 @@ def select_unprocessed_clips(db, key, records, *, start_utc, now, automatic_days
     begin = max(start_utc, capture_cutoff(now, automatic_days))
     candidates = unique_videos(records, begin, now + 60)
     known = '''SELECT 1 FROM downloads WHERE camera_uid=:key AND sd_time=:stamp
-               UNION ALL SELECT 1 FROM downloads WHERE camera_uid=:key AND itemid=:id
-               UNION ALL SELECT 1 FROM events WHERE camera_uid=:key AND itemid=:id
-               UNION ALL SELECT 1 FROM delivery_marks WHERE camera_uid=:key AND itemid=:id
-               UNION ALL SELECT 1 FROM media_cleanup WHERE camera_uid=:key AND itemid=:id LIMIT 1'''
+               UNION ALL SELECT 1 FROM downloads WHERE camera_uid=:key AND itemid IN (:clip,:photo)
+               UNION ALL SELECT 1 FROM events WHERE camera_uid=:key AND itemid IN (:clip,:photo)
+               UNION ALL SELECT 1 FROM delivery_marks WHERE camera_uid=:key AND itemid IN (:clip,:photo)
+               UNION ALL SELECT 1 FROM media_cleanup WHERE camera_uid=:key AND itemid IN (:clip,:photo) LIMIT 1'''
     return [r for r in candidates if not db.execute(
-        known, {'key': key, 'stamp': r.start_time, 'id': _itemid(r.start_time)}).fetchone()]
+        known, {'key': key, 'stamp': r.start_time, 'clip': _clip_id(r.start_time),
+                'photo': _photo_id(r.start_time)}).fetchone()]
 
 
-async def _read_one(db, profile, device, now, automatic_days, *, evidence=None):
+async def _read_one(db, profile, device, now, automatic_days, *, photo, evidence):
     key = profile.queue_key
     start, last = db.execute('SELECT start_utc,last_scan_utc FROM sd_intake WHERE camera_uid=?',
                              (key,)).fetchone()
@@ -100,15 +115,21 @@ async def _read_one(db, profile, device, now, automatic_days, *, evidence=None):
     if not peers:
         timeout = directory.dns_timeouts or directory.query_timeouts
         raise CameraError(Stage.OPEN, Reason.TIMEOUT if timeout else Reason.UNAVAILABLE)
-    reader = UBoxReader(uid, password, relay=peers[0], alternatives=peers[1:])
+    reader = UBoxReader(uid, password, relay=peers[0], alternatives=peers[1:],
+                        camera_zone=ZoneInfo(profile.camera_timezone))
     session_id = evidence.begin_session(profile) if evidence is not None else None
     try:
         reader.open()
         pages = reader.pages(begin, now + 60)
-        rows = (row for page in pages for row in page.records)
-        clips = select_unprocessed_clips(db, key, rows, start_utc=begin, now=now, automatic_days=automatic_days)
-        clip = reader.clip(clips[0]) if clips else None
-        if clips and clip.recording != clips[0]:
+        if photo:
+            items = new_photo_candidates(db, key, select_photo_candidates(pages, begin, now + 60))
+            read = reader.photo
+        else:
+            rows = (row for page in pages for row in page.records)
+            items = select_unprocessed_clips(db, key, rows, start_utc=begin, now=now, automatic_days=automatic_days)
+            read = reader.clip
+        item = read(items[0]) if items else None
+        if items and item.recording != items[0]:
             raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
     finally:
         try:
@@ -123,14 +144,28 @@ async def _read_one(db, profile, device, now, automatic_days, *, evidence=None):
                     profile, device, reader.capture_mode, source='ubox_access_reply',
                     observed_utc=closed, session=session_id,
                 )
-    return clip, max(0, len(clips) - 1), closed
+    return item, max(0, len(items) - 1), closed
+
+
+def _store_photo(args, profile, routes, device, original):
+    stamp = original.recording.start_time
+    ident = _photo_id(stamp)
+    meta = {
+        'itemid': ident, 'et_utc': stamp, 'type': 4,
+        'sd_event_type': original.recording.event_type,
+        'battery': event_battery(device_info(device, profile.uid) or {}),
+    }
+    targets = [(r.route_name, r.recipient) for r in routes]
+    store_download(args.queue_db, profile.queue_key, ident, stamp, stamp, args.output_dir,
+                   lambda folder: write_native(original, folder), validate_original,
+                   expected=receipt(original), new_event=(json.dumps(meta, allow_nan=False), targets))
 
 
 def _store_clip(args, profile, routes, device, clip):
     """Decode only after logout. Neither the offer name nor a temporary path enters the queue."""
     key = profile.queue_key
     stamp = clip.recording.start_time
-    ident = _itemid(stamp)
+    ident = _clip_id(stamp)
     cfg = profile.video_jpeg.to_config()
     filename = video_attachment_filename(stamp, timezone=profile.camera_timezone, camera_name=profile.name)
     with tempfile.TemporaryDirectory() as folder:
@@ -191,7 +226,7 @@ async def _complete(db, profile, opened, closed, stamp, remaining, refresh_devic
         except sqlite3.Error:
             raise
         except Exception:
-            # A cloud refresh is best effort. Never retry a committed clip because it failed.
+            # A cloud refresh is best effort. Never retry a committed item because it failed.
             print(f'Camera {profile.name}: post-session activity refresh unavailable.')
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -207,13 +242,21 @@ async def _complete(db, profile, opened, closed, stamp, remaining, refresh_devic
     observe(db, 'camera', key, healthy=True, now=closed)
 
 
-async def download_ubox_one(db, args, profile, devices, policy, settings, *, automatic_days=90,
-                            refresh_devices=None, evidence=None):
-    """Caller holds the queue lock. A burst drains one verified video per eligible cycle."""
+async def download_ubox_one(db, args, profile, devices, policy, settings, **options):
+    return await _download_one(db, args, profile, devices, policy, settings, photo=False, **options)
+
+
+async def download_ubox_photo_one(db, args, profile, devices, policy, settings, **options):
+    return await _download_one(db, args, profile, devices, policy, settings, photo=True, **options)
+
+
+async def _download_one(db, args, profile, devices, policy, settings, *, photo, automatic_days=90,
+                        refresh_devices=None, evidence=None):
+    """Caller holds the queue lock. A burst drains one verified item per eligible cycle."""
     key = profile.queue_key
     routes = profile.selected()
     now = int(time.time())
-    if not ubox_due(db, key, now, routes=routes):
+    if not sd_due(db, key, now, routes=routes):
         print(f'Camera {profile.name}: no due UBox activity; no relay.')
         return 0
     # Reserve the gap before network I/O, including across worker interruption.
@@ -221,9 +264,11 @@ async def download_ubox_one(db, args, profile, devices, policy, settings, *, aut
         db.execute('UPDATE sd_intake SET next_due=? WHERE camera_uid=?', (now + MIN_SESSION_GAP_S, key))
     try:
         device = select_evidence_device(profile, devices)
-        clip, remaining, closed = await _read_one(
-            db, profile, device, now, automatic_days, evidence=evidence,
+        item, remaining, closed = await _read_one(
+            db, profile, device, now, automatic_days, photo=photo, evidence=evidence,
         )
+    except InventoryError as error:
+        reason = 'list_incomplete' if error.reason == InventoryFailure.INCOMPLETE else 'list_invalid'
     except CameraError as error:
         reason = retry_reason(error) or 'relay_unavailable'
     except TimeoutError:
@@ -232,18 +277,23 @@ async def download_ubox_one(db, args, profile, devices, policy, settings, *, aut
         reason = 'relay_unavailable'
     else:
         try:
-            if clip is not None:
+            if item is not None and photo:
+                _store_photo(args, profile, routes, device, item)
+                if evidence is not None:
+                    evidence.observe_original(profile, device, item, source='native_original', observed_utc=closed)
+            elif item is not None:
                 if evidence is not None:
                     evidence.observe_clip(
-                        profile, device, clip, source='ubox_verified_clip', observed_utc=closed,
+                        profile, device, item, source='ubox_verified_clip', observed_utc=closed,
                     )
-                _store_clip(args, profile, routes, device, clip)
+                _store_clip(args, profile, routes, device, item)
         except (VideoDecodeError, VideoValidationError, DeliveryError, OSError):
-            reason = 'video_decode'
+            reason = 'download_invalid' if photo else 'video_decode'
         else:
-            await _complete(db, profile, now, closed, clip.recording.start_time if clip else None,
+            await _complete(db, profile, now, closed, item.recording.start_time if item else None,
                             remaining, refresh_devices)
-            print(f'Camera {profile.name}: UBox clips downloaded={int(clip is not None)}, remaining={remaining}.')
+            kind = 'photos' if photo else 'clips'
+            print(f'Camera {profile.name}: UBox {kind} downloaded={int(item is not None)}, remaining={remaining}.')
             return 0
     _failure(db, key, int(time.time()), reason, policy, settings)
     print(f'Camera {profile.name}: UBox retry scheduled; reason={reason}.')
