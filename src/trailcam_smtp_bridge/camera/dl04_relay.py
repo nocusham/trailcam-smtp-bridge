@@ -1,4 +1,4 @@
-"""Single-use DL04 connection for settings, an optional SD list and one opt-in original."""
+"""Single-use DL04 connection for settings, an optional SD list and one opt-in download."""
 import secrets
 import struct
 from collections.abc import Iterator
@@ -20,6 +20,14 @@ from .p4p_relay import (
     RelayEndpoint,
     normalize_endpoints,
     wake_multi_relay,
+)
+from .sd_clip import (
+    ClipTransfer,
+    VerifiedClip,
+    clip_data_request,
+    clip_metadata_request,
+    parse_clip_offer,
+    unique_videos,
 )
 
 _MAX_FRAME = 2 * 1024 * 1024
@@ -429,6 +437,49 @@ class DL04Reader:
         self.meter.start('metadata_request')
         self.evidence.phase = 'metadata'
         result = self._original(recording)
+        self.evidence.phase = 'transferred'
+        return result
+
+    def clip(self, recording: Recording) -> VerifiedClip:
+        if self._selection is None or self.evidence.phase != 'listed':
+            raise CameraError(Stage.DOWNLOAD, Reason.CLOSED)
+        begin, end = self._selection
+        self._selection = None
+        if (not isinstance(recording, Recording) or not recording.valid()
+                or not 0 < recording.length < 65535
+                or not begin <= recording.start_time < end
+                or [row for row in unique_videos(self.inventory, begin, end)
+                    if row.start_time == recording.start_time] != [recording]):
+            raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+        self.evidence.phase = 'metadata'
+        self._batch(clip_metadata_request(recording))
+        offer = None
+        deadline = monotonic() + 15
+        while offer is None and monotonic() < deadline:
+            offers = [parse_clip_offer(body) for kind, code, _, body in self._poll(deadline)
+                      if kind in (4, 0x1000004) and code == 261]
+            if offers:
+                if any(candidate != offers[0] for candidate in offers):
+                    raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+                offer = offers[0]
+        if offer is None or monotonic() >= deadline:
+            raise CameraError(Stage.DOWNLOAD, Reason.TIMEOUT)
+        transfer = ClipTransfer(recording, offer)
+        self.evidence.phase = 'data'
+        self._batch(clip_data_request(recording, transfer))
+        deadline = monotonic() + 45
+        drain = None
+        while monotonic() < (drain or deadline):
+            for kind, code, _, body in self._poll(drain or deadline):
+                if kind not in (4, 0x1000004):
+                    continue
+                if code == 263:
+                    transfer.add(body)
+                elif code == 261 and parse_clip_offer(body) != offer:
+                    raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+            if transfer.complete and drain is None:
+                drain = min(deadline, monotonic() + dl04_sd.DRAIN_SECONDS)
+        result = transfer.finish()
         self.evidence.phase = 'transferred'
         return result
 

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from trailcam_smtp_bridge import device_inspection as inspection
 from trailcam_smtp_bridge import devices as devices_mod
-from trailcam_smtp_bridge import ubox_download
+from trailcam_smtp_bridge import media_paths, ubox_download
 from trailcam_smtp_bridge.camera import CameraError, Reason, Stage
 from trailcam_smtp_bridge.camera_selection import SelectionError
 from trailcam_smtp_bridge.camera import dl04_relay, dl04_sd, p4p_relay, ubox_relay
@@ -113,7 +113,7 @@ class OutputBoundaryTests(unittest.TestCase):
             (CONFIRMED, EXCLUDED, 'ucon', 'photo'),
             (CONFIRMED, EXCLUDED, 'ubox', 'photo'),
             (EXCLUDED, CONFIRMED, 'ubox', 'video_jpeg'),
-            (EXCLUDED, CONFIRMED, 'ucon', None),
+            (EXCLUDED, CONFIRMED, 'ucon', 'video_jpeg'),
             (CONFIRMED, CONFIRMED, 'ucon', None),
             (CONFIRMED, UNKNOWN, 'ucon', None),
             (UNKNOWN, UNKNOWN, 'ucon', None),
@@ -122,6 +122,10 @@ class OutputBoundaryTests(unittest.TestCase):
             with self.subTest(photo=photo, video=video, provider=provider):
                 record = self.record(photo, video, mode='video')
                 self.assertEqual(devices_mod._recommend_media_mode(record, provider), expected)
+        record = self.record(EXCLUDED, CONFIRMED, mode='video')
+        with patch.dict(media_paths._PATH_DETAILS):
+            del media_paths._PATH_DETAILS['ucon', 'video_jpeg']
+            self.assertIsNone(devices_mod._recommend_media_mode(record, 'ucon'))
 
     def test_mode_alone_never_recommends_and_toml_stays_commented(self):
         import tomllib

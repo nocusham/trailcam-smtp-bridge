@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from PIL import Image
 
-from trailcam_smtp_bridge import cloud_api, queue_schema, route_state, trailcam_service
+from trailcam_smtp_bridge import cloud_api, media_paths, queue_schema, route_state, trailcam_service
 from trailcam_smtp_bridge.camera_smtp import load_profiles
 from trailcam_smtp_bridge.cloud_image import validate_original
 from trailcam_smtp_bridge.cloud_intake import init_intake
@@ -120,7 +120,8 @@ def media_state(media):
     }
 
 
-def run_worker(config, queue, media, now, *, init_check=None, healthy_cloud=False, uid=UID):
+def run_worker(config, queue, media, now, *, init_check=None, healthy_cloud=False, uid=UID,
+               missing_path=False):
     output = io.StringIO()
     send = Mock()
     cleanup = Mock(return_value=(0, 0, 0))
@@ -167,6 +168,11 @@ def run_worker(config, queue, media, now, *, init_check=None, healthy_cloud=Fals
         patches.append(patch('trailcam_smtp_bridge.trailcam_service.init_intake', new=init_check))
     for patcher in patches:
         patcher.start()
+    if missing_path:
+        patcher = patch.dict(media_paths._PATH_DETAILS)
+        patcher.start()
+        del media_paths._PATH_DETAILS['ucon', 'video_jpeg']
+        patches.append(patcher)
     try:
         with redirect_stdout(output), redirect_stderr(output):
             rc = trailcam_service.main([
@@ -243,7 +249,8 @@ class WorkerRegressionTests(unittest.TestCase):
                 errors.append(str(exc))
                 raise
 
-        result = run_worker(config, self.queue, self.media, NOW, init_check=checking_init)
+        result = run_worker(config, self.queue, self.media, NOW, init_check=checking_init,
+                            missing_path=True)
         self.assert_rejected_without_side_effects(result, before_db, before_media)
         self.assertEqual(calls, [[]])
         self.assertEqual(errors, ['Use a new intake database, not a historical test queue'])
@@ -267,7 +274,8 @@ class WorkerRegressionTests(unittest.TestCase):
                 errors.append(str(exc))
                 raise
 
-        result = run_worker(config, self.queue, self.media, NOW, init_check=checking_init)
+        result = run_worker(config, self.queue, self.media, NOW, init_check=checking_init,
+                            missing_path=True)
         self.assert_rejected_without_side_effects(result, before_db, before_media)
         self.assertEqual(calls, [[]])
         self.assertEqual(errors, ['Diagnostic queue cannot be used for managed intake'])
@@ -302,11 +310,11 @@ class WorkerRegressionTests(unittest.TestCase):
                 for table in ('cloud_runtime', 'cloud_cursors', 'sd_intake')
             }
         config = write_config(self.root, config_text('video_jpeg', routes))
-        first = run_worker(config, self.queue, self.media, NOW)
+        first = run_worker(config, self.queue, self.media, NOW, missing_path=True)
         self.assertEqual(first.rc, 1, first.output)
         self.assertEqual(first.send.call_count, 1, first.output)
         self.assertEqual(first.send.call_args.args[0]['To'], 'ready@example.invalid')
-        second = run_worker(config, self.queue, self.media, NOW + 60)
+        second = run_worker(config, self.queue, self.media, NOW + 60, missing_path=True)
         self.assertEqual(second.rc, 1, second.output)
         self.assertEqual(second.send.call_count, 0, second.output)
         with closing(open_queue(self.queue)) as db:
@@ -330,7 +338,7 @@ class WorkerRegressionTests(unittest.TestCase):
         config = write_config(self.root, config_text('video_jpeg'))
         with closing(open_queue(self.queue)):
             pass
-        result = run_worker(config, self.queue, self.media, NOW)
+        result = run_worker(config, self.queue, self.media, NOW, missing_path=True)
         self.assertEqual(result.rc, 1, result.output)
         result.send.assert_not_called()
         result.open_mock.assert_not_awaited()

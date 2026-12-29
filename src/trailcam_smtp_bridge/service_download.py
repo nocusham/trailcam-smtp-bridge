@@ -114,7 +114,8 @@ def delivery_hold(db, row):
     except (TypeError, ValueError):
         meta = None
     derived = isinstance(meta, dict) and meta.get('source_kind') == 'video_derived'
-    sd_clip = (derived and uid.startswith('ubox:') and ident == f'ubox-sd-{stamp}'
+    sd_clip = (derived and uid.startswith(('ucon:', 'ubox:'))
+               and ident == f'{uid.split(":", 1)[0]}-sd-{stamp}'
                and type(stamp) is int and type(sd) is int and stamp == sd
                and meta.get('type') == 4 and isinstance(meta.get('video_derived'), dict)
                and 'clip_path' not in meta['video_derived'])

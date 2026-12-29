@@ -2,7 +2,7 @@ English | [Deutsch](README.de.md)
 
 # Trailcam SMTP Bridge
 
-Send photos from Ucon and UBox (UBIA) trail cameras to SMTP mailboxes or third-party image portals. This self-hosted bridge verifies **Ucon SD originals** (reference camera DEATTI DL04) and uses FFmpeg and Pillow to turn **UBox PIR clips** into JPEGs (verified on XEGA XG-23 and WOLFANG WT08). [UBox originals](docs/en/CONFIGURATION.md#ubox-originals) have passed offline tests only.
+Send photos from Ucon and UBox (UBIA) trail cameras to SMTP mailboxes or third-party image portals. This self-hosted bridge verifies **Ucon SD originals** (reference camera DEATTI DL04) and uses FFmpeg and Pillow to turn **UBox PIR clips** into JPEGs (verified on XEGA XG-23 and WOLFANG WT08). [UBox originals](docs/en/CONFIGURATION.md#ubox-originals) and [Ucon SD video clips](docs/en/CONFIGURATION.md#ucon-video-clips) have passed offline tests only.
 
 Give each camera named SMTP routes, such as a STARTTLS archive and a [single-image portal](docs/en/CONFIGURATION.md#third-party-image-portals). An optional footer identifies the camera on the emailed copy. A persistent SQLite schema-5 queue tracks retries and receipts across restarts. Health alerts, retention, backups, updates and software rollback support unattended operation.
 
@@ -14,7 +14,7 @@ All brand, product and service names and trademarks belong to their respective o
 
 ## Quickstart
 
-Use a non-root account on Linux x86-64 with Python 3.12+ (`venv` and `pip`). Automatic UBox clip conversion also needs system `ffmpeg`.
+Use a non-root account on Linux x86-64 with Python 3.12+ (`venv` and `pip`). Automatic Ucon and UBox clip conversion also needs system `ffmpeg`.
 
 1. Clone the source with `git clone https://github.com/nocusham/trailcam-smtp-bridge trailcam-src` and run `cd trailcam-src`.
 2. Follow the [local build and installation steps](docs/en/INSTALLATION.md#private-source-installation). Build the ZIP, run `install.sh` and verify the stopped installation with `inspect-fresh`.

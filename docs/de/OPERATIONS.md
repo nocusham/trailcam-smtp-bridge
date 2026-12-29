@@ -62,13 +62,17 @@ Die erzeugten Units erfordern `install-info.json`. Die negativen `ConditionPathE
 
 ### DL04-Downloads
 
-Vor dem Download wartet der Dienst, bis die Cloud-Abfrage mehr als vier Sekunden über den Aufnahmezeitpunkt hinausreicht. Nach dem Download muss eine erfolgreiche Abfrage den gespeicherten Zeitpunkt des Versuchs überschreiten. Ein geprüftes Original kann deshalb nach dem ersten Durchlauf noch auf den Versand warten. Lass den Dienst mit derselben Warteschlange weiterlaufen. Mehrdeutige Ereignisse oder unvollständige SD-Listen verhindern den Versand. Bewahre Belege und Original zur Prüfung auf. Ein Vorschaubild ersetzt kein geprüftes Original.
+Vor dem Download eines Ucon-Fotos wartet der Dienst, bis die Cloud-Abfrage mehr als vier Sekunden über den Aufnahmezeitpunkt hinausreicht. Nach dem Download muss eine erfolgreiche Abfrage den gespeicherten Zeitpunkt des Versuchs überschreiten. Diese Cursor-Sperren gelten nicht für passive Ucon-SD-Clips mit `video_jpeg`. Ein geprüftes Original kann deshalb nach dem ersten Durchlauf noch auf den Versand warten. Lass den Dienst mit derselben Warteschlange weiterlaufen. Mehrdeutige Ereignisse oder unvollständige SD-Listen verhindern den Versand. Bewahre Belege und Original zur Prüfung auf. Ein Vorschaubild ersetzt kein geprüftes Original.
 
 ### Automatische UBox-Downloads
 
 Schema 5 speichert Aktivität, Suchfortschritt und Wiederholungsversuche in `sd_intake`. Ist eine Route verfügbar, lädt der Dienst je fälligem Durchlauf höchstens ein [Originalfoto oder einen Clip](CONFIGURATION.md#automatischer-medienmodus), die älteste Aufnahme zuerst. Zwischen Sitzungen liegen mindestens 30 Sekunden. Die Suche überlappt die vorherige um bis zu 15 Minuten, begrenzt durch Erfassungsbeginn und Aufbewahrungsfrist. Sie endet 60 Sekunden nach dem Zeitpunkt der Abfrage. Aktivitätsmeldungen garantieren keine lückenlose Erfassung.
 
 Nach der letzten Aufnahme oder einer Suche ohne Treffer aktualisiert der Dienst den Ausgangswert. Bei einem Übertragungsfehler bleibt der Hinweis für einen erneuten Versuch erhalten. Fotos und Clips derselben Kamera zählen für die Duplikatprüfung in derselben SD-Sekunde als eine Aufnahme. Benachbarte Sekunden bleiben unabhängig. Für erneute SMTP-Versuche genügt das gespeicherte Original oder Basis-JPEG.
+
+### Automatische Ucon-Videodownloads
+
+Ausdrücklich mit `video_jpeg` konfigurierte Ucon-Profile verwenden wie UBox-Clips und -Fotos ebenfalls `sd_intake`. Der erste `latest_active_utc`-Wert bildet den Ausgangswert; neue Aktivität kann eine begrenzte DL04-P4P/KCP-Sitzung und einen geprüften SD-MP4-Download auslösen. Vor der FFmpeg-Umwandlung erfolgt die Abmeldung. Das erzeugte JPEG kann sofort im selben Durchlauf ohne Ucon-Cloud-Foto-Cursor zugestellt werden. Übertragungsfehler behalten den Aktivitätshinweis und die Wartezeit; Leerlauf oder Suchen ohne Treffer erzeugen keine Weckschleife. Ucon-Foto-Kameras im selben Konto behalten ihren eigenen Cloud-Cursor und ihre Ereignisabfragen. Für diesen Ucon-Videopfad liegen bisher nur Offline-Tests, keine Live-Hardwareabnahme vor.
 
 ### SMTP-Belege
 
@@ -191,7 +195,7 @@ Die vollständige Löschung erfordert den exakten kanonischen absoluten Pfad und
 | --- | --- |
 | Anmeldung nach Neustart gesperrt (`20005`) | Korrigiere die Zugangsdaten, beende andere Clients und ergänze bei einer einzelnen Abfrage im Vordergrund `--resume-login ucon` oder `--resume-login ubox`. |
 | Zugangsdaten fehlen | Prüfe `TRAILCAM_SECRETS_FILE`, Eigentümer und Dateirechte. Erzeuge alte Units neu und wiederhole die [Offline-Prüfung](CONFIGURATION.md#konfiguration-offline-prüfen). |
-| UBox meldet `video_decode` | Prüfe `ffmpeg -version` und HEVC-Unterstützung mit dem Dienstkonto. Ausstehende Aufträge werden nach einer Wartezeit erneut versucht. |
+| UBox oder Ucon meldet `video_decode` | Prüfe `ffmpeg -version` und Codec-Unterstützung mit dem Dienstkonto. Ausstehende Aufträge werden nach einer Wartezeit erneut versucht. |
 | Zusätzliche UBox-Abfrage mit `downloaded=0` | Die 4G-Kamera kann den Wechsel in den Ruhezustand 80–110 s nach dem Abmelden melden. Prüfe den [PIR-Modus](CONFIGURATION.md#ubox-pir-clips) und schalte die nicht unterstützte 24/7-Aufnahme aus. |
 | Bilder fehlen im Portal oder lassen sich keiner Kamera zuordnen | Prüfe die Empfängeradresse und verwende `mode = "single"`. Aktiviere bei einer gemeinsamen Adresse die [Bildfußzeile](CONFIGURATION.md#bildfußzeile). |
 | TLS-Fehler oder Warnung vor unverschlüsseltem SMTP | Prüfe Server, Port und Zertifikat. Die Warnung nennt nur `<camera>/<route>` und kennzeichnet unverschlüsselte Anmeldungen. Prüfe die [Einstellungen für Bildportale von Drittanbietern](CONFIGURATION.md#bildportale-von-drittanbietern), bevor du unverschlüsseltes SMTP aktivierst. |

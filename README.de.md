@@ -2,7 +2,7 @@
 
 # Trailcam SMTP Bridge
 
-Die SMTP-Bridge läuft auf deinem eigenen Linux-System und schickt Bilder von Ucon- und UBox-Wildkameras (UBIA) an SMTP-Postfächer oder Bildportale von Drittanbietern. Bei **Ucon** prüft sie die Originalfotos von der SD-Karte (Referenzmodell DEATTI DL04). Aus **PIR-Videos von UBox** erzeugt sie mit FFmpeg und Pillow JPEGs (getestet mit XEGA XG-23 und WOLFANG WT08). [UBox-Originalfotos](docs/de/CONFIGURATION.md#ubox-originalfotos) wurden bislang nur offline geprüft.
+Die SMTP-Bridge läuft auf deinem eigenen Linux-System und schickt Bilder von Ucon- und UBox-Wildkameras (UBIA) an SMTP-Postfächer oder Bildportale von Drittanbietern. Bei **Ucon** prüft sie die Originalfotos von der SD-Karte (Referenzmodell DEATTI DL04). Aus **PIR-Videos von UBox** erzeugt sie mit FFmpeg und Pillow JPEGs (getestet mit XEGA XG-23 und WOLFANG WT08). [UBox-Originalfotos](docs/de/CONFIGURATION.md#ubox-originalfotos) und [Ucon-SD-Videoclips](docs/de/CONFIGURATION.md#ucon-videoclips) wurden bislang nur offline geprüft.
 
 Richte pro Kamera benannte SMTP-Routen ein, etwa für ein Archiv mit STARTTLS und ein [Bildportal für Einzelbilder](docs/de/CONFIGURATION.md#bildportale-von-drittanbietern). Eine optionale Fußzeile kennzeichnet die Kamera auf der versendeten Kopie. Die SQLite-Warteschlange mit Schema 5 speichert Wiederholungsversuche und Versandbelege über Neustarts hinweg. Für den Dauerbetrieb stehen Warnmeldungen, automatische Bereinigung, Sicherungen, Updates und die Rückkehr zur vorherigen Programmversion bereit.
 
@@ -14,7 +14,7 @@ Alle Marken-, Produkt- und Dienstnamen sowie Warenzeichen gehören ihren jeweili
 
 ## Schnellstart
 
-Du brauchst Linux x86-64, ein Konto ohne Root-Rechte und Python 3.12 oder neuer mit `venv` und `pip`. Für die automatische Verarbeitung von UBox-Videos muss `ffmpeg` auf dem System installiert sein.
+Du brauchst Linux x86-64, ein Konto ohne Root-Rechte und Python 3.12 oder neuer mit `venv` und `pip`. Für die automatische Verarbeitung von Ucon- und UBox-Videos muss `ffmpeg` auf dem System installiert sein.
 
 1. Klone das Repository mit `git clone https://github.com/nocusham/trailcam-smtp-bridge trailcam-src` und wechsle mit `cd trailcam-src` ins Quellverzeichnis.
 2. Folge der [Installationsanleitung](docs/de/INSTALLATION.md#private-installation-aus-dem-quellcode). Erstelle das ZIP lokal, führe `install.sh` aus und prüfe die noch unbenutzte Installation mit `inspect-fresh`.
