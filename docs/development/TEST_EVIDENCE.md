@@ -2,6 +2,22 @@
 
 This index records verification checkpoints and their source commits. Capture dates, counts and limitations belong to the recorded runs. The readiness matrix and roadmap track current decisions. [Readiness matrix](PRODUCTION_READINESS.md) · [Release roadmap](RELEASE_ROADMAP.md)
 
+## Schema 5 verification
+
+### Schema-5 cross-provider live verification (#85, 2026-12-29)
+
+Operator-reported live checks used [`71f2fbbf54da`](https://github.com/nocusham/trailcam-smtp-bridge/commit/71f2fbbf54da) in fresh disposable Ubuntu x86-64 environments with CPython 3.14.4, FFmpeg 8.0.1, Pillow 13.0.0 and kcp 0.1.6. These schema-5 runs verified `ucon` + `video_jpeg`, `ubox` + `video_jpeg` and `ubox` + `photo`; together with the prior live DEATTI DL04 `ucon` + `photo` acceptance (schemas 2 and 4), all four provider/media combinations have representative live evidence. Only public reference model names and aggregated technical facts are recorded.
+
+- **`ucon` + `video_jpeg` (DEATTI DL04):** Verified a historical SD PIR clip via `DL04Reader.clip()`, skipped `event_type=3` network-wake entries, rendered `Trigger: PIR` / `Auslöser: PIR` in mail and footer, exercised `global_disturbance` fallback image selection, and reported `CAPTURE_MODE = video` through `devices --check-modes`.
+- **`ubox` + `video_jpeg` (XEGA XG-23 and WOLFANG WT08):** Verified schema-5 `sd_intake`, `classification = motion`, `Trigger: PIR` / `Auslöser: PIR` in mail and footer, 30 s SMTP pacing and follow-up `--send` delivery without a second camera wake.
+- **Cross-provider evening run in one shared schema-5 queue (`ubox` + `photo` on DEATTI DL04 and `ucon` + `video_jpeg` on WOLFANG WT08 concurrently; `cloud_cursors = 0`, `sd_intake = 2`):**
+  - Pre-run `devices --check-modes` reported `CAPTURE_MODE = video` on the WT08 in Ucon and also `CAPTURE_MODE = video` on the DL04 in UBox even though the DL04 had previously been switched to photo mode in Ucon (confirming the tested UBox app offers no photo toggle and reset the active mode to `video` when re-enrolled; XG-23 and WT08 are video-only).
+  - **DL04 (`ubox` + `photo`):** Retrieved an existing 5120 × 2880 type-3 SD original via `UBoxReader.photo()`, stored the original bytes unchanged (`downloads`), rendered a 5120 × 3142 footer delivery copy without `X-Trailcam-Source-Kind: video-derived`, and delivered over STARTTLS with `Event: Photo` / `Ereignis: Foto` and `Trigger: PIR` / `Auslöser: PIR`.
+  - **WT08 (`ucon` + `video_jpeg`):** Triggered via a genuine live PIR motion event advancing `latest_active_utc` (without database edits), verified and decoded the SD clip with `classification = motion` and `Trigger: PIR` / `Auslöser: PIR`, delivered in the follow-up `--send` cycle after 30 s SMTP pacing without a second camera wake, and cleared `sd_intake` cleanly (`pending_active_utc = None`, `more_items = 0`).
+- **4G echo observation:** The DL04 reported a new `latest_active_utc` about 85–95 s after logout, including after empty `downloaded=0` scans. This motivated the follow-up increase of `SELF_ACTIVITY_GRACE_S` to 130 s.
+
+These bounded checks do not replace a fresh schema-5 live check for `ucon` + `photo`, do not establish sustained idle behavior after the 130 s fix, and do not grant production approval. Private identifiers, addresses, paths, capture times, filenames and media hashes remain outside the repository.
+
 ## Step 9 acceptance
 
 The owner [accepted the single-image trial](https://github.com/nocusham/trailcam-smtp-bridge/issues/41#step-9-acceptance) on [`b38f3aff167e`](https://github.com/nocusham/trailcam-smtp-bridge/commit/b38f3aff167e224d6ac80de02eb1dac1513be631) before the SDK was removed. The native reader used the configured camera clock zone and SMTP over immediate TLS. The SDK was installed. The [historical plan](DL04_STEP_9.md) records the limits.

@@ -106,8 +106,8 @@ Configuration syntax and executable transport are separate:
 
 | Provider | `media_mode = "photo"` | `media_mode = "video_jpeg"` |
 | --- | --- | --- |
-| `ucon` | Cloud photo event, unique SD match and native original | Passive activity, verified SD clip converted to JPEG after logout (offline tests only) |
-| `ubox` | Verified type-3 SD original (offline tests only) | Verified SD clip converted to JPEG after logout |
+| `ucon` | Cloud photo event, unique SD match and native original (live verified) | Passive activity, verified SD clip converted to JPEG after logout (live verified on DL04 and WT08) |
+| `ubox` | Verified type-3 SD original (live verified on DL04; see app mode limit below) | Verified SD clip converted to JPEG after logout (live verified on XG-23 and WT08) |
 
 For an enabled profile with an unimplemented path, the worker reports `reason=path_not_implemented` before that camera's intake, cursor or relay access. It does not create undeliverable jobs or advance that camera's cursor. Other profiles continue, and already verified local media can still be delivered. The run reports a failure. Disabled profiles may retain either valid wish. The offline configuration check rejects an enabled profile whose explicit wish has no executable path.
 
@@ -133,7 +133,7 @@ The following synthetic example shows two cameras in the same Ucon account; it i
 | Camera | Photo capability | Video capability | Current mode | Requested processing | Executable bridge path |
 | --- | --- | --- | --- | --- | --- |
 | A | `confirmed` | `unknown` | `video` | `photo` | Available: Ucon native original |
-| B | `unknown` | `confirmed` | `photo` | `video_jpeg` | Available: Ucon SD clip to JPEG (offline tests only) |
+| B | `unknown` | `confirmed` | `photo` | `video_jpeg` | Available: Ucon SD clip to JPEG |
 
 `provider` still determines account, portal, session, telemetry and camera identity. `media_mode` adds no component to queue, route, recipient or event keys, so stored identities remain unchanged. `[cameras.video_jpeg]` contains render parameters only and never selects a mode. `[cameras.download].reader`, the SMTP route field `mode`, `mail_language`, time rules and footers remain independent. Manual `video-jpeg`, `history` and local tools keep their previous function; automatic processing is not an additional filter for manual inputs or existing deliveries.
 
@@ -147,13 +147,13 @@ The worker reads at most one original or clip per camera per cycle. For `history
 
 ### Ucon video clips
 
-Set `media_mode = "video_jpeg"` to use passive `latest_active_utc` activity and the shared `sd_intake` state. A due camera opens one bounded Ucon P4P/KCP session, downloads and verifies one SD MP4 clip, logs out, and only then enters the existing FFmpeg video-to-JPEG pipeline. The derived JPEG can be delivered in the same cycle without waiting for a Ucon cloud photo cursor. This path has passed offline tests only; live hardware acceptance is still pending.
+Set `media_mode = "video_jpeg"` to use passive `latest_active_utc` activity and the shared `sd_intake` state. A due camera opens one bounded Ucon P4P/KCP session, downloads and verifies one SD MP4 clip, logs out, and only then enters the existing FFmpeg video-to-JPEG pipeline. The derived JPEG can be delivered in the same cycle without waiting for a Ucon cloud photo cursor. Representative live checks verified a DL04 SD PIR clip with `CAPTURE_MODE = video` and a real WT08 PIR trigger after enrollment in Ucon; see the [schema-5 live evidence](../development/TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29). This is not a capability guarantee for other models.
 
 A Ucon account can combine an explicit `photo` camera with a `video_jpeg` camera. Only the photo camera uses `cloud_cursors` and cloud event polling; the video camera uses `sd_intake` and does not query cloud photo events. Omitting `media_mode` keeps Ucon on the legacy due-cloud-photo workflow. See [automatic Ucon video downloads](OPERATIONS.md#automatic-ucon-video-downloads).
 
 ### UBox originals
 
-Set `media_mode = "photo"` only for cameras that record independent type-3 SD photos. The worker requires one unambiguous still at that second, excludes network wakes (code 3) and verifies the JPEG before storing it unchanged. It never substitutes a companion image, preview or video frame. This path has only been verified offline. The tested XG-23 and WT08 are video-only.
+Set `media_mode = "photo"` only for cameras that record independent type-3 SD photos. The worker requires one unambiguous still at that second, excludes network wakes (code 3) and verifies the JPEG before storing it unchanged. It never substitutes a companion image, preview or video frame. A live DL04 check in a UBox account preserved an existing 5120 × 2880 type-3 SD original and delivered a footer copy with `Event: Photo` / `Ereignis: Foto` and `Trigger: PIR` / `Auslöser: PIR`. The tested UBox app offers no photo toggle and reset the DL04 to video mode when re-enrolled; the XG-23 and WT08 are video-only. See the [schema-5 live evidence](../development/TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29).
 
 ### UBox PIR clips
 
@@ -161,7 +161,7 @@ On XEGA XG-23 and WOLFANG WT08 choose motion-triggered PIR video. Supported dura
 
 For both UBox modes, the first `latest_active_utc` sets a baseline. With `--download`, new activity or a backlog can trigger one [SD read](OPERATIONS.md#automatic-ubox-downloads) per cycle. Idle restarts do not wake the camera. Only clips require FFmpeg, which runs after logout.
 
-`SELF_ACTIVITY_GRACE_S = 30` seconds filters activity echoes after logout. Motion in this window may wait for a later trigger. In [live checks](../development/TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26), a delayed 4G sleep update about 80–110 s later triggered at most one extra bounded empty SD scan per download, without a wake loop.
+`SELF_ACTIVITY_GRACE_S = 130` seconds filters self-activity and delayed 4G sleep-state reports arriving about 80–110 s after logout, including after empty scans, which could otherwise cause repeated polls in continuous operation. Motion inside this protection window is included at the next trigger through the 15-minute scan overlap (`UBOX_OVERLAP_S = 15 * 60`), within the intake and retention limits. The 30-second minimum session gap is unchanged. See the [schema-5 live evidence](../development/TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29).
 
 ### Video-derived JPEGs
 

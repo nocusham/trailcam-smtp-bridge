@@ -165,6 +165,10 @@ class UconVideoWorkerTests(UconWorkerFixture):
         self.ucon_directory.assert_awaited_once()
         self.sent.assert_called_once()
         self.assertEqual(self.rows('SELECT pending_active_utc FROM sd_intake'), [(None,)])
+        self.worker((T + 160, T + 150))
+        self.ucon_directory.assert_awaited_once()
+        self.sent.assert_called_once()
+        self.assertEqual(self.rows('SELECT pending_active_utc FROM sd_intake'), [(None,)])
 
     def test_failure_backoff_then_empty_scan_consumes_hint(self):
         self.ucon_directory.side_effect = CameraError(Stage.OPEN, Reason.TIMEOUT)

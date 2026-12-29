@@ -7,7 +7,7 @@
 | Issue | Next step |
 | --- | --- |
 | [#74 · Pillow](https://github.com/nocusham/trailcam-smtp-bridge/issues/74) | Once 13.1.0 is on PyPI, verify wheel availability and advisory status, update all three pins and repeat the full package and OSV checks. |
-| [#85 · UBIA compatibility](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) | UBox originals and Ucon `video_jpeg` have offline coverage. Next, validate both on suitable hardware; offline results grant no live approval. |
+| [#85 · UBIA compatibility](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) | Code and targeted hardware verification are complete, including the 130 s 4G echo guard and schema-5 live checks for Ucon `video_jpeg`, UBox `video_jpeg` and UBox `photo` (complementing prior live DL04 Ucon `photo` acceptance). A fresh schema-5 Ucon `photo` check and a sustained idle run after the 130 s fix remain open; additional models are tracked in #89. |
 | [#87 · Grouped SMTP](https://github.com/nocusham/trailcam-smtp-bridge/issues/87) | Send three originals with a two-image limit. Check both messages in the inbox, all three receipts and restart deduplication. |
 | [#88 · Power loss](https://github.com/nocusham/trailcam-smtp-bridge/issues/88) | Verify interrupted update and rollback recovery on isolated equipment. Record physical power loss separately from VM and process interruptions. |
 | [#89 · Additional camera models](https://github.com/nocusham/trailcam-smtp-bridge/issues/89) | Validate another model on hardware and report results by firmware, provider and capture mode. Track runtime changes under #85. |
@@ -42,9 +42,11 @@ The [offline tests](TEST_EVIDENCE.md#per-camera-photo-and-video-evidence-2026-12
 
 ## Remaining camera work
 
-**#85.6b · UBox originals.** The worker uses [provider-independent SD selection](SD_PHOTO_SELECTION.md), the shared type-3 verifier and schema-5 `sd_intake` for passive activity, retries and restart progress. [Offline tests](../../tests/test_ubox_photo.py) cover delivery and deduplication. Live verification needs a photo-capable UBox camera. The XG-23 and WT08 reference devices are video-only.
+**#85.6b · UBox originals.** The worker uses [provider-independent SD selection](SD_PHOTO_SELECTION.md), the shared type-3 verifier and schema-5 `sd_intake` for passive activity, retries and restart progress. [Offline tests](../../tests/test_ubox_photo.py) cover delivery and deduplication. A live DL04 check preserved an existing type-3 SD original and delivered a footer copy. The tested UBox app offers no photo toggle and reset the DL04 to video mode when re-enrolled; the XG-23 and WT08 reference devices are video-only. [Live evidence](TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29)
 
-**#85.7 · Ucon video-to-JPEG.** Implemented on the provider-neutral `sd_intake` and `sd_clip` foundation: passive activity, a bounded DL04 session, verified SD MP4 transfer, logout, FFmpeg conversion and same-cycle delivery. [Offline tests](../../tests/test_ucon_video.py) cover mixed Ucon accounts, retries, idle baselines and legacy mode separation. Live hardware verification remains open; Ucon photos retain their cloud cursor and omitted `media_mode` preserves both legacy workflows.
+**#85.7 · Ucon video-to-JPEG.** Implemented on the provider-neutral `sd_intake` and `sd_clip` foundation: passive activity, a bounded DL04 session, verified SD MP4 transfer, logout, FFmpeg conversion and same-cycle delivery. [Offline tests](../../tests/test_ucon_video.py) cover mixed Ucon accounts, retries, idle baselines, delayed 4G echoes and legacy mode separation. Representative DL04 and WT08 live checks verified the path; Ucon photos retain their cloud cursor and omitted `media_mode` preserves both legacy workflows. [Live evidence](TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29)
+
+**#85 · 4G echo protection.** `SELF_ACTIVITY_GRACE_S = 130` now covers the observed 81–102 s echoes and the later DL04 observation of about 85–95 s, including empty scans. Targeted synthetic tests cover the new boundary. A sustained idle run after this fix remains open.
 
 Validate additional triggers and statuses separately. Track new hardware evidence in [#89](https://github.com/nocusham/trailcam-smtp-bridge/issues/89).
 

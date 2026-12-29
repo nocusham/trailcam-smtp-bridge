@@ -2,13 +2,23 @@
 
 ## [Unreleased]
 
+### 4G echo protection and schema-5 live evidence ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
+
+- Raised `SELF_ACTIVITY_GRACE_S` from 30 to 130 seconds to cover delayed 4G sleep-state echoes, and recorded sanitized representative schema-5 live verification for Ucon `video_jpeg`, UBox `video_jpeg` and UBox `photo` (complementing prior live DL04 acceptance for Ucon `photo`). A fresh schema-5 Ucon `photo` check and a sustained idle run after the 130 s fix remain open.
+
 ### Ucon SD video to JPEG ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 
-- Explicit Ucon `video_jpeg` profiles now use passive `latest_active_utc` activity and the provider-neutral schema-5 `sd_intake` table. A bounded DL04 P4P/KCP session verifies one SD MP4 clip through the shared `sd_clip` protocol before logout; the existing FFmpeg pipeline can deliver the derived JPEG in the same cycle without a cloud photo cursor. Mixed Ucon accounts keep photo event polling separate, and omitting `media_mode` preserves the legacy Ucon photo and UBox clip workflows. Offline KCP, worker, FFmpeg and SMTP tests pass; live hardware acceptance remains pending. UBox SD original mail text now says `Event: Photo` / `Ereignis: Foto` instead of the numeric type.
+- Explicit Ucon `video_jpeg` profiles now use passive `latest_active_utc` activity and the provider-neutral schema-5 `sd_intake` table. A bounded DL04 P4P/KCP session verifies one SD MP4 clip through the shared `sd_clip` protocol before logout; the existing FFmpeg pipeline can deliver the derived JPEG in the same cycle without a cloud photo cursor. Mixed Ucon accounts keep photo event polling separate, and omitting `media_mode` preserves the legacy Ucon photo and UBox clip workflows. Offline KCP, worker, FFmpeg and SMTP tests plus representative DL04 and WT08 live hardware checks pass. UBox SD original mail text now says `Event: Photo` / `Ereignis: Foto` instead of the numeric type.
 
 ### UBox SD originals ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 
-- Start with a [fresh schema-5 queue](docs/en/OPERATIONS.md#sqlite-schema-5). UBox `photo` and `video_jpeg` share `sd_intake` and deduplicate by SD second. Original photos have offline coverage only. Omitting `media_mode` preserves the clip workflow.
+- Start with a [fresh schema-5 queue](docs/en/OPERATIONS.md#sqlite-schema-5). UBox `photo` and `video_jpeg` share `sd_intake` and deduplicate by SD second. Original photos have offline coverage and representative DL04 live verification; the UBox app mode limit is documented. Omitting `media_mode` preserves the clip workflow.
+
+### Regional UBIA portals, relaxed still filenames and SD trigger labels ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
+
+- Activated the session-bound regional UBIA portal rules (`portal.ubianet.com`, `portal-*.ubianet.com`, `portal.ubiam.com`, `portal-*.ubiam.com`) for both `ucon` and `ubox` through the `#98` policy, including session-bound Ucon event queries and `history`.
+- Relaxed type-3 still original filename validation to accept any safe ASCII `.jpg` / `.jpeg` basename while still checking a leading `YYYYMMDD_HHMMSS` prefix against the camera's local second outside DST folds.
+- Allowed non-PIR SD photo and video triggers (`event_type != 3`, continuing to exclude network-wake code `3`), stored `sd_event_type` in event metadata, and displayed the trigger (`PIR`, `WAKE`, raw numeric code, or `-`) in the image footer and mail body; unknown trigger codes are tracked in [#104](https://github.com/nocusham/trailcam-smtp-bridge/issues/104).
 
 ### Optional read-only camera inspection ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 

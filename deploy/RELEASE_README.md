@@ -4,7 +4,7 @@ This private Linux x86-64 build of [`trailcam-smtp-bridge`](https://github.com/n
 
 Use the trusted checkout matching `source_commit` in `manifest.json`. Verify the ZIP with the digest from the reviewed build and check its manifest before installation. Use the checkout's `install.sh` as an unprivileged owner with a new target. Run `inspect-fresh` before configuring credentials. The worker stays stopped.
 
-Use a fresh schema-5 queue (`sd_intake`), explicit providers, the native reader, verified camera clock zones and named SMTP routes. UBox type-3 originals have only been verified offline. The video-only XG-23 and WT08 require `video_jpeg` and system `ffmpeg`. Preserve current SQLite, receipts and media on program rollback. If an exchange is interrupted, keep the service stopped and follow the `--recover` procedure.
+Use a fresh schema-5 queue (`sd_intake`), explicit providers, the native reader, verified camera clock zones and named SMTP routes. Representative live checks covered all four provider/media paths, including UBox type-3 originals on the DL04; the tested UBox app offers no photo toggle and returned that camera to video mode when re-enrolled. The video-only XG-23 and WT08 require `video_jpeg` and system `ffmpeg`. Preserve current SQLite, receipts and media on program rollback. If an exchange is interrupted, keep the service stopped and follow the `--recover` procedure.
 
 The guides live in the source repository. Use the matching revision for this bundle.
 

@@ -87,7 +87,7 @@ class UBoxPhotoTests(UBoxWorkerFixture):
         self.inventory = [video(T+10)]
         self.worker((T, T), (T+60, T+10), (T+120, T+60))
         self.inventory = []
-        self.worker((T+180, T+140), (T+390, T+180))
+        self.worker((T+240, T+200), (T+450, T+240))
         self.assertEqual([len(peer.controls) for peer in self.sessions], [4, 4])
         self.assertEqual(self.rows('SELECT pending_active_utc,more_items,failures FROM sd_intake'), [(None, 0, 0)])
         self.sent.assert_not_called()

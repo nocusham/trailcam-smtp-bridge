@@ -72,7 +72,7 @@ After the last item or an empty scan, the worker refreshes the baseline. A faile
 
 ### Automatic Ucon video downloads
 
-Explicit Ucon `video_jpeg` profiles also use `sd_intake`, alongside UBox clips and photos. The first `latest_active_utc` value baselines the camera; new activity can trigger one bounded DL04 P4P/KCP session and verified SD MP4 download. Logout precedes FFmpeg conversion, and the derived JPEG can be delivered immediately in the same cycle without a Ucon cloud photo cursor. Failed transfers retain pending activity and backoff; idle or empty scans do not create a wake loop. Ucon photo cameras in the same account keep their separate cloud cursor and event polling. This Ucon video path has offline coverage only, not live hardware acceptance.
+Explicit Ucon `video_jpeg` profiles also use `sd_intake`, alongside UBox clips and photos. The first `latest_active_utc` value baselines the camera; new activity can trigger one bounded DL04 P4P/KCP session and verified SD MP4 download. Logout precedes FFmpeg conversion, and the derived JPEG can be delivered immediately in the same cycle without a Ucon cloud photo cursor. Failed transfers retain pending activity and backoff; idle or empty scans do not create a wake loop. Ucon photo cameras in the same account keep their separate cloud cursor and event polling. Representative live checks on the DL04 and WT08 verified this path; see the [schema-5 live evidence](../development/TEST_EVIDENCE.md#schema-5-cross-provider-live-verification-85-2026-12-29).
 
 ### SMTP receipts
 
@@ -196,7 +196,7 @@ Purge requires the exact canonical absolute path and no embedded mounts. It can 
 | Login remains blocked after restart (`20005`) | Correct the account, stop other clients and add `--resume-login ucon` or `--resume-login ubox` to one foreground poll. |
 | Credentials missing | Check `TRAILCAM_SECRETS_FILE`, ownership and permissions. Regenerate old units and repeat the [offline check](CONFIGURATION.md#offline-preflight). |
 | UBox or Ucon `video_decode` | Check `ffmpeg -version` and codec support under the service account. Pending work retries with backoff. |
-| Extra UBox scan with `downloaded=0` | A 4G sleep update can arrive 80–110 s after logout. Check [PIR mode](CONFIGURATION.md#ubox-pir-clips). Disable unsupported 24/7 recording. |
+| Extra UBox or Ucon scan with `downloaded=0` | Delayed 4G sleep updates 80–110 s after logout are covered by the 130 s self-activity grace window. If scans continue beyond that window, check [PIR mode](CONFIGURATION.md#ubox-pir-clips) and disable unsupported 24/7 recording. |
 | Portal misses images or mixes cameras | Check the recipient and use `mode = "single"`. For a shared address, enable the [image footer](CONFIGURATION.md#image-footer). |
 | TLS failure or unencrypted SMTP warning | Check the server, port and certificate. The warning lists only `<camera>/<route>` and flags unencrypted logins. Review the [third-party image portal settings](CONFIGURATION.md#third-party-image-portals) before enabling plain SMTP. |
 | `smtp_oversize` | Compare serialized MIME size with `max_message_bytes` and server `SIZE`. Video quality already steps down to the configured minimum. Preserve the held file and receipt. Later images can proceed. |
