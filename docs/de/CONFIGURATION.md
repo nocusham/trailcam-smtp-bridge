@@ -106,12 +106,12 @@ Konfigurationssyntax und ausführbarer Transport sind getrennt:
 
 | Provider | `media_mode = "photo"` | `media_mode = "video_jpeg"` |
 | --- | --- | --- |
-| `ucon` | Implementiert: Cloud-Fotoereignis, eindeutige SD-Zuordnung, natives Original | Gültiger Wunsch, aber kein implementierter Bridge-Pfad; passiver Auslöser und dauerhafte Fortschrittsverwaltung bleiben offen |
-| `ubox` | Gültiger Wunsch, aber kein implementierter Bridge-Pfad; eigenständige Fotoauswahl, Originalübertragung und Fortschritt bleiben offen | Implementiert: passiver Aktivitätshinweis, vollständig verifizierter SD-Clip, JPEG nach Sitzungsende |
+| `ucon` | Cloud-Fotoereignis, eindeutige SD-Zuordnung und natives Original | Nicht verfügbar |
+| `ubox` | Geprüftes Typ-3-Original von der SD-Karte (nur offline getestet) | Geprüfter SD-Clip, nach Sitzungsende in ein JPEG umgewandelt |
 
 Bei einem aktivierten Profil ohne implementierten Pfad meldet der Worker `reason=path_not_implemented`, bevor Intake, Cursor oder Relay dieser Kamera zugreifen. Es entstehen keine unzustellbaren Aufträge und kein Cursorfortschritt für dieses Profil. Andere Profile laufen weiter, und bereits lokal verifizierte Medien können weiterhin zugestellt werden. Der Lauf meldet einen Fehler. Deaktivierte Profile dürfen jeden gültigen Wunsch enthalten. Die Offline-Konfigurationsprüfung weist ein aktiviertes Profil mit explizitem Wunsch ohne ausführbaren Pfad zurück.
 
-Ein fehlendes Feld bleibt unbestimmt; es gibt keine Provider-Vorgabe. Bestehende Profile behalten ihr bisheriges Verhalten nur über tatsächlich fällige, bereits unterstützte Arbeit: Ein Ucon-Cloud-Fotoereignis kann die vorhandene Originalplanung nutzen, und fällige UBox-Aktivität den verifizierten Clip-Ablauf. Leerlaufzyklen wählen keinen Modus und wecken keine Kamera. Falls jemals mehrere widersprüchliche Kandidaten vorliegen, verweigert die Bridge die mehrdeutige Auswahl, statt stillschweigend eine zu treffen. Ein expliziter Wunsch wird nie überschrieben, und unbekannte Fähigkeit allein blockiert keinen bewährten Pfad.
+Ohne `media_mode` verarbeitet der Dienst nur fällige Ucon-Cloud-Fotos oder UBox-Clips. Wähle für UBox-Originalfotos ausdrücklich `photo`. Der Dienst wechselt den Modus weder aufgrund der Kameraeinstellung noch bei fehlenden Aufnahmen.
 
 #### Kameranachweise und Verarbeitung sind vier verschiedene Sachverhalte
 
@@ -124,7 +124,7 @@ Ein fehlendes Feld bleibt unbestimmt; es gibt keine Provider-Vorgabe. Bestehende
 
 Nur ein integritätsgeprüftes eigenständiges Originalfoto oder ein vollständig verifizierter Clip aus einem ohnehin fälligen Abruf bestätigt die entsprechende Fähigkeit genau für diese Kamera. Die Bestätigung erfolgt erst nach den bestehenden Integritätsprüfungen. Ein gelisteter SD-Kandidat, fehlender Eintrag, fehlgeschlagener Abruf, nicht implementierter Leser, manueller Import, SMTP-Beleg, gerendertes JPEG oder Video-Begleitbild reicht nicht. Kein gegenwärtiges Cloud- oder Relay-Feld ist für einen ausdrücklichen Fähigkeitsausschluss freigegeben; fehlende Informationen bleiben daher `unknown` und werden nicht als `excluded` interpretiert.
 
-Die vorhandenen schreibgeschützten Modusbeobachtungen aus den Access-Antworten beider Reader bleiben erhalten. Unbekannte, unvollständige, widersprüchliche und veraltete Modusmeldungen wählen keinen anderen Verarbeitungspfad. Nachweise werden je Kamera getrennt für den aktuellen Worker-Lauf gehalten. Ein Neustart beginnt bei `unknown`, solange nicht eine spätere gesondert geprüfte Quelle eine dauerhafte Herkunft belegt; diese Änderung ergänzt keinen Datenbank- oder Schema-Zustand. Die Erkennung löst keine zusätzliche Anmeldung, API-, Relay-, SD- oder Probeabfrage aus und weckt niemals eine Kamera.
+Der Dienst hält Nachweise zu Fähigkeiten und Aufnahmemodus je Kamera im Arbeitsspeicher. Nach einem Neustart steht der Status wieder auf `unknown`. Für diese Beobachtungen während eines geplanten Abrufs sind keine zusätzlichen Abfragen nötig.
 
 Die optionale [Prüfung mit `devices --check-modes`](INSTALLATION.md#optionale-read-only-kameraprüfung) kann deine Wahl außerhalb des Workers informieren: Sie beobachtet den aktuellen Aufnahmemodus rein lesend und gibt `PHOTO`/`VIDEO` als `yes`/`no`/`unknown` aus, den Ausgabelabels für die internen Zustände `confirmed`/`excluded`/`unknown`. In dieser Version erhält sie keine Mediennachweise; beide Fähigkeiten bleiben daher `unknown` und es wird kein Vorschlag erzeugt. Das erzeugte TOML ergänzt einen auskommentierten `media_mode`-Vorschlag nur, wenn die Fähigkeitsnachweise eindeutig sind (genau eine Fähigkeit bestätigt und die andere ausgeschlossen) und die obige Pfadmatrix für diesen Anbieter einen implementierten Pfad zeigt. Anbieter, Kontotyp oder aktueller Modus allein wählen niemals einen Modus, mehrdeutige oder fehlende Nachweise lassen beide Optionen auskommentiert, und ein ausdrücklicher Bedienerwunsch wird niemals umgedeutet.
 
@@ -145,17 +145,21 @@ Stelle die DEATTI DL04 auf Fotomodus. Der native Leser prüft den Aufnahmemodus 
 
 Pro Kamera und Durchlauf lädt der Dienst höchstens ein Original oder einen Clip. Bei `history --download` hat `--batch-limit` Vorrang vor `batch_limit` in `[cameras.download]` und danach vor `batch_limit` in `[download]` (Vorgabe 3, Bereich 1–100). Überschreitet die Zahl der nötigen Downloads die Grenze, bricht der Export vor dem Wecken der Kamera ab.
 
+### UBox-Originalfotos
+
+Wähle `media_mode = "photo"` nur für Kameras, die eigenständige Typ-3-Fotos auf der SD-Karte speichern. Der Dienst verlangt eine eindeutige Aufnahme pro Sekunde, schließt Netzwerk-Weckvorgänge (Code 3) aus und speichert das geprüfte JPEG unverändert. Er verwendet keine Begleitbilder, Vorschaubilder oder Videoframes als Ersatz. Dieser Ablauf wurde nur offline geprüft. Die getesteten XG-23 und WT08 nehmen ausschließlich Videos auf.
+
 ### UBox-PIR-Clips
 
 Wähle bei XEGA XG-23 und WOLFANG WT08 die bewegungsgesteuerte PIR-Videoaufnahme. Unterstützt werden **5 s / 10 s / 20 s**. Für zwei Einzelbilder und schwachen 4G-Empfang empfehlen wir **10 s**. **24/7-Daueraufnahme (*Vollzeitvideo*) wird nicht unterstützt.** Lange Abschnitte können die Grenzen von 1.800 dekodierten Bildern, 32 MiB oder 45 s Übertragungszeit überschreiten.
 
-Der erste Wert von `latest_active_utc` dient als Ausgangswert. Passive Abfragen und Neustarts ohne ausstehende Aufträge wecken die Kamera nicht. Mit `--download` kann neue Aktivität oder ein Rückstand eine begrenzte P4P-Sitzung für einen einzelnen Clip auslösen. Der Dienst schließt die Relay-Verbindung vor dem Start von FFmpeg und entfernt anschließend die temporäre MP4-Datei.
+In beiden UBox-Modi dient der erste Wert von `latest_active_utc` als Ausgangswert. Mit `--download` kann neue Aktivität oder ein Rückstand je Durchlauf einen [SD-Abruf](OPERATIONS.md#automatische-ubox-downloads) auslösen. Neustarts ohne offene Aufträge wecken die Kamera nicht. Nur Clips benötigen FFmpeg, das nach Sitzungsende startet.
 
 `SELF_ACTIVITY_GRACE_S = 30` Sekunden filtert Meldungen, die durch die eigene Verbindung entstehen. Für Bewegungen in diesem Zeitfenster kann der nächste Auslöser nötig sein. In den [Praxistests](../development/TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26) kam beim Wechsel in den 4G-Ruhezustand nach etwa 80–110 s eine verspätete Meldung. Sie löste je Download höchstens eine zusätzliche begrenzte SD-Abfrage ohne Treffer aus. Die Kameras wurden nicht fortlaufend geweckt.
 
 ### JPEGs aus Videos
 
-Die automatische UBox-Verarbeitung und der manuelle Befehl [`video-jpeg`](OPERATIONS.md#videos-manuell-umwandeln) nutzen `[cameras.video_jpeg]`. Explizite Befehlsoptionen überschreiben die Vorgaben für einen Aufruf.
+Die automatische Umwandlung von UBox-Clips und der manuelle Befehl [`video-jpeg`](OPERATIONS.md#videos-manuell-umwandeln) nutzen `[cameras.video_jpeg]`. Explizite Befehlsoptionen überschreiben die Vorgaben für einen Aufruf.
 
 | Schlüssel und Vorgaben | Wirkung |
 | --- | --- |

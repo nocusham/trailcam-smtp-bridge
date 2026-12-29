@@ -111,7 +111,7 @@ class OutputBoundaryTests(unittest.TestCase):
     def test_recommendation_requires_unambiguous_evidence_and_a_path(self):
         cases = (
             (CONFIRMED, EXCLUDED, 'ucon', 'photo'),
-            (CONFIRMED, EXCLUDED, 'ubox', None),
+            (CONFIRMED, EXCLUDED, 'ubox', 'photo'),
             (EXCLUDED, CONFIRMED, 'ubox', 'video_jpeg'),
             (EXCLUDED, CONFIRMED, 'ucon', None),
             (CONFIRMED, CONFIRMED, 'ucon', None),

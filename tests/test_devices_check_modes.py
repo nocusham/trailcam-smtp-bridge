@@ -495,10 +495,7 @@ class CheckModesCliTests(unittest.TestCase):
                 outcomes.append(InspectionOutcome(index, 'inspected'))
             return tuple(outcomes)
 
-        for provider, login, expected_recommendation in (
-            ('ucon', login_ok(), '# Recommended media_mode: "photo"'),
-            ('ubox', ubox_login_ok(), None),
-        ):
+        for provider, login in (('ucon', login_ok()), ('ubox', ubox_login_ok())):
             with self.subTest(provider=provider):
                 self.events.clear()
                 self.sleeps.clear()
@@ -517,10 +514,7 @@ class CheckModesCliTests(unittest.TestCase):
                 self.assertIs(parsed['cameras'][0]['enabled'], False)
                 self.assertIn('# Photo capability: yes; video capability: no; current mode: unknown.',
                               stdout)
-                if expected_recommendation is None:
-                    self.assertNotIn('Recommended media_mode', stdout)
-                else:
-                    self.assertIn(expected_recommendation, stdout)
+                self.assertIn('# Recommended media_mode: "photo"', stdout)
                 self.assertNotIn('synthetic_verified_original', stdout + stderr)
                 self.assertNotIn('synthetic_documented_capability', stdout + stderr)
 

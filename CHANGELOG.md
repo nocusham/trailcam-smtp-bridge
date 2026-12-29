@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### UBox SD originals ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
+
+- Start with a [fresh schema-5 queue](docs/en/OPERATIONS.md#sqlite-schema-5). UBox `photo` and `video_jpeg` share `sd_intake` and deduplicate by SD second. Original photos have offline coverage only. Omitting `media_mode` preserves the clip workflow.
+
 ### Optional read-only camera inspection ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 
 - `devices --check-modes` optionally inspects each listed camera read-only over at most one bounded serial relay session per invocation: a battery/mobile-data cost warning precedes the first camera access, sessions keep a 30-second gap, and an absolute 30-minute monotonic deadline is enforced with a conservative 120-second per-session upper bound (re-checked after relay discovery before the wake). Exactly one narrow SD inventory window is read. Default discovery stays passive and cloud-only, and the inspection module is imported only when the flag is present.
@@ -55,7 +59,7 @@
 
 - Added [multiple destinations per camera](docs/en/CONFIGURATION.md#named-smtp-routes) with one verified download, optional per-route footers, separate receipts, size holds, retries and fair dispatch. Each worker round gives each due destination at most one attempt.
 - Added `--route` to the configured sender, `history --send` and offline `resolve`. Historical submission checks every selected route and shares one export.
-- **New queue required.** Only `[[cameras.smtp_routes]]` and SQLite schema 2 are supported. Earlier development queues and programs are rejected without conversion. Retention preserves uncertainty and records mixed successes and expiry as `partial`. [Deployment boundary](docs/en/OPERATIONS.md#sqlite-schema-4)
+- **New queue required.** Only `[[cameras.smtp_routes]]` and SQLite schema 2 are supported. Earlier development queues and programs are rejected without conversion. Retention preserves uncertainty and records mixed successes and expiry as `partial`. [Deployment boundary](docs/en/OPERATIONS.md#sqlite-schema-5)
 
 ### Dependency review
 
@@ -65,7 +69,7 @@
 
 ### Migration required
 
-- The internal DL04 reader now handles automatic and historical originals without `p4p-camera-sdk`. Ucon/UBIA and KCP 0.1.6 remain required. [Set the native reader and camera time zone](docs/en/CONFIGURATION.md#camera-profiles) before upgrading. Enabled profiles with an explicit or implicit SDK selection stop before network use. [Software rollback](docs/en/OPERATIONS.md#sqlite-schema-4) preserves current delivery evidence.
+- The internal DL04 reader now handles automatic and historical originals without `p4p-camera-sdk`. Ucon/UBIA and KCP 0.1.6 remain required. [Set the native reader and camera time zone](docs/en/CONFIGURATION.md#camera-profiles) before upgrading. Enabled profiles with an explicit or implicit SDK selection stop before network use. [Software rollback](docs/en/OPERATIONS.md#sqlite-schema-5) preserves current delivery evidence.
 - The inventory and original probes now make one native read. See the [tool guide](tools/README.md) for historical comparison commands and offline recording review.
 - Added [SDK-free regression and installation checks](docs/development/TEST_EVIDENCE.md#sdk-removal) after [step 9 acceptance](https://github.com/nocusham/trailcam-smtp-bridge/issues/41#step-9-acceptance) on the previous build.
 

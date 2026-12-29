@@ -448,16 +448,8 @@ class DL04Reader:
         if blocks is None or monotonic() >= deadline:
             raise CameraError(Stage.DOWNLOAD, Reason.TIMEOUT)
 
-        # OriginalBlocks accepts any safe ASCII JPEG name. The card reference remains
-        # an exact comparison. A camera zone only compares names that actually start
-        # with a valid local timestamp prefix outside a DST fold; other safe names
-        # are not rejected here.
         if self._camera_zone is not None:
-            prefix = dl04_original.timestamp_prefix(blocks.name)
-            if (prefix is not None
-                    and not dl04_original.ambiguous_local_second(recording, self._camera_zone)
-                    and prefix != dl04_original.motion_second(recording, self._camera_zone)):
-                self.download.reject('capture_second', Reason.IDENTITY)
+            blocks.check_camera_time(self._camera_zone)
         elif blocks.name != self._expected_original:
             self.download.reject('card_filename', Reason.IDENTITY)
         self.evidence.phase = 'data'

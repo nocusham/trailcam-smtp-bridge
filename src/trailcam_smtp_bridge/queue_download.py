@@ -62,7 +62,7 @@ def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None,
         validate(db)
         db.execute('PRAGMA synchronous=FULL')
         db.execute('BEGIN IMMEDIATE')
-        # An automatic clip has no pre-existing cloud event. Publish its plan
+        # An SD-only capture has no pre-existing cloud event. Publish its plan
         # and receipt together so a failed write cannot suppress a later retry.
         if new_event is not None:
             raw, targets = new_event

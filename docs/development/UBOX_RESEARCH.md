@@ -94,9 +94,9 @@ Retain the event-driven approach: passive authenticated cloud polling, no direct
 
 ## 6. Recommended architecture for later multi-provider support
 
-The schema-4 worker reuses provider sessions, routing, retries, telemetry, retention and the optional image footer. The [runtime reader](../../src/trailcam_smtp_bridge/camera/ubox_relay.py) uses the shared `p4p_relay.py` directory and wake implementation. The checkout probe remains separate. The [internal camera library](INTERNAL_CAMERA_LIBRARY.md) requires no camera SDK.
+The schema-5 worker reuses provider sessions, routing, retries, telemetry, retention and the optional image footer. The [runtime reader](../../src/trailcam_smtp_bridge/camera/ubox_relay.py) uses the shared `p4p_relay.py` directory and wake implementation. The checkout probe remains separate. The [internal camera library](INTERNAL_CAMERA_LIBRARY.md) requires no camera SDK.
 
-For UBox, the first valid activity hint sets a baseline. Each later increase can trigger a read if at least one route is available and the cooldown has expired. The worker waits at least 30 seconds between sessions, suppresses delayed self-activity for 30 seconds and refreshes the baseline after draining the inventory. SD seconds are deduplicated separately for each canonical camera identity. [Operational limits](../en/OPERATIONS.md#automatic-ubox-clips)
+For UBox, the first valid activity hint sets a baseline. Each later increase can trigger a read if at least one route is available and the cooldown has expired. The worker waits at least 30 seconds between sessions, suppresses delayed self-activity for 30 seconds and refreshes the baseline after draining the inventory. SD seconds are deduplicated separately for each canonical camera identity. [Operational limits](../en/OPERATIONS.md#automatic-ubox-downloads)
 
 The reader gives slow cold starts 30 wake rounds at 0.5 seconds and a separate 16-second binding deadline. Status 3 on one endpoint leaves the others eligible. Credentials go only to the status-2 winner. Read-only settings, SD listing and a verified video transfer precede logout. Each session processes at most one clip.
 

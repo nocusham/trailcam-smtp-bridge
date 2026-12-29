@@ -308,9 +308,7 @@ class DownloadPathTests(unittest.TestCase):
                     with self.subTest(provider=provider, mode=mode, enabled=enabled):
                         profile = make_profile(provider, 'SYNTHETIC-A', mode, enabled=enabled)
                         path = download_path(profile, mode)
-                        expected = (provider == 'ucon' and mode == 'photo') or (
-                            provider == 'ubox' and mode == 'video_jpeg'
-                        )
+                        expected = provider == 'ubox' or mode == 'photo'
                         self.assertEqual(path.available, expected)
                         self.assertEqual(bool(missing_download_paths([profile])), enabled and not expected)
             legacy = make_profile(provider, 'SYNTHETIC-A')
@@ -338,7 +336,7 @@ class DownloadPathTests(unittest.TestCase):
                                            (profile.queue_key, 'due', 'archive', 'open', None, 0))
                         else:
                             with db:
-                                db.execute('UPDATE ubox_intake SET pending_active_utc=? WHERE camera_uid=?',
+                                db.execute('UPDATE sd_intake SET pending_active_utc=? WHERE camera_uid=?',
                                            (T + 10, profile.queue_key))
                         self.assertEqual(legacy_download_mode(db, profile, T + 120), expected)
                         self.assertIsNone(profile.media_mode)

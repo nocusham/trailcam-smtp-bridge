@@ -98,6 +98,14 @@ def exclusive_original(db, uid, ident, stamp, sd, extra=()):
     return not any(other != ident or value != stamp for other, value in known.items())
 
 
+def is_ubox_sd_photo(meta, uid, ident, stamp, sd):
+    return (isinstance(meta, dict) and uid.startswith('ubox:') and ident == f'ubox-photo-{stamp}'
+            and type(stamp) is int and type(sd) is int and stamp == sd
+            and meta.get('itemid') == ident and type(meta.get('et_utc')) is int and meta['et_utc'] == stamp
+            and type(meta.get('type')) is int and meta['type'] == 4
+            and 'source_kind' not in meta and 'video_derived' not in meta)
+
+
 def delivery_hold(db, row):
     """A managed download needs a later successful poll before its first submission."""
     uid, ident, stamp, raw_meta, sd = row[:5]
@@ -106,12 +114,12 @@ def delivery_hold(db, row):
     except (TypeError, ValueError):
         meta = None
     derived = isinstance(meta, dict) and meta.get('source_kind') == 'video_derived'
-    if (derived and uid.startswith('ubox:') and ident == f'ubox-sd-{stamp}'
-            and type(stamp) is int and type(sd) is int and stamp == sd
-            and meta.get('type') == 4 and isinstance(meta.get('video_derived'), dict)
-            and 'clip_path' not in meta['video_derived']):
-        # These events originate on SD. An adjacent SD second is a distinct
-        # clip, while a second identity at the same timestamp remains unsafe.
+    sd_clip = (derived and uid.startswith('ubox:') and ident == f'ubox-sd-{stamp}'
+               and type(stamp) is int and type(sd) is int and stamp == sd
+               and meta.get('type') == 4 and isinstance(meta.get('video_derived'), dict)
+               and 'clip_path' not in meta['video_derived'])
+    if sd_clip or (not derived and is_ubox_sd_photo(meta, uid, ident, stamp, sd)):
+        # SD events use exact seconds. An adjacent capture is independent.
         known = known_captures(db, uid, sd, sd + 1)
         return None if known == {ident: stamp} else 'ambiguous'
     if not exclusive_original(db, uid, ident, stamp, sd):

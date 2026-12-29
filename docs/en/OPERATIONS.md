@@ -4,9 +4,9 @@ English | [Deutsch](../de/OPERATIONS.md)
 
 Use the installation owner and the matching source checkout. Keep one writer per queue and one client per provider account. Close the phone apps. Complete the [offline preflight](CONFIGURATION.md#offline-preflight) before the first network request from the worker.
 
-## SQLite schema 4
+## SQLite schema 5
 
-Start with a **fresh queue** (`user_version = 4`). There is no in-place migration from schema 1, 2 or 3. Preserve the old installation, database, media and configuration together. Resolve uncertain mail with the matching program. Stop the old worker before using the accounts again. A new queue has no earlier receipts, so overlapping exports can duplicate mail.
+Start with a **fresh queue** (`user_version = 5`). There is no in-place migration from schemas 1–4. Preserve the old installation, database, media and configuration together. Resolve uncertain mail with the matching program. Stop the old worker before using the accounts again. A new queue has no earlier receipts, so overlapping exports can duplicate mail.
 
 ## Foreground and continuous runs
 
@@ -64,11 +64,11 @@ Generated units require `install-info.json`. Negative `ConditionPathExists=` che
 
 Automatic intake waits for the cloud cursor to pass the capture second plus four seconds before a read. After download, a successful poll must advance beyond the saved attempt time. A single cycle can leave a verified original waiting. Continue polling the same queue. Ambiguous events or incomplete SD listings block delivery. Preserve the receipts and original for review. A preview never substitutes for a verified original.
 
-### Automatic UBox clips
+### Automatic UBox downloads
 
-With [PIR video configured](CONFIGURATION.md#ubox-pir-clips), pending activity survives restarts and failures. When a route is available, each eligible cycle can fetch the oldest pending clip. Sessions are at least 30 seconds apart. The SD scan overlaps the previous scan by up to 15 minutes, bounded by intake start and retention, and ends 60 seconds beyond the cycle time. Activity hints cannot guarantee complete coverage.
+Schema 5 stores activity, scan progress and retries in `sd_intake`. When a route is available, each eligible cycle fetches at most one [original or clip](CONFIGURATION.md#automatic-media-mode), oldest first. Sessions are at least 30 seconds apart. The scan overlaps by up to 15 minutes within the intake and retention limits and ends 60 seconds beyond the cycle time. Activity hints cannot guarantee complete coverage.
 
-A derived JPEG can go out in the same cycle. Automatic SMTP retries use the stored base JPEG without another camera session. After the last clip or an empty scan, the worker tries to refresh the activity baseline.
+After the last item or an empty scan, the worker refreshes the baseline. A failed transfer keeps the hint for retry. Photos and clips share the same SD second for deduplication per camera. Adjacent seconds remain independent. SMTP retries use the stored original or base JPEG without waking the camera.
 
 ### SMTP receipts
 
@@ -128,7 +128,7 @@ After storage interruption, stop writers and preserve the current files. Preview
 
 ## Backups and restore rehearsal
 
-Run maintenance from the trusted checkout with an external Python interpreter. Stop all writers. An installed state backup requires an initialized schema-4 queue and its lock. For a completed, unused installation run `python3 -m deploy.program_backup inspect-fresh --directory "$INSTALL"` instead.
+Run maintenance from the trusted checkout with an external Python interpreter. Stop all writers. An installed state backup requires an initialized schema-5 queue and its lock. For a completed, unused installation run `python3 -m deploy.program_backup inspect-fresh --directory "$INSTALL"` instead.
 
 Treat all backups as secrets. Use fresh destinations under a private parent outside the installation. Keep a verified copy on separate storage. This example creates and checks both backups and rehearses a full restore.
 
@@ -147,7 +147,7 @@ python3 -m deploy.program_backup verify --backup "$SAVE/program"
 
 ## Updates and rollback
 
-Use a different reviewed schema-4 commit. Stop all writers, verify a backup and run [configuration preflight](CONFIGURATION.md#offline-preflight) from the candidate checkout. Rebuilds can need package downloads. Run each step separately and stop on failure.
+Use a different reviewed schema-5 commit. Stop all writers, verify a backup and run [configuration preflight](CONFIGURATION.md#offline-preflight) from the candidate checkout. Rebuilds can need package downloads. Run each step separately and stop on failure.
 
 **Before updating older routes**, replace every `password` entry in TOML with a `password_env` reference and move the value to `config/.env`. Check disabled examples too. Keep existing route names and recipients for pending deliveries. Older versions reject the new `allow_insecure_auth` key, so check compatibility before rollback. Versions without configurable mail language also reject the top-level `mail_language` key as unknown: remove that key from the retained configuration **before rolling back to such a version**. Current versions default to German when it is absent; restore the desired key after upgrading again. Existing delivery evidence remains retained.
 

@@ -2,9 +2,9 @@ English | [Deutsch](README.de.md)
 
 # Trailcam SMTP Bridge
 
-Send photos from Ucon and UBox (UBIA) trail cameras to SMTP mailboxes or third-party image portals. This self-hosted bridge verifies **Ucon SD originals** (reference camera DEATTI DL04) and uses FFmpeg and Pillow to turn **UBox PIR clips** into JPEGs (verified on XEGA XG-23 and WOLFANG WT08).
+Send photos from Ucon and UBox (UBIA) trail cameras to SMTP mailboxes or third-party image portals. This self-hosted bridge verifies **Ucon SD originals** (reference camera DEATTI DL04) and uses FFmpeg and Pillow to turn **UBox PIR clips** into JPEGs (verified on XEGA XG-23 and WOLFANG WT08). [UBox originals](docs/en/CONFIGURATION.md#ubox-originals) have passed offline tests only.
 
-Give each camera named SMTP routes, such as a STARTTLS archive and a [single-image portal](docs/en/CONFIGURATION.md#third-party-image-portals). An optional footer identifies the camera on the emailed copy. A persistent SQLite schema-4 queue tracks retries and receipts across restarts. Health alerts, retention, backups, updates and software rollback support unattended operation.
+Give each camera named SMTP routes, such as a STARTTLS archive and a [single-image portal](docs/en/CONFIGURATION.md#third-party-image-portals). An optional footer identifies the camera on the emailed copy. A persistent SQLite schema-5 queue tracks retries and receipts across restarts. Health alerts, retention, backups, updates and software rollback support unattended operation.
 
 ## Legal & Non-Affiliation Notice
 
@@ -14,7 +14,7 @@ All brand, product and service names and trademarks belong to their respective o
 
 ## Quickstart
 
-Use a non-root account on Linux x86-64 with Python 3.12+ (`venv` and `pip`). Automatic UBox processing also needs system `ffmpeg`.
+Use a non-root account on Linux x86-64 with Python 3.12+ (`venv` and `pip`). Automatic UBox clip conversion also needs system `ffmpeg`.
 
 1. Clone the source with `git clone https://github.com/nocusham/trailcam-smtp-bridge trailcam-src` and run `cd trailcam-src`.
 2. Follow the [local build and installation steps](docs/en/INSTALLATION.md#private-source-installation). Build the ZIP, run `install.sh` and verify the stopped installation with `inspect-fresh`.
@@ -37,6 +37,6 @@ Use a non-root account on Linux x86-64 with Python 3.12+ (`venv` and `pip`). Aut
 
 ## Scope and license
 
-This experimental version needs a **fresh schema-4 queue**. Earlier production approval covers a [specific DL04 setup](docs/development/RELEASE_ROADMAP.md#dl04-schema-2-production-decision). Grouped mail still awaits live acceptance. Use verified TLS or STARTTLS. Plain SMTP exposes photos, metadata and any login credentials. Review the [release roadmap](docs/development/RELEASE_ROADMAP.md), [production readiness](docs/development/PRODUCTION_READINESS.md) and [test evidence](docs/development/TEST_EVIDENCE.md) before deployment.
+This experimental version needs a **fresh schema-5 queue**. Earlier production approval covers a [specific DL04 setup](docs/development/RELEASE_ROADMAP.md#dl04-schema-2-production-decision). Grouped mail still awaits live acceptance. Use verified TLS or STARTTLS. Plain SMTP exposes photos, metadata and any login credentials. Review the [release roadmap](docs/development/RELEASE_ROADMAP.md), [production readiness](docs/development/PRODUCTION_READINESS.md) and [test evidence](docs/development/TEST_EVIDENCE.md) before deployment.
 
 [MIT License](LICENSE). The [`_p4p.py` codec](src/trailcam_smtp_bridge/camera/_p4p.py) retains its upstream MIT notice and disclaimer. `kcp==0.1.6` is a separate dependency. Build privately from source. The local ZIP contains no third-party wheels.

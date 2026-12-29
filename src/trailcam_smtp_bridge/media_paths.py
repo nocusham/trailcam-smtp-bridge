@@ -32,7 +32,10 @@ _PATH_DETAILS = {
         'ucon_cloud_photo', 'native_original', 'cloud_cursors+events', 'ucon_session',
     ),
     ('ubox', MEDIA_MODE_VIDEO_JPEG): (
-        'ubox_passive_activity', 'ubox_sd_clip', 'ubox_intake', 'ubox_session_refresh',
+        'ubox_passive_activity', 'ubox_sd_clip', 'sd_intake', 'ubox_session_refresh',
+    ),
+    ('ubox', MEDIA_MODE_PHOTO): (
+        'ubox_passive_activity', 'ubox_sd_original', 'sd_intake', 'ubox_session_refresh',
     ),
 }
 
@@ -112,9 +115,9 @@ def assess_download_path(db, profile, mode, intake):
             reason = 'event_source_mismatch'
         elif not callable(intake.refresh_devices):
             reason = 'refresh_unavailable'
-        elif not db.execute('SELECT 1 FROM ubox_intake WHERE camera_uid=?',
+        elif not db.execute('SELECT 1 FROM sd_intake WHERE camera_uid=?',
                             (profile.queue_key,)).fetchone():
-            reason = 'ubox_intake_unavailable'
+            reason = 'sd_intake_unavailable'
     return replace(path, available=reason is None, reason=reason) if reason else path
 
 

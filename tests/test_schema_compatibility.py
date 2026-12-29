@@ -54,7 +54,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
         (state / 'events.sqlite3.lock').touch(mode=0o600)
         create_backup(config, state, destination)
         self.assertEqual(check_backup_schema(destination),
-                         {'schema_contract': 4, 'tables': 24})
+                         {'schema_contract': 5, 'tables': 24})
         verify_backup(destination)
         rehearse(destination, self.root / 'rehearsal')
         (destination / 'config/config.toml').write_text('# changed\n')
@@ -63,7 +63,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
 
     def test_actual_startup_schema(self):
         before = self.db.serialize()
-        self.assertEqual(check_schema(self.db), {'schema_contract': 4, 'tables': 24})
+        self.assertEqual(check_schema(self.db), {'schema_contract': 5, 'tables': 24})
         self.assertEqual(self.db.serialize(), before)
 
     def test_every_table_is_required(self):
@@ -72,7 +72,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
 
     def test_legacy_versions_are_rejected_by_both_readers(self):
         from trailcam_smtp_bridge.queue_schema import validate
-        for version in (0, 2, 3):
+        for version in (0, 2, 3, 4):
             with self.subTest(version=version):
                 self.db.execute(f'PRAGMA user_version={version}')
                 with self.assertRaisesRegex(ValueError, 'schema version'):
@@ -80,16 +80,20 @@ class SchemaCompatibilityTests(unittest.TestCase):
                 with self.assertRaisesRegex(BackupError, 'schema version'):
                     check_schema(self.db)
 
-    def test_ubox_constraints_and_backup_validation(self):
+    def test_sd_constraints_and_backup_validation(self):
         db = self.db
-        for assignment in ("camera_uid='ucon:fixture'", "camera_uid='ubox:'", 'more_clips=2'):
+        self.assertEqual(db.execute('SELECT camera_uid FROM sd_intake').fetchall(), [('ubox:fixture',)])
+        with db:
+            db.execute("INSERT INTO sd_intake (camera_uid,start_utc,last_scan_utc) VALUES ('ucon:fixture',100,100)")
+            check_routes(db)
+        for assignment in ("camera_uid='other:fixture'", "camera_uid='ubox:'", 'more_items=2'):
             with self.subTest(assignment=assignment), self.assertRaises(sqlite3.IntegrityError), db:
-                db.execute('UPDATE ubox_intake SET ' + assignment)
+                db.execute('UPDATE sd_intake SET ' + assignment + " WHERE camera_uid='ubox:fixture'")
         for assignment in ("camera_uid='ubox: bad'", 'start_utc=0', 'last_scan_utc=-1',
                            "last_scan_utc='bad'", 'failures=-1', 'failures=1.5', 'next_due=-1',
                            "next_due='bad'"):
-            with self.subTest(assignment=assignment), self.assertRaisesRegex(BackupError, 'UBox intake'), db:
-                db.execute('UPDATE ubox_intake SET ' + assignment)
+            with self.subTest(assignment=assignment), self.assertRaisesRegex(BackupError, 'SD intake'), db:
+                db.execute('UPDATE sd_intake SET ' + assignment + " WHERE camera_uid='ubox:fixture'")
                 check_routes(db)
 
     def test_missing_required_table(self):
@@ -125,7 +129,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
             self.db.execute(f'PRAGMA {pragma}=1')
             with self.assertRaisesRegex(BackupError, 'version or application ID'):
                 check_schema(self.db)
-            self.db.execute(f'PRAGMA {pragma}={4 if pragma == "user_version" else 0}')
+            self.db.execute(f'PRAGMA {pragma}={5 if pragma == "user_version" else 0}')
 
 
 if __name__ == '__main__':

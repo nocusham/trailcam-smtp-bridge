@@ -11,8 +11,8 @@ REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/pyth
 MODE="${2:-}"
 [[ ( "$#" -le 2 || "$#" == 4 ) && ( -z "$MODE" || "$MODE" == --rollback-rotation || "$MODE" == --uninstall || "$MODE" == --recover ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
-OLD="${3:-$(git -C "$ROOT" log --reverse -S 'SCHEMA_VERSION = 4' --format=%H -- src/trailcam_smtp_bridge/queue_schema.py | head -n 1)}"
-INCOMPATIBLE="ff188a57c96d9b6477bb99e0635e910342df2ada"
+OLD="${3:-$(git -C "$ROOT" log --reverse -S 'SCHEMA_VERSION = 5' --format=%H -- src/trailcam_smtp_bridge/queue_schema.py | head -n 1)}"
+INCOMPATIBLE="08469127f615f2379fb314e15a9651238501081f"
 NEW="${4:-$(git -C "$ROOT" rev-parse HEAD)}"
 [[ "$OLD" =~ ^[0-9a-f]{40}$ && "$NEW" =~ ^[0-9a-f]{40}$ && "$OLD" != "$NEW" ]]
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/trailcam-update-check.XXXXXXXX")"
@@ -41,7 +41,7 @@ build_bundle() {
     mkdir "$source" "$wheels"
     git -C "$ROOT" archive "$commit" | tar -xf - -C "$source"
     "$BUILD_PY" -I -m pip --isolated wheel --no-deps --no-build-isolation --wheel-dir "$wheels" "$source"
-    # Each commit checks its own wheel name, including the schema-3 fixture.
+    # Each commit checks its own wheel name, including the schema-4 fixture.
     shopt -s nullglob
     local built=("$wheels/"*.whl)
     [[ "${#built[@]}" -eq 1 ]]
@@ -75,9 +75,9 @@ seed_state() (
 echo "=== Seed exclusively synthetic state ==="
 seed_state "$WORK/old-source"
 sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/data/events.sqlite3" "$TARGET/media/first.jpg" "$TARGET/install-info.json" "$TARGET/artifacts/current.zip" > "$WORK/before-prepare.sha256"
-# Exercise the last reviewed schema-3 program separately. Check its schema
+# Exercise the last reviewed schema-4 program separately. Check its schema
 # reader in isolation so a TOML rejection cannot hide a false pass.
-echo "=== Reject the incompatible schema-3 program before activation ==="
+echo "=== Reject the incompatible schema-4 program before activation ==="
 build_bundle "$INCOMPATIBLE" incompatible
 (
     cd "$WORK/incompatible-source"
@@ -93,14 +93,14 @@ with closing(read_db(Path(sys.argv[1]))) as db:
     except BackupError:
         pass
     else:
-        raise SystemExit('Schema-3 check unexpectedly passed')
+        raise SystemExit('Schema-4 check unexpectedly passed')
 PY_CHECK
 )
 rejected="$TARGET/backups/update-incompatible"
 if PYTHON="$REF_PY" bash "$MAINT/update.sh" --directory "$TARGET" --bundle "$WORK/incompatible.zip" \
         --commit "$INCOMPATIBLE" --sha256 "$(sha256sum "$WORK/incompatible.zip" | cut -d ' ' -f 1)" \
         --destination "$rejected" > "$WORK/incompatible.log" 2>&1; then
-    echo "Unexpected acceptance of a schema-3 program." >&2
+    echo "Unexpected acceptance of a schema-4 program." >&2
     exit 1
 fi
 # The renamed wheel allowlist can reject the legacy bundle before staging.

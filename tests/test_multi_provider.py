@@ -1,4 +1,4 @@
-"""Offline multi-provider foundation tests (Schema 4, Ucon + UBox isolation, no network)."""
+"""Offline multi-provider foundation tests (Schema 5, Ucon + UBox isolation, no network)."""
 from __future__ import annotations
 
 import asyncio
@@ -39,6 +39,7 @@ from trailcam_smtp_bridge import (
     health_alerts,
     history,
     mail_message,
+    media_paths,
     queue_schema,
     route_state,
     trailcam_service,
@@ -203,7 +204,7 @@ def _minimal_row(table: str, camera_uid: str) -> tuple:
         return (camera_uid, 'ev1', 100, 12)
     if table == 'original_repairs':
         return ('/media/a.jpg', camera_uid, 'ev1', 'a' * 64, 12, 'missing', 100)
-    if table == 'ubox_intake':
+    if table == 'sd_intake':
         return (camera_uid, 100, 100, None, None, None, 0, 0, None, None, 0, None)
     if table == 'cloud_cursors':
         return (camera_uid, 100, 100)
@@ -221,16 +222,16 @@ def _minimal_row(table: str, camera_uid: str) -> tuple:
 
 
 class MultiProviderSchemaAndBackupTests(unittest.TestCase):
-    def test_schema_4_ddl_parity_and_reject_older_schemas(self):
-        self.assertEqual(queue_schema.SCHEMA_VERSION, 4)
-        self.assertEqual(schema_compatibility.SCHEMA_VERSION, 4)
+    def test_schema_5_ddl_parity_and_reject_older_schemas(self):
+        self.assertEqual(queue_schema.SCHEMA_VERSION, 5)
+        self.assertEqual(schema_compatibility.SCHEMA_VERSION, 5)
         self.assertEqual(queue_schema.DDL, schema_compatibility.DDL)
         self.assertEqual(len(queue_schema.DDL), 24)
         self.assertEqual(len(CAMERA_TABLES), 20)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for label, version in (('schema1', 0), ('schema2', 2), ('schema3', 3)):
+            for label, version in (('schema1', 0), ('schema2', 2), ('schema3', 3), ('schema4', 4)):
                 db_path = root / f'{label}.sqlite3'
                 with closing(sqlite3.connect(db_path)) as db:
                     for ddl in queue_schema.DDL.values():
@@ -276,7 +277,7 @@ class MultiProviderSchemaAndBackupTests(unittest.TestCase):
             db.execute("INSERT INTO cloud_runtime VALUES ('ucon', 0, 0)")
             db.execute("INSERT INTO cloud_runtime VALUES ('ubox', 0, 0)")
 
-    def test_backup_check_routes_and_mixed_schema_4_roundtrip(self):
+    def test_backup_check_routes_and_mixed_schema_5_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg_dir = root / 'config'
@@ -317,7 +318,7 @@ class MultiProviderSchemaAndBackupTests(unittest.TestCase):
             self.assertEqual(state_backup.create_backup(cfg_dir, state_dir, backup_dir), {'downloaded': 2})
             state_backup.verify_backup(backup_dir)
             self.assertEqual(schema_compatibility.check_backup_schema(backup_dir),
-                             {'schema_contract': 4, 'tables': 24})
+                             {'schema_contract': 5, 'tables': 24})
             self.assertEqual(state_backup.rehearse(backup_dir, root / 'rehearse'), {'downloaded': 2})
 
             # Injecting a non-canonical binding that passes SQLite GLOB fails check_routes.
@@ -373,7 +374,7 @@ class MultiProviderSchemaAndBackupTests(unittest.TestCase):
         backup = root / 'backup'
         self.assertEqual(state_backup.create_backup(config, state, backup), {'sent': 3})
         state_backup.verify_backup(backup)
-        self.assertEqual(schema_compatibility.check_backup_schema(backup), {'schema_contract': 4, 'tables': 24})
+        self.assertEqual(schema_compatibility.check_backup_schema(backup), {'schema_contract': 5, 'tables': 24})
         self.assertEqual(state_backup.rehearse(backup, root / 'rehearse'), {'sent': 3})
 
     def test_camera_key_helpers(self):
@@ -612,8 +613,8 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
             self.assertIn('# media_mode = "photo"', generated)
             self.assertIn('# media_mode = "video_jpeg"', generated)
             self.assertNotIn('\nmedia_mode =', generated)
-        self.assertNotIn('Automatic UBox video-to-JPEG', ubox_toml)
-        self.assertIn('schema-4', devices.format_table([record], provider='ubox'))
+        self.assertNotIn('UBox photo requires type-3 SD originals', ubox_toml)
+        self.assertIn('schema-5', devices.format_table([record], provider='ubox'))
         with tempfile.TemporaryDirectory() as tmp:
             for provider in ('ucon', 'ubox'):
                 generated = devices.format_toml([record], provider=provider)
@@ -1397,7 +1398,7 @@ class MediaModeWorkerTests(unittest.TestCase):
         with closing(open_queue(queue)) as db:
             return {table: db.execute(f'SELECT * FROM {table}').fetchall()
                     for table in ('events', 'event_routes', 'downloads', 'cloud_cursors',
-                                  'ubox_intake', 'cloud_runtime')}
+                                  'sd_intake', 'cloud_runtime')}
 
     def test_explicit_wishes_dispatch_to_supported_readers(self):
         rc, out, _, photo_reader, video_reader = self._run_service(
@@ -1420,7 +1421,7 @@ class MediaModeWorkerTests(unittest.TestCase):
                     db, UCON_KEY, 'due-photo', BASE_NOW + 60, '{"type":1}',
                     [('ucon_archive', 'ucon-archive@example.invalid')],
                 )
-                db.execute('UPDATE ubox_intake SET pending_active_utc=? WHERE camera_uid=?',
+                db.execute('UPDATE sd_intake SET pending_active_utc=? WHERE camera_uid=?',
                            (BASE_NOW + 60, UBOX_KEY))
                 db.commit()
 
@@ -1441,6 +1442,10 @@ class MediaModeWorkerTests(unittest.TestCase):
         video_reader.assert_not_awaited()
 
     def _paired_camera_config(self, provider, *, include_working=True):
+        # Both UBox paths now exist. Simulate an unavailable reader for the isolation tests.
+        if provider == 'ubox':
+            self.enterContext(patch.dict(media_paths._PATH_DETAILS))
+            del media_paths._PATH_DETAILS['ubox', 'photo']
         blocked_mode = 'video_jpeg' if provider == 'ucon' else 'photo'
         working_mode = 'photo' if provider == 'ucon' else 'video_jpeg'
         route = UCON_ROUTE if provider == 'ucon' else UBOX_ROUTE
@@ -1481,7 +1486,7 @@ class MediaModeWorkerTests(unittest.TestCase):
                         expected=(hashlib.sha256(jpeg).hexdigest(), len(jpeg), 64, 48),
                     )
                     with closing(open_queue(queue)) as db:
-                        table = 'cloud_cursors' if provider == 'ucon' else 'ubox_intake'
+                        table = 'cloud_cursors' if provider == 'ucon' else 'sd_intake'
                         state['intake'] = db.execute(
                             f'SELECT * FROM {table} WHERE camera_uid=?', (blocked.queue_key,),
                         ).fetchone()
@@ -1508,7 +1513,7 @@ class MediaModeWorkerTests(unittest.TestCase):
                     self.assertEqual(refresh.__self__.provider, 'ubox')
                 with closing(open_queue(queue)) as db:
                     blocked_key = camera_key(provider, 'SYNTHETIC-BLOCKED')
-                    table = 'cloud_cursors' if provider == 'ucon' else 'ubox_intake'
+                    table = 'cloud_cursors' if provider == 'ucon' else 'sd_intake'
                     self.assertEqual(db.execute(
                         f'SELECT * FROM {table} WHERE camera_uid=?', (blocked_key,),
                     ).fetchone(), state['intake'])
@@ -1552,7 +1557,7 @@ class MediaModeWorkerTests(unittest.TestCase):
                 video_reader.assert_not_awaited()
                 with closing(open_queue(queue)) as db:
                     self.assertEqual(db.execute('SELECT COUNT(*) FROM cloud_cursors').fetchone(), (0,))
-                    self.assertEqual(db.execute('SELECT COUNT(*) FROM ubox_intake').fetchone(), (0,))
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM sd_intake').fetchone(), (0,))
                     self.assertEqual(db.execute('SELECT COUNT(*) FROM events').fetchone(), (0,))
 
     def test_invalid_media_mode_stops_before_any_network_or_queue_change(self):

@@ -6,10 +6,12 @@ import unittest
 from dataclasses import asdict, replace
 from ipaddress import IPv4Address
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from trailcam_smtp_bridge.camera import CameraError, Reason, Recording, Stage
 from trailcam_smtp_bridge.camera import _p4p as wire
 from trailcam_smtp_bridge.camera import dl04_sd, p4p_relay, ubox_relay as relay
+from .test_dl04_original import HD, data_frames, metadata
 from .test_dl04_relay import Clock, CONV, access_body, frame
 from .test_dl04_sd import ListRelay, page
 
@@ -17,6 +19,7 @@ UID, PASSWORD = 'synthetic-camera', 'synthetic-pass'
 FIRST, SECOND = ('192.0.2.1', 20001), ('198.51.100.2', 22002)
 STAMP = 1767225600
 ROW = Recording(STAMP, 12, 4, 4, 1)
+PHOTO = Recording(STAMP + 1, 65535, 5, 5, 1)
 DATA = struct.pack('>I4s4sI', 16, b'ftyp', b'isom', 0) + bytes(1210)
 
 
@@ -62,7 +65,8 @@ class UBoxReaderTests(unittest.TestCase):
         self.enterContext(patch.object(relay, 'monotonic', self.clock))
         self.enterContext(patch.object(relay.secrets, 'token_bytes', return_value=CONV))
         self.enterContext(patch.object(IPv4Address, 'is_global', True))
-        self.reader = relay.UBoxReader(UID, PASSWORD, relay=FIRST, alternatives=(SECOND,))
+        self.reader = relay.UBoxReader(UID, PASSWORD, relay=FIRST, alternatives=(SECOND,),
+                                       camera_zone=ZoneInfo('UTC'))
         self.socket.assert_not_called()
         self.addCleanup(self.reader.close)
 
@@ -83,10 +87,6 @@ class UBoxReaderTests(unittest.TestCase):
         self.assertEqual(self.reader.inventory, (ROW,))
         with self.assertRaises(CameraError):
             self.reader.pages(STAMP, STAMP + 10)
-        for bad in (replace(ROW, length=65535), replace(ROW, length=0), replace(ROW, length=8),
-                    replace(ROW, start_time=STAMP - 1), replace(ROW, src_status=True)):
-            with self.subTest(row=bad), self.assertRaises(CameraError):
-                self.reader.clip(bad)
         result = self.reader.clip(ROW)
         with self.assertRaises(CameraError):
             self.reader.clip(ROW)
@@ -108,6 +108,68 @@ class UBoxReaderTests(unittest.TestCase):
         self.assertEqual(self.reader._password, b'')
         for sensitive in (UID, PASSWORD, SECOND[0], result.filename, result.sha256_hex):
             self.assertNotIn(sensitive, json.dumps(asdict(self.reader.evidence)))
+
+    def test_type_three_original_and_shared_read_limit(self):
+        self.peer.pages = [page(2, ROW.key, PHOTO.key)]
+        self.peer.offer = metadata(HD, 'Still-05.JPEG')
+        self.peer.blocks = data_frames(HD, stamp=PHOTO.start_time)
+        self.reader.open()
+        self.reader.pages(STAMP, STAMP + 10)
+        original = self.reader.photo(PHOTO)
+        self.assertEqual((original.recording, original.filename, original.data), (PHOTO, 'Still-05.JPEG', HD))
+        self.assertEqual(original.sha256, hashlib.sha256(HD).hexdigest())
+        self.assertEqual(self.peer.controls[-2][21], 3)
+        self.assertEqual(self.peer.controls[-1][25], 3)
+        with self.assertRaises(CameraError) as error:
+            self.reader.clip(ROW)
+        self.assertEqual(error.exception.reason, Reason.CLOSED)
+
+    def test_invalid_first_read_consumes_listing(self):
+        self.peer.pages = [page(3, ROW.key, PHOTO.key, (PHOTO.start_time, 8, 4, 1))]
+        self.reader.open()
+        self.reader.pages(STAMP, STAMP + 10)
+        with self.assertRaises(CameraError) as error:
+            self.reader.photo(PHOTO)
+        self.assertEqual(error.exception.reason, Reason.IDENTITY)
+        with self.assertRaises(CameraError) as error:
+            self.reader.clip(ROW)
+        self.assertEqual(error.exception.reason, Reason.CLOSED)
+        self.assertEqual(len(self.peer.controls), 4)
+
+    def test_invalid_clip_identity_consumes_listing(self):
+        for bad in (replace(ROW, length=65535), replace(ROW, length=0), replace(ROW, length=8),
+                    replace(ROW, start_time=STAMP - 1), replace(ROW, src_status=True)):
+            with self.subTest(row=bad):
+                self.socket.return_value = ClipRelay(self.clock)
+                reader = relay.UBoxReader(UID, PASSWORD, relay=SECOND)
+                self.addCleanup(reader.close)
+                reader.open()
+                reader.pages(STAMP, STAMP + 10)
+                with self.assertRaises(CameraError) as error:
+                    reader.clip(bad)
+                self.assertEqual(error.exception.reason, Reason.IDENTITY)
+                with self.assertRaises(CameraError) as error:
+                    reader.photo(PHOTO)
+                self.assertEqual(error.exception.reason, Reason.CLOSED)
+
+    def test_reject_companion_video_checksum_and_wrong_local_time(self):
+        good = metadata(HD, 'still.jpg')
+        for medium, body, reason in (
+                (2, good, Reason.NOT_ORIGINAL), (1, good, Reason.NOT_ORIGINAL),
+                (3, offer(HD, name=b'still.jpg', digest=b'x' * 16), Reason.CHECKSUM),
+                (3, metadata(HD, '20260101_000003.jpg'), Reason.IDENTITY)):
+            with self.subTest(medium=medium, reason=reason):
+                peer = self.socket.return_value = ClipRelay(self.clock)
+                peer.pages = [page(1, PHOTO.key)]
+                peer.offer = body
+                peer.blocks = data_frames(HD, stamp=PHOTO.start_time, file_type=medium)
+                reader = relay.UBoxReader(UID, PASSWORD, relay=SECOND, camera_zone=ZoneInfo('UTC'))
+                self.addCleanup(reader.close)
+                reader.open()
+                reader.pages(STAMP, STAMP + 10)
+                with self.assertRaises(CameraError) as error:
+                    reader.photo(PHOTO)
+                self.assertEqual((error.exception.stage, error.exception.reason), (Stage.DOWNLOAD, reason))
 
     def test_thirty_wake_rounds_without_lock_or_access(self):
         self.peer.respond_wake = False

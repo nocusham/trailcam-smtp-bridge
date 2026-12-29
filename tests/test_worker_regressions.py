@@ -299,7 +299,7 @@ class WorkerRegressionTests(unittest.TestCase):
                 db.execute('UPDATE cloud_cursors SET last_end=? WHERE camera_uid=?', (T + DAY, KEY))
             before_intake = {
                 table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall()
-                for table in ('cloud_runtime', 'cloud_cursors', 'ubox_intake')
+                for table in ('cloud_runtime', 'cloud_cursors', 'sd_intake')
             }
         config = write_config(self.root, config_text('video_jpeg', routes))
         first = run_worker(config, self.queue, self.media, NOW)
@@ -336,7 +336,7 @@ class WorkerRegressionTests(unittest.TestCase):
         result.open_mock.assert_not_awaited()
         result.events_mock.assert_not_awaited()
         with closing(open_queue(self.queue)) as db:
-            for table in ('cloud_runtime', 'cloud_cursors', 'ubox_intake', 'events', 'deliveries'):
+            for table in ('cloud_runtime', 'cloud_cursors', 'sd_intake', 'events', 'deliveries'):
                 self.assertEqual(db.execute(f'SELECT COUNT(*) FROM {table}').fetchone(), (0,))
 
     def test_ubox_legacy_idle_has_no_relay_or_reader_without_ffmpeg(self):
@@ -360,7 +360,7 @@ class WorkerRegressionTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM events').fetchone(), (0,))
             self.assertEqual(db.execute('SELECT COUNT(*) FROM deliveries').fetchone(), (0,))
             self.assertEqual(db.execute(
-                'SELECT pending_active_utc FROM ubox_intake WHERE camera_uid=?', (key,),
+                'SELECT pending_active_utc FROM sd_intake WHERE camera_uid=?', (key,),
             ).fetchone(), (None,))
 
     def prepare_health_queue(self, mode, unresolved):

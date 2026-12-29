@@ -130,8 +130,8 @@ limit = 3
         init_telemetry(db)
         init_retry(db)
         append(root,db,'first',100)
-        assert check_schema(db) == {'schema_contract': 4, 'tables': 24}
-        assert db.execute('SELECT camera_uid,start_utc,last_scan_utc FROM ubox_intake').fetchall() == [
+        assert check_schema(db) == {'schema_contract': 5, 'tables': 24}
+        assert db.execute('SELECT camera_uid,start_utc,last_scan_utc FROM sd_intake').fetchall() == [
             ('ubox:fixture', 100, 100)]
     queue.chmod(0o600)
     with batch_lock(queue):
@@ -147,8 +147,8 @@ def later(root):
 def receipts(path):
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
         assert db.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
-        assert check_schema(db) == {'schema_contract': 4, 'tables': 24}
-        assert db.execute('SELECT camera_uid,start_utc,last_scan_utc FROM ubox_intake').fetchall() == [
+        assert check_schema(db) == {'schema_contract': 5, 'tables': 24}
+        assert db.execute('SELECT camera_uid,start_utc,last_scan_utc FROM sd_intake').fetchall() == [
             ('ubox:fixture', 100, 100)]
         return db.execute('SELECT itemid,accepted_utc FROM deliveries ORDER BY itemid').fetchall()
 

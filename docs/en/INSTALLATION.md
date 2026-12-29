@@ -19,7 +19,7 @@ git rev-parse HEAD
 git status --porcelain
 ```
 
-Compare the full commit ID with the revision you reviewed. Start from that clean, trusted checkout with `python3` pointing to the intended interpreter. Use a new directory for [schema 4](OPERATIONS.md#sqlite-schema-4). The default is `~/trailcam-smtp-bridge`. The parent must exist. The installer refuses an existing path, even an empty directory or a dangling symlink.
+Compare the full commit ID with the revision you reviewed. Start from that clean, trusted checkout with `python3` pointing to the intended interpreter. Use a new directory for [schema 5](OPERATIONS.md#sqlite-schema-5). The default is `~/trailcam-smtp-bridge`. The parent must exist. The installer refuses an existing path, even an empty directory or a dangling symlink.
 
 ```bash
 INSTALL="$HOME/trailcam-smtp-bridge"
@@ -97,6 +97,6 @@ The commented second route shows how to add another mailbox or a [third-party im
 
 ## Debian and Proxmox LXC
 
-Use an unprivileged container with systemd as PID 1 for service operation. Inside it, use a regular account. Check `python3 --version` (3.12+) and install matching `python3-venv`, `python3-pip` and, for UBox, `ffmpeg`. For a user unit that survives logout and starts after reboot, have an administrator run `loginctl enable-linger "$SERVICE_USER"` for the installation owner. See the [historical LXC checks](../development/LXC.md).
+Use an unprivileged container with systemd as PID 1 for service operation. Inside it, use a regular account. Check `python3 --version` (3.12+) and install matching `python3-venv`, `python3-pip` and, for UBox clips, `ffmpeg`. For a user unit that survives logout and starts after reboot, have an administrator run `loginctl enable-linger "$SERVICE_USER"` for the installation owner. See the [historical LXC checks](../development/LXC.md).
 
 Next, [configure the cameras and routes](CONFIGURATION.md) and [test the worker](OPERATIONS.md#foreground-and-continuous-runs).

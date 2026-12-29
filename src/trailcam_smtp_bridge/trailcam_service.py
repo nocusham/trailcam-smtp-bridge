@@ -176,8 +176,8 @@ async def run(args, *, monitor=None):
                         photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
                                             "AND json_extract(metadata_json,'$.type')=1", (p.queue_key, now)).fetchone()
                     else:
-                        from trailcam_smtp_bridge.ubox_download import sync_ubox_activity
-                        sync_ubox_activity(db, p.queue_key, device, now)
+                        from trailcam_smtp_bridge.ubox_download import sync_sd_activity
+                        sync_sd_activity(db, p.queue_key, device, now)
                     status = record_snapshot(db, p.queue_key, device, now, enabled=p.inactivity_warning,
                                              days=p.inactivity_days, photo_utc=photo,
                                              coverage_end=now if p.queue_key in covered else None)
@@ -277,9 +277,10 @@ async def run(args, *, monitor=None):
                 if evidence.capability(profile, medium, now) == EXCLUDED:
                     print(f'Camera {profile.name}: capability excluded; requested={mode}; no download.')
                     return 1
-                if mode == 'video_jpeg':
-                    from trailcam_smtp_bridge.ubox_download import download_ubox_one
-                    return await download_ubox_one(
+                if profile.provider == 'ubox':
+                    from trailcam_smtp_bridge.ubox_download import download_ubox_one, download_ubox_photo_one
+                    read_one = download_ubox_photo_one if mode == 'photo' else download_ubox_one
+                    return await read_one(
                         db, args, profile, devices, policy, settings, automatic_days=retention.automatic_days,
                         refresh_devices=intakes[profile.provider].refresh_now, evidence=evidence)
                 if mode == 'photo':

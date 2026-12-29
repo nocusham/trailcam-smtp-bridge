@@ -40,17 +40,19 @@ bash deploy/check-update.sh "$REF_PY"
 | --- | --- |
 | [Package](check-package.sh) | Exact pins, dependency consistency, wheel and ZIP, installed imports and CLI outside the checkout, `SDK_ABSENT=OK` and full active regression suite. |
 | [Install](check-install.sh) | Local build, digest and permission checks, overwrite refusal, installed configuration, logging, unit rendering, program backup and synthetic worker, mail, restart and history. |
-| [Update](check-update.sh) | First schema-4 commit to `HEAD` by default. Rejects the schema-3 fixture before activation and verifies the applied program, current receipts and media. See [additional lifecycle modes](../tests/README.md#installation-and-maintenance). |
+| [Update](check-update.sh) | First schema-5 commit to `HEAD` by default. Rejects the schema-4 fixture before activation and verifies the applied program, current receipts and media. See [additional lifecycle modes](../tests/README.md#installation-and-maintenance). |
 
 **Interim rule for [#74](https://github.com/nocusham/trailcam-smtp-bridge/issues/74).** While `GHSA-rr9w-vmjp-9cg9` applies to pinned `Pillow==13.0.0`, run the package gate **without the optional second OSV report argument**. Passing this gate provides no advisory clearance.
 
 For a separate [dependency review](../docs/development/DEPENDENCY_REVIEW.md), a fresh absolute report path selects commit-bound evidence mode. It reinstalls build tools, records the bundle, platform and artifact hashes, resolves capture dependencies separately and queries OSV. Review `packages`, `native.isolated_inputs` (version evidence only) and `capture_inputs`. Findings fail the gate after report creation. Incomplete builds or queries can fail earlier.
 
-## Schema 4 compatibility
+## Schema 5 compatibility
 
-[`config_compatibility.py`](config_compatibility.py) uses the candidate parsers with an explicit secrets file and no inherited credential fallback. It checks enabled provider credentials, routes and alert settings. [`schema_compatibility.py`](schema_compatibility.py) requires `user_version = 4`, `application_id = 0` and the exact reviewed SQLite catalog, including constraints and indexes. Older queues require [separate installations](../docs/en/OPERATIONS.md#sqlite-schema-4).
+UBox clips and type-3 originals share passive SD intake. Original delivery has offline coverage only. The XG-23 and WT08 reference cameras support video only.
 
-[State backups](state_backup.py) check foreign keys, canonical camera keys, UBox scan state, plans, recipient bindings, receipts and the deletion journal. Both backup modes verify source media under the queue lock. An unresolved historical send blocks verification because its export is external. Preparation, apply and rollback check compatibility and saved mailbox bindings against snapshots before exchanging program paths. Software rollback retains current state.
+[`config_compatibility.py`](config_compatibility.py) uses the candidate parsers with an explicit secrets file and no inherited credential fallback. It checks enabled provider credentials, routes and alert settings. [`schema_compatibility.py`](schema_compatibility.py) requires `user_version = 5`, `application_id = 0` and the exact reviewed SQLite catalog, including constraints and indexes. Older queues require [separate installations](../docs/en/OPERATIONS.md#sqlite-schema-5).
+
+[State backups](state_backup.py) check foreign keys, canonical camera keys, `sd_intake` state for canonical Ucon and UBox keys, plans, recipient bindings, receipts and the deletion journal. Both backup modes verify source media under the queue lock. An unresolved historical send blocks verification because its export is external. Preparation, apply and rollback check compatibility and saved mailbox bindings against snapshots before exchanging program paths. Software rollback retains current state.
 
 ## Interrupted maintenance and recovery
 

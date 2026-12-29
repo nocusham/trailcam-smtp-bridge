@@ -44,7 +44,7 @@ def add_download(db, key, itemid, sd_time):
 
 def add_event(db, key, itemid, stamp, raw=None):
     if raw is None:
-        match = re.fullmatch(r'ubox-sd-(0|[1-9][0-9]*)', itemid)
+        match = re.fullmatch(r'ubox-(?:sd|photo)-(0|[1-9][0-9]*)', itemid)
         automatic = (key.startswith('ubox:') and match is not None
                      and int(match.group(1)) <= 0xffffffff)
         raw = metadata(itemid, stamp, kind=4 if automatic else 1)
@@ -426,10 +426,10 @@ class EvidenceTests(unittest.TestCase):
         self.assertNotIn('sensitive', str(caught.exception))
 
     def test_wrong_schema_missing_table_and_closed_database_fail_closed(self):
-        self.write(lambda db: db.execute('PRAGMA user_version=3'))
+        self.write(lambda db: db.execute('PRAGMA user_version=4'))
         with self.assertRaises(ValueError):
             self.assess(self.read(), self.ucon, T)
-        self.write(lambda db: db.execute('PRAGMA user_version=4'))
+        self.write(lambda db: db.execute('PRAGMA user_version=5'))
         self.write(lambda db: db.execute('DROP TABLE delivery_marks'))
         with self.assertRaises(sqlite3.Error):
             self.assess(self.read(), self.ucon, T)

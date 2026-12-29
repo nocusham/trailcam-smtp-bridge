@@ -86,9 +86,8 @@ TOML_REVIEW_REMINDER = (
     'path automatically from device settings.'
 )
 UBOX_TOML_REMINDER = (
-    'Automatic UBox video-to-JPEG path is implemented; the UBox original-photo path is not. '
-    'Check [cameras.video_jpeg] and [[cameras.smtp_routes]] before enabling. An explicit wish '
-    'does not prove hardware capability, and the bridge never changes camera settings.'
+    'UBox photo requires type-3 SD originals (verified offline only). Use video_jpeg for '
+    'video-only cameras and review [cameras.video_jpeg] before enabling.'
 )
 CHECK_MODES_WARNING = (
     'WARNING: --check-modes opens one bounded read-only relay session per listed camera; this '
@@ -301,7 +300,7 @@ def format_table(records, *, timezone=DEFAULT_TIMEZONE, provider=DEFAULT_PROVIDE
     if inspected:
         lines.append(INSPECTION_LIMIT_NOTE)
     if records:
-        lines.append('Tip: Pass --toml to print schema-4 [[cameras]] templates with enabled = false.')
+        lines.append('Tip: Pass --toml to print schema-5 [[cameras]] templates with enabled = false.')
     return '\n'.join(lines) + '\n'
 
 
@@ -334,7 +333,7 @@ def _recommend_media_mode(record, provider):
 
 
 def format_toml(records, *, provider=DEFAULT_PROVIDER):
-    """Render schema-4 [[cameras]] configuration templates with enabled = false."""
+    """Render schema-5 [[cameras]] configuration templates with enabled = false."""
     spec = get_provider(provider)
     if not records:
         return ''
@@ -626,7 +625,7 @@ def build_parser():
     )
     parser.add_argument(
         '--toml', action='store_true',
-        help='Print schema-4 [[cameras]] configuration templates to stdout (enabled = false)',
+        help='Print schema-5 [[cameras]] configuration templates to stdout (enabled = false)',
     )
     parser.add_argument(
         '--tz', default=DEFAULT_TIMEZONE,

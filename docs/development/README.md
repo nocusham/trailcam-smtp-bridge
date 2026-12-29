@@ -8,7 +8,7 @@ Use the [repository layout](REPOSITORY_LAYOUT.md) to find the code and the [runt
 
 - [Internal camera library](INTERNAL_CAMERA_LIBRARY.md), [UBox protocol research](UBOX_RESEARCH.md) and [UBox and Ucon app analysis](UBOX_UCON_APP_ANALYSIS.md)
 - [Optional device inspection](DEVICE_INSPECTION.md) — sources, session bounds and limits of `devices --check-modes`
-- [Offline SD photo selection](SD_PHOTO_SELECTION.md) — complete-inventory rules, schema-4 evidence and deduplication limits
+- [Offline SD photo selection](SD_PHOTO_SELECTION.md) — complete-inventory rules, schema-5 evidence and deduplication limits
 - [Release roadmap](RELEASE_ROADMAP.md), [production readiness](PRODUCTION_READINESS.md) and [dependency review](DEPENDENCY_REVIEW.md)
 
 ## Historical evidence

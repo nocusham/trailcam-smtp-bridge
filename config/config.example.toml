@@ -200,7 +200,7 @@ image_footer = { enabled = true }
 #
 # [download]:
 # - batch_limit: integer 1-100 (default 3), maximum remote originals per
-#   historical export. The worker reads at most one DL04 original or UBox clip per camera
+#   historical export. The worker reads at most one original or clip per camera
 #   per cycle.
 #
 # [download_retry]:
@@ -245,9 +245,9 @@ image_footer = { enabled = true }
 #   work (Ucon cloud photo event to native original; UBox passive activity to
 #   verified clip and JPEG). There is no provider default and no automatic
 #   choice between contradictory possibilities.
-#   Executable automatic paths are currently Ucon "photo" and UBox
-#   "video_jpeg". Ucon "video_jpeg" and UBox "photo" are valid wishes but have
-#   no implemented bridge path. For an enabled profile the bridge reports
+#   Both providers support "photo". UBox requires independent type-3 SD
+#   originals (offline verification only). Use "video_jpeg" for video-only UBox
+#   cameras. For Ucon "video_jpeg" on an enabled profile the bridge reports
 #   path_not_implemented before intake, cursor or relay access, isolates that
 #   camera and continues other profiles and already verified local deliveries.
 #   Disabled profiles may retain either wish. Empty values, other spellings,
