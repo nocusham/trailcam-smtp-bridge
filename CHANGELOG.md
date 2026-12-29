@@ -4,7 +4,7 @@
 
 ### 4G echo protection and schema-5 live evidence ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 
-- Raised `SELF_ACTIVITY_GRACE_S` from 30 to 130 seconds to cover delayed 4G sleep-state echoes, and recorded sanitized representative schema-5 live verification for Ucon `video_jpeg`, UBox `video_jpeg` and UBox `photo` (complementing prior live DL04 acceptance for Ucon `photo`). A fresh schema-5 Ucon `photo` check and a sustained idle run after the 130 s fix remain open.
+- Raised `SELF_ACTIVITY_GRACE_S` from 30 to 130 seconds to cover delayed 4G sleep-state echoes, and recorded sanitized representative schema-5 live verification across all four provider/media combinations (`ucon` + `photo`, `ucon` + `video_jpeg`, `ubox` + `video_jpeg` and `ubox` + `photo`), including a 3-camera mixed-account run (`cloud_cursors = 1`, `sd_intake = 2`) and a 4-cycle idle check with zero follow-up echo wakes.
 
 ### Ucon SD video to JPEG ([#85](https://github.com/nocusham/trailcam-smtp-bridge/issues/85))
 

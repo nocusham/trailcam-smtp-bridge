@@ -7,10 +7,10 @@
 | Issue | Next step |
 | --- | --- |
 | [#74 · Pillow](https://github.com/nocusham/trailcam-smtp-bridge/issues/74) | Once 13.1.0 is on PyPI, verify wheel availability and advisory status, update all three pins and repeat the full package and OSV checks. |
-| [#85 · UBIA compatibility](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) | Code and targeted hardware verification are complete, including the 130 s 4G echo guard and schema-5 live checks for Ucon `video_jpeg`, UBox `video_jpeg` and UBox `photo` (complementing prior live DL04 Ucon `photo` acceptance). A fresh schema-5 Ucon `photo` check and a sustained idle run after the 130 s fix remain open; additional models are tracked in #89. |
 | [#87 · Grouped SMTP](https://github.com/nocusham/trailcam-smtp-bridge/issues/87) | Send three originals with a two-image limit. Check both messages in the inbox, all three receipts and restart deduplication. |
 | [#88 · Power loss](https://github.com/nocusham/trailcam-smtp-bridge/issues/88) | Verify interrupted update and rollback recovery on isolated equipment. Record physical power loss separately from VM and process interruptions. |
-| [#89 · Additional camera models](https://github.com/nocusham/trailcam-smtp-bridge/issues/89) | Validate another model on hardware and report results by firmware, provider and capture mode. Track runtime changes under #85. |
+| [#89 · Additional camera models](https://github.com/nocusham/trailcam-smtp-bridge/issues/89) | Validate another model on hardware and report results by firmware, provider and capture mode. Open targeted runtime issues if a new model needs protocol or parser changes. |
+| [#104 · Unknown SD trigger codes](https://github.com/nocusham/trailcam-smtp-bridge/issues/104) | Collect verified live evidence for non-PIR SD trigger codes before adding human-readable labels beyond `PIR` (code 4) and `WAKE` (code 3). |
 
 Until the Pillow update, keep `Pillow==13.0.0` and the dependency checks unchanged. Run `bash deploy/check-package.sh "$REF_PY"` without the optional report argument. A pass leaves the [advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) open. See the [verification gates](../../deploy/README.md#offline-verification-gates).
 
