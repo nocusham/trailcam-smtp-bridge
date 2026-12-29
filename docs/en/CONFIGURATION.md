@@ -141,7 +141,7 @@ The bridge never changes camera settings or wakes a camera to detect a mode. Dur
 
 ### Ucon photos
 
-Set the DEATTI DL04 to photo mode. The native reader checks capture mode read-only during a session and warns on `capture_mode=video`. Ambiguous SD matches or repeated local times stop the read. A photo candidate is an SD still (`length == 65535`) with any trigger code except network wake (code 3); the source status byte and a high source bit no longer exclude it. An offered original may use any safe ASCII JPEG filename. A name that starts with a valid `YYYYMMDD_HHMMSS` prefix is still compared with the camera's local second when that local time is unambiguous (no DST fold). See [delivery timing](OPERATIONS.md#dl04-downloads).
+Set the DEATTI DL04 to photo mode. The native reader checks capture mode read-only during a session and warns on `capture_mode=video`. Ambiguous SD matches stop the read. A photo candidate is an SD still (`length == 65535`) with any trigger code except network wake (code 3); the source status byte and a high source bit no longer exclude it. An offered original may use any safe ASCII JPEG filename. A name that starts with a valid `YYYYMMDD_HHMMSS` prefix is still compared with the camera's local second when that local time is unambiguous (no DST fold). See [delivery timing](OPERATIONS.md#dl04-downloads).
 
 The worker reads at most one original or clip per camera per cycle. For `history --download`, `--batch-limit` overrides `[cameras.download]` `batch_limit`, then the global `[download]` `batch_limit` (default 3, range 1–100). A selection over the remote limit stops before waking the camera.
 

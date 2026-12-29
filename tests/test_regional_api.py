@@ -1134,7 +1134,7 @@ class ProductionPortalRuleTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError('unexpected request path')
         return handler
 
-    async def test_portal_assignment_works_for_both_providers_including_event_list(self):
+    async def test_portal_assignment_works_for_both_providers(self):
         for provider in ('ubox', 'ucon'):
             spec = UBOX_PROVIDER if provider == 'ubox' else UCON_PROVIDER
             for host in ('portal-us.ubianet.com', 'portal-eu-acc.ubiam.com'):
@@ -1151,27 +1151,69 @@ class ProductionPortalRuleTests(unittest.IsolatedAsyncioTestCase):
                                 client, 'fixture@example.invalid', 'synthetic', provider=provider)
                             self.assertEqual(devices, [])
                             self.assertEqual(await list_devices(client, session, provider=provider), [])
-                            self.assertEqual(
-                                await list_cloud_events(client, session, 'synthetic-a', 100, 200),
-                                {'items': []})
                     self.assertEqual(session.api_origin, assignment)
                     self.assertTrue(session.origin_decision.is_regional)
                     self.assertEqual(session.origin_decision.rule.provider, provider)
                     self.assertEqual(session.origin_decision.rule.domain_family,
                                      host.split('.', 1)[1])
                     self.assertEqual([request.url.path for request in calls], [
-                        spec.login_path, spec.devices_path, spec.devices_path, ucon_protocol.EVENTS,
+                        spec.login_path, spec.devices_path, spec.devices_path,
                     ])
                     for request in calls[1:]:
                         self.assertEqual(request.url.host, SYNTHETIC_PUBLIC_IPV4)
                         self.assertEqual(request.headers['Host'], host)
                         self.assertEqual(request.extensions['sni_hostname'], host)
                         self.assertEqual(request.headers['X-Ubia-Auth-UserToken'], 'synthetic-token')
-                    event_request = calls[-1]
-                    self.assertEqual(json.loads(event_request.content),
-                                     {'device_uids': ['synthetic-a'], 'begin': 100, 'end': 200})
                     self.assertEqual(warning.getvalue().splitlines(),
-                                     [UNVERIFIED_REGIONAL_API_WARNING] * 3)
+                                     [UNVERIFIED_REGIONAL_API_WARNING] * 2)
+
+    async def test_ucon_event_list_uses_the_regional_session_origin(self):
+        for host in ('portal-us.ubianet.com', 'portal-eu-acc.ubiam.com'):
+            with self.subTest(host=host), simulated_dns():
+                calls = []
+                warning = io.StringIO()
+                assignment = f'https://{host}'
+                with contextlib.redirect_stderr(warning):
+                    async with httpx.AsyncClient(
+                            transport=httpx.MockTransport(
+                                self.handler_for_provider(calls, 'ucon', assignment)),
+                            follow_redirects=True, trust_env=False) as client:
+                        session, _ = await open_session(
+                            client, 'fixture@example.invalid', 'synthetic', provider='ucon')
+                        self.assertEqual(
+                            await list_cloud_events(client, session, 'synthetic-a', 100, 200),
+                            {'items': []})
+                self.assertEqual([request.url.path for request in calls], [
+                    UCON_PROVIDER.login_path, UCON_PROVIDER.devices_path, ucon_protocol.EVENTS,
+                ])
+                event_request = calls[-1]
+                self.assertEqual(event_request.url.host, SYNTHETIC_PUBLIC_IPV4)
+                self.assertEqual(event_request.headers['Host'], host)
+                self.assertEqual(event_request.extensions['sni_hostname'], host)
+                self.assertEqual(event_request.headers['X-Ubia-Auth-UserToken'], 'synthetic-token')
+                self.assertEqual(json.loads(event_request.content),
+                                 {'device_uids': ['synthetic-a'], 'begin': 100, 'end': 200})
+                self.assertEqual(warning.getvalue().splitlines(),
+                                 [UNVERIFIED_REGIONAL_API_WARNING] * 2)
+
+    async def test_ubox_session_cannot_query_the_ucon_event_list(self):
+        calls = []
+        with simulated_dns() as resolver:
+            async with httpx.AsyncClient(
+                    transport=httpx.MockTransport(
+                        self.handler_for_provider(calls, 'ubox', 'https://portal-us.ubianet.com'))
+                    ) as client:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    session, _ = await open_session(
+                        client, 'fixture@example.invalid', 'synthetic', provider='ubox')
+                calls.clear()
+                resolver.reset_mock()
+                with self.assertRaises(ApiError) as caught:
+                    await list_cloud_events(client, session, 'synthetic-a', 100, 200)
+        self.assertEqual((caught.exception.stage, caught.exception.diagnostic_kind),
+                         ('cloud event list', 'disallowed_host'))
+        self.assertEqual(calls, [])
+        self.assertEqual(resolver.call_count, 0)
 
     async def test_non_portal_hosts_stay_blocked_for_both_providers(self):
         hosts = (

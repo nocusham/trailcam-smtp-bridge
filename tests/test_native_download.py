@@ -412,11 +412,12 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(rows[0][2], rows[1][2])
         evidence = json.loads(rows[0][2])['image_footer']
         self.assertEqual(evidence['timezone'], 'Europe/Berlin')
-        labels = ('fixture | - | BAT - | SIG 2 | 01.01.2026 01:00:20 MEZ',
-                  'fixture | - | BAT 64% | SIG 2 | 01.01.2026 01:00:30 MEZ')
+        labels = ('fixture | PIR | BAT - | SIG 2 | 01.01.2026 01:00:20 MEZ',
+                  'fixture | PIR | BAT 64% | SIG 2 | 01.01.2026 01:00:30 MEZ')
         for data, rec, row, payload, entry, label in zip(
                 (HD, SECOND), records, rows, self.sent[0][1], evidence['attachments'], labels, strict=True):
             self.assertEqual((manifest.parent / rec['file']).read_bytes(), data)
+            self.assertEqual(rec['metadata']['sd_event_type'], 4)
             self.assertEqual(row[:2], (hashlib.sha256(data).hexdigest(), len(data)))
             self.assertEqual(entry['text'], label)
             self.assertEqual((entry['signal'], entry['signal_observed_utc']), (2, self.now))

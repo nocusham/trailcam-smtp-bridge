@@ -352,10 +352,11 @@ async def authenticate(client, account, password, index, *, camera_uid=None):
 async def list_cloud_events(client, headers, uid, begin, end):
     body = {'device_uids': [uid], 'begin': begin, 'end': end}
     if isinstance(headers, ProviderSession):
-        try:
-            spec = get_provider(headers.provider)
-        except ValueError:
-            raise _disallowed('cloud event list') from None
+        # The cloud event list is a pure Ucon endpoint. Never send another
+        # provider's session token to it, even on a matching regional host.
+        if headers.provider != 'ucon':
+            raise _disallowed('cloud event list')
+        spec = get_provider(headers.provider)
         target_origin, decision = _validate_provider_session(headers, spec, 'cloud event list')
         if decision is not None and decision.is_regional:
             result = await _post_regional_checked(

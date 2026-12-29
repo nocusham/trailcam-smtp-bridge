@@ -3,7 +3,10 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from trailcam_smtp_bridge.camera.contracts import NETWORK_WAKE_EVENT
+# Mirror of camera.contracts.NETWORK_WAKE_EVENT. Defined here instead of imported
+# because camera.dl04 imports this module, so importing the camera package would
+# create a circular import.
+NETWORK_WAKE_EVENT = 3
 
 
 def queued_times(path, uid, begin, end):
