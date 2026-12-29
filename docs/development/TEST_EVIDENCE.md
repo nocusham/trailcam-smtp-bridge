@@ -295,6 +295,28 @@ This slice passed offline verification on Linux x86-64 with CPython 3.12.16 and 
 | [Reader grant and offer strictness](../../tests/test_ubox_relay.py) | The shared clip/photo grant is consumed before any validation; a second `pages()` attempt, a failed `clip()`/`photo()` validation, a missing camera zone and `close()` all invalidate it. Offer parsing rejects reserved-field violations, trailing junk and non-original name forms before command 262; short and long documented name forms are accepted. |
 | State and limits | Schema 4 is unchanged (the update/rollback system keeps current state). Photo due-ness (`pending_active_utc`) and video due-ness (`more_clips`) are separate flags with cross-mode handoff; the scan window always starts at `max(start_utc, cutoff)`. The dynamic self-activity grace (30 s productive / 120 s empty), bounded recheck window (180 s anchored to the current genuine hint), listing-derived baseline and per-candidate failure budget (3 attempts) are documented in [UBOX_ORIGINAL_PHOTOS.md](UBOX_ORIGINAL_PHOTOS.md). New photo failures use the explicit `photo_` reason prefix so their persisted backoff cannot wake video or unset mode; no hidden state or schema migration was added. |
 
+### Round 4 verification on clean commit `b96bc93`
+
+Linux x86-64, CPython 3.12.16, the unchanged project pins (KCP 0.1.6, Pillow 13.0.0,
+HTTPX 0.28.1), and FFmpeg n9.0.2 with `libx265` were used. Every command exited 0.
+All counterparts were synthetic; no provider account, camera, relay or SMTP service
+was contacted.
+
+| Run | Measured result |
+| --- | --- |
+| Unchanged [timing regressions](../../tests/test_ubox_photo_timing.py) | Before: 4 tests, 4 failures on `49aa247`; after: 4 tests, OK. |
+| Separate [timing controls](../../tests/test_ubox_photo_timing_controls.py) | 10 tests, OK; together with the four originals: 14 tests, OK. |
+| Focused 23-module selection | 358 tests, OK, 0 skips. |
+| `python3 -B -m unittest discover -s tests -t .` | 1,310 tests, OK, 0 skips. |
+| `python3 -B -m unittest discover -s archive/research/xg23/tests -t .` | 25 tests, OK, 0 skips. |
+| `bash deploy/check-package.sh "$REF_PY"` | 1,310 tests, OK, 0 skips; wheel, bundle, installed imports, dependency pins and `SDK_ABSENT=OK` passed. The explicit HEVC+AAC test ran and passed. |
+| `bash deploy/check-install.sh "$REF_PY"` | Passed, including the installed synthetic worker/SMTP restart check. |
+| `bash deploy/check-update.sh "$REF_PY"` | Passed. |
+| `bash deploy/check-update.sh "$REF_PY" --rollback-rotation` | Passed; latest receipts and protected backups retained. |
+| `bash deploy/check-update.sh "$REF_PY" --recover` | Passed; interrupted exchange recovered with latest state retained. |
+| `bash deploy/check-update.sh "$REF_PY" --uninstall` | Passed; keep-data, both purge paths and external backup preservation verified. |
+| `git diff --check origin/main...HEAD` | Clean. |
+
 ## Reference runs L1-L3
 
 | Historical checkpoint | Recorded evidence |
