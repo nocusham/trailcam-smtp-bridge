@@ -19,7 +19,7 @@ git rev-parse HEAD
 git status --porcelain
 ```
 
-Vergleiche die vollständige Commit-ID mit der geprüften Version. Beginne im unveränderten Quellverzeichnis. `python3` muss auf den gewünschten Interpreter zeigen. Nutze für [Schema 4](OPERATIONS.md#sqlite-schema-4) ein neues Verzeichnis. Die Vorgabe ist `~/trailcam-smtp-bridge`. Das übergeordnete Verzeichnis muss existieren. Das Installationsprogramm lehnt vorhandene Ziele ab, auch leere Verzeichnisse und symbolische Links ohne gültiges Ziel.
+Vergleiche die vollständige Commit-ID mit der geprüften Version. Beginne im unveränderten Quellverzeichnis. `python3` muss auf den gewünschten Interpreter zeigen. Nutze für [Schema 5](OPERATIONS.md#sqlite-schema-5) ein neues Verzeichnis. Die Vorgabe ist `~/trailcam-smtp-bridge`. Das übergeordnete Verzeichnis muss existieren. Das Installationsprogramm lehnt vorhandene Ziele ab, auch leere Verzeichnisse und symbolische Links ohne gültiges Ziel.
 
 ```bash
 INSTALL="$HOME/trailcam-smtp-bridge"
@@ -97,6 +97,6 @@ Die auskommentierte zweite Route zeigt, wie du ein weiteres Postfach oder ein [B
 
 ## Debian und Proxmox LXC
 
-Verwende für den Dienst einen unprivilegierten Container mit systemd als PID 1 und darin ein normales Benutzerkonto. Prüfe `python3 --version` (ab 3.12) und installiere dazu passend `python3-venv`, `python3-pip` und für UBox `ffmpeg`. Damit eine Benutzer-Unit nach dem Abmelden weiterläuft und nach einem Neustart automatisch startet, kann die Administration für das Installationskonto `loginctl enable-linger "$SERVICE_USER"` ausführen. Die [früheren LXC-Tests](../development/LXC.md) dokumentieren den geprüften Aufbau.
+Verwende für den Dienst einen unprivilegierten Container mit systemd als PID 1 und darin ein normales Benutzerkonto. Prüfe `python3 --version` (ab 3.12) und installiere dazu passend `python3-venv`, `python3-pip` und für UBox-Clips `ffmpeg`. Damit eine Benutzer-Unit nach dem Abmelden weiterläuft und nach einem Neustart automatisch startet, kann die Administration für das Installationskonto `loginctl enable-linger "$SERVICE_USER"` ausführen. Die [früheren LXC-Tests](../development/LXC.md) dokumentieren den geprüften Aufbau.
 
 Als Nächstes [Kameras und Routen einrichten](CONFIGURATION.md) und [den Dienst testen](OPERATIONS.md#testlauf-und-dauerbetrieb).

@@ -106,12 +106,12 @@ Configuration syntax and executable transport are separate:
 
 | Provider | `media_mode = "photo"` | `media_mode = "video_jpeg"` |
 | --- | --- | --- |
-| `ucon` | Implemented: cloud photo event, unique SD assignment, native original | Valid wish, but no implemented bridge path; passive trigger and durable progress remain open |
-| `ubox` | Valid wish, but no implemented bridge path; independent original-photo selection, transfer and progress remain open | Implemented: passive activity hint, complete verified SD clip, JPEG after session end |
+| `ucon` | Cloud photo event, unique SD match and native original | Unavailable |
+| `ubox` | Verified type-3 SD original (offline tests only) | Verified SD clip converted to JPEG after logout |
 
 For an enabled profile with an unimplemented path, the worker reports `reason=path_not_implemented` before that camera's intake, cursor or relay access. It does not create undeliverable jobs or advance that camera's cursor. Other profiles continue, and already verified local media can still be delivered. The run reports a failure. Disabled profiles may retain either valid wish. The offline configuration check rejects an enabled profile whose explicit wish has no executable path.
 
-A missing field remains undetermined; there is no provider default. Existing profiles keep their previous behavior only through actually due, already supported work: a Ucon cloud photo event can use the native original planner, and due UBox activity can use the verified clip workflow. Idle cycles do not select a mode or wake a camera. If multiple contradictory candidates ever exist, the bridge refuses the ambiguous choice rather than silently selecting one. An explicit wish is never overwritten, and unknown capability alone does not block a proven path.
+Without `media_mode`, the worker handles only due Ucon cloud photos or UBox clips. Select `photo` explicitly for UBox originals. The worker never switches modes based on camera settings or missing media.
 
 #### Camera evidence and processing are four different facts
 
@@ -124,7 +124,7 @@ A missing field remains undetermined; there is no provider default. Existing pro
 
 Only an integrity-checked independent original photo or a complete verified clip observed during an already due read confirms the corresponding capability for exactly that camera. Confirmation occurs after the existing integrity checks. A listed SD candidate, missing entry, failed fetch, unimplemented reader, manual import, SMTP receipt, rendered JPEG or video companion image is not sufficient evidence. No current cloud or relay field is allowlisted as an explicit capability exclusion, so missing evidence remains `unknown` rather than being inferred as `excluded`.
 
-Both readers' existing read-only access-reply mode observations are retained. Unknown, incomplete, conflicting and stale mode reports do not select another processing path. Evidence is kept separately per camera for the current worker run. A restart starts at `unknown` unless a future separately reviewed source provides durable provenance; this change adds no database or schema state. Detection adds no login, API, relay, SD or probe request and never wakes a camera.
+The worker keeps capability and mode observations in memory per camera. A restart resets these observations to `unknown`. Collecting them during a scheduled read requires no extra requests.
 
 The optional [`devices --check-modes`](INSTALLATION.md#optional-read-only-camera-inspection) inspection can inform your choice outside the worker: it observes the current capture mode read-only and prints `PHOTO`/`VIDEO` as `yes`/`no`/`unknown`, the output labels for the internal `confirmed`/`excluded`/`unknown` states. In this version it obtains no media evidence, so both capabilities stay `unknown` and no recommendation is generated. Generated TOML adds a commented `media_mode` recommendation only when capability evidence is unambiguous (exactly one capability confirmed and the other excluded) and the path matrix above shows an implemented path for that provider. The provider, account type or current mode alone never select a mode, ambiguous or missing evidence leaves both options commented, and an explicit operator wish is never reinterpreted.
 
@@ -145,17 +145,21 @@ Set the DEATTI DL04 to photo mode. The native reader checks capture mode read-on
 
 The worker reads at most one original or clip per camera per cycle. For `history --download`, `--batch-limit` overrides `[cameras.download]` `batch_limit`, then the global `[download]` `batch_limit` (default 3, range 1–100). A selection over the remote limit stops before waking the camera.
 
+### UBox originals
+
+Set `media_mode = "photo"` only for cameras that record independent type-3 SD photos. The worker requires one unambiguous still at that second, excludes network wakes (code 3) and verifies the JPEG before storing it unchanged. It never substitutes a companion image, preview or video frame. This path has only been verified offline. The tested XG-23 and WT08 are video-only.
+
 ### UBox PIR clips
 
 On XEGA XG-23 and WOLFANG WT08 choose motion-triggered PIR video. Supported durations are **5 s / 10 s / 20 s**. We recommend **10 s** for two panels and weak 4G. **24/7 full-time recording (*Vollzeitvideo*) is unsupported.** Long segments can exceed 1,800 decoded frames, 32 MiB or the 45 s transfer deadline.
 
-The first `latest_active_utc` sets a baseline. Passive polling and idle restarts with no backlog never wake the camera. With `--download`, new activity or a backlog can trigger a bounded, single-clip P4P session. The worker closes the relay before running FFmpeg and removes the temporary MP4 afterward.
+For both UBox modes, the first `latest_active_utc` sets a baseline. With `--download`, new activity or a backlog can trigger one [SD read](OPERATIONS.md#automatic-ubox-downloads) per cycle. Idle restarts do not wake the camera. Only clips require FFmpeg, which runs after logout.
 
 `SELF_ACTIVITY_GRACE_S = 30` seconds filters activity echoes after logout. Motion in this window may wait for a later trigger. In [live checks](../development/TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26), a delayed 4G sleep update about 80–110 s later triggered at most one extra bounded empty SD scan per download, without a wake loop.
 
 ### Video-derived JPEGs
 
-Automatic UBox processing and manual [`video-jpeg`](OPERATIONS.md#manual-video-conversion) share `[cameras.video_jpeg]`. Explicit CLI options override these defaults for one invocation.
+Automatic UBox clip conversion and manual [`video-jpeg`](OPERATIONS.md#manual-video-conversion) share `[cameras.video_jpeg]`. Explicit CLI options override these defaults for one invocation.
 
 | Keys and defaults | Effect |
 | --- | --- |

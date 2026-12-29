@@ -4,9 +4,9 @@
 
 Verwende das Installationskonto und das passende Quellverzeichnis. Pro Warteschlange darf nur ein Prozess schreiben und pro Anbieterkonto nur ein Client aktiv sein. Schließe die Handy-Apps. Führe vor dem ersten Netzwerkzugriff des Dienstes die [Offline-Prüfung](CONFIGURATION.md#konfiguration-offline-prüfen) durch.
 
-## SQLite-Schema 4
+## SQLite-Schema 5
 
-Beginne mit einer **neuen Warteschlange** (`user_version = 4`). Eine direkte Umstellung von Schema 1, 2 oder 3 ist nicht möglich. Bewahre die alte Installation mit Datenbank, Medien und Konfiguration zusammen auf. Kläre offene Versandfälle mit der passenden Programmversion. Stoppe den alten Dienst, bevor du dieselben Konten wieder nutzt. Da der neuen Warteschlange frühere Versandbelege fehlen, können sich überschneidende Exporte zu Duplikaten führen.
+Beginne mit einer **neuen Warteschlange** (`user_version = 5`). Eine direkte Umstellung von Schema 1 bis 4 ist nicht möglich. Bewahre die alte Installation mit Datenbank, Medien und Konfiguration zusammen auf. Kläre offene Versandfälle mit der passenden Programmversion. Stoppe den alten Dienst, bevor du dieselben Konten wieder nutzt. Da der neuen Warteschlange frühere Versandbelege fehlen, können sich überschneidende Exporte zu Duplikaten führen.
 
 ## Testlauf und Dauerbetrieb
 
@@ -64,11 +64,11 @@ Die erzeugten Units erfordern `install-info.json`. Die negativen `ConditionPathE
 
 Vor dem Download wartet der Dienst, bis die Cloud-Abfrage mehr als vier Sekunden über den Aufnahmezeitpunkt hinausreicht. Nach dem Download muss eine erfolgreiche Abfrage den gespeicherten Zeitpunkt des Versuchs überschreiten. Ein geprüftes Original kann deshalb nach dem ersten Durchlauf noch auf den Versand warten. Lass den Dienst mit derselben Warteschlange weiterlaufen. Mehrdeutige Ereignisse oder unvollständige SD-Listen verhindern den Versand. Bewahre Belege und Original zur Prüfung auf. Ein Vorschaubild ersetzt kein geprüftes Original.
 
-### Automatische UBox-Clips
+### Automatische UBox-Downloads
 
-Bei [eingestellter PIR-Aufnahme](CONFIGURATION.md#ubox-pir-clips) bleiben ausstehende Aufträge über Neustarts und Fehler hinweg erhalten. Ist eine Route verfügbar, kann der Dienst je fälligem Durchlauf den ältesten offenen Clip laden. Zwischen zwei Sitzungen liegen mindestens 30 Sekunden. Die SD-Suche überlappt die vorherige Suche um bis zu 15 Minuten, begrenzt durch Erfassungsbeginn und Aufbewahrungsfrist. Sie endet 60 Sekunden nach dem Zeitpunkt der Abfrage. Die Aktivitätsmeldungen garantieren keine lückenlose Erfassung.
+Schema 5 speichert Aktivität, Suchfortschritt und Wiederholungsversuche in `sd_intake`. Ist eine Route verfügbar, lädt der Dienst je fälligem Durchlauf höchstens ein [Originalfoto oder einen Clip](CONFIGURATION.md#automatischer-medienmodus), die älteste Aufnahme zuerst. Zwischen Sitzungen liegen mindestens 30 Sekunden. Die Suche überlappt die vorherige um bis zu 15 Minuten, begrenzt durch Erfassungsbeginn und Aufbewahrungsfrist. Sie endet 60 Sekunden nach dem Zeitpunkt der Abfrage. Aktivitätsmeldungen garantieren keine lückenlose Erfassung.
 
-Das erzeugte JPEG kann noch im selben Durchlauf versendet werden. Für automatische SMTP-Wiederholungen genügt das gespeicherte Basis-JPEG ohne neue Kameraverbindung. Nach dem letzten Clip oder einer Suche ohne Treffer versucht der Dienst, den Ausgangswert für die Aktivität zu aktualisieren.
+Nach der letzten Aufnahme oder einer Suche ohne Treffer aktualisiert der Dienst den Ausgangswert. Bei einem Übertragungsfehler bleibt der Hinweis für einen erneuten Versuch erhalten. Fotos und Clips derselben Kamera zählen für die Duplikatprüfung in derselben SD-Sekunde als eine Aufnahme. Benachbarte Sekunden bleiben unabhängig. Für erneute SMTP-Versuche genügt das gespeicherte Original oder Basis-JPEG.
 
 ### SMTP-Belege
 
@@ -128,7 +128,7 @@ Stoppe nach einem Speicherausfall alle schreibenden Prozesse und sichere die vor
 
 ## Sicherung und Wiederherstellungsprobe
 
-Führe die Wartung im geprüften Quellverzeichnis mit einem externen Python-Interpreter aus. Stoppe alle schreibenden Prozesse. Die Datensicherung setzt eine initialisierte Warteschlange mit Schema 4 und deren Sperrdatei voraus. Prüfe eine abgeschlossene, noch unbenutzte Installation mit `python3 -m deploy.program_backup inspect-fresh --directory "$INSTALL"`.
+Führe die Wartung im geprüften Quellverzeichnis mit einem externen Python-Interpreter aus. Stoppe alle schreibenden Prozesse. Die Datensicherung setzt eine initialisierte Warteschlange mit Schema 5 und deren Sperrdatei voraus. Prüfe eine abgeschlossene, noch unbenutzte Installation mit `python3 -m deploy.program_backup inspect-fresh --directory "$INSTALL"`.
 
 Behandle sämtliche Sicherungen wie Zugangsdaten. Wähle neue Ziele unter einem privaten Verzeichnis außerhalb der Installation. Bewahre eine geprüfte Kopie auf einem separaten Datenträger auf. Dieses Beispiel erstellt und prüft beide Sicherungen und erprobt die Wiederherstellung aus der vollständigen Datensicherung.
 
@@ -147,7 +147,7 @@ python3 -m deploy.program_backup verify --backup "$SAVE/program"
 
 ## Updates und Rollback
 
-Verwende einen anderen geprüften Commit mit Schema 4. Stoppe alle schreibenden Prozesse, prüfe die Sicherung und führe im neuen Quellverzeichnis die [Konfigurationsprüfung](CONFIGURATION.md#konfiguration-offline-prüfen) aus. Beim erneuten Aufbau können Paketdownloads nötig sein. Führe die Schritte einzeln aus und brich bei Fehlern ab.
+Verwende einen anderen geprüften Commit mit Schema 5. Stoppe alle schreibenden Prozesse, prüfe die Sicherung und führe im neuen Quellverzeichnis die [Konfigurationsprüfung](CONFIGURATION.md#konfiguration-offline-prüfen) aus. Beim erneuten Aufbau können Paketdownloads nötig sein. Führe die Schritte einzeln aus und brich bei Fehlern ab.
 
 **Vor dem Update älterer Routen** ersetze jeden `password`-Eintrag in der TOML-Datei durch einen Verweis mit `password_env` und verschiebe den Wert nach `config/.env`. Prüfe auch deaktivierte Beispiele. Behalte für ausstehende Zustellungen die bisherigen Routennamen und Empfänger bei. Ältere Versionen lehnen den neuen Schlüssel `allow_insecure_auth` ab. Prüfe deshalb vor einem Rollback die Kompatibilität. Versionen ohne konfigurierbare Mailsprache lehnen auch den oberen Schlüssel `mail_language` als unbekannt ab: Entferne diesen Schlüssel **vor einem Rollback auf eine solche Version** aus der übernommenen Konfiguration. Aktuelle Versionen verwenden ohne den Schlüssel Deutsch als Standard; setze den gewünschten Wert nach einem erneuten Upgrade wieder ein. Vorhandene Zustellbelege bleiben erhalten.
 
