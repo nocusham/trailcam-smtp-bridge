@@ -56,14 +56,16 @@ class FooterDeliveryTests(unittest.TestCase):
         self.sent = Mock()
         self.log = []
 
-    def add(self, ident, stamp, battery=None, *, uid='first', size=(640, 480), orientation=1):
+    def add(self, ident, stamp, battery=None, *, uid='first', size=(640, 480), orientation=1,
+            sd_event_type=None):
         key = f'ucon:{uid}'
         event = dict(uid=uid, itemid=ident, et_utc=stamp, battery=battery, type=1)
         ingest_events(self.queue, key, [event], routes=[self.first if uid == "first" else self.second])
         path = self.root / f'{ident}.jpg'
         path.write_bytes(original(size, orientation=orientation)[0])
         details = digest_file(path, validate_original)
-        record_download(self.queue, key, ident, stamp, stamp - 1, path, details)
+        record_download(self.queue, key, ident, stamp, stamp - 1, path, details,
+                        sd_event_type=sd_event_type)
         return path
 
     def route(self, *profiles, send=True, build=build_message, observations=None):
@@ -79,7 +81,7 @@ class FooterDeliveryTests(unittest.TestCase):
         return json.loads(raw)
 
     def test_manual_sender_routes_one_copy_and_one_byte_identical_original(self):
-        a = self.add('a', 100, 87)
+        a = self.add('a', 100, 87, sd_event_type=4)
         b = self.add('b', 200, uid='second', orientation=6)
         record_history(self.db, ['ucon:first'], [{'device_uid': 'first', 'dynamic_info': {'signal': 3}}], 900)
         record_history(self.db, ['ucon:second'], [{'device_uid': 'second', 'dynamic_info': {'signal': 4}}], 950)
@@ -109,11 +111,16 @@ class FooterDeliveryTests(unittest.TestCase):
             self.assertIn('MD5 des Anhangs: ' + hashlib.md5(data, usedforsecurity=False).hexdigest(), body)
             if path == a:
                 self.assertIn('Bildquelle: Kopie des SD-Originals mit Fußzeile', body)
-                self.assertIn('Fußzeile: Wald_1 | BAT 87% | SIG 3 | 01.01.1970 01:01:40 MEZ', body)
+                self.assertIn('Fußzeile: Wald_1 | PIR | BAT 87% | SIG 3 | 01.01.1970 01:01:40 MEZ', body)
+                self.assertIn('Auslöser: PIR', body)
                 self.assertIn('Empfang: UBIA-Signalwert 3 · Stand 01.01.1970, 00:15:00 UTC', body)
                 self.assertIn('Aufnahme (UBIA): 01.01.1970, 00:01:40 UTC', body)
                 self.assertEqual((w, h), (640, 512))
                 self.assertNotEqual(data, before[0])
+                metadata = json.loads(self.db.execute(
+                    "SELECT metadata_json FROM events WHERE itemid='a'").fetchone()[0])
+                self.assertEqual(metadata['sd_event_type'], 4)
+                self.assertEqual(metadata['type'], 1)
                 receipt = self.receipt('a')['image_footer']
                 self.assertEqual(receipt['timezone'], 'Europe/Berlin')
                 self.assertEqual(receipt['attachments'][0]['signal_observed_utc'], 900)
@@ -124,6 +131,23 @@ class FooterDeliveryTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(data).digest(), hashlib.sha256(before[1]).digest())
                 self.assertLessEqual(self.second.route().items(), self.receipt('b').items())
         self.assertEqual((a.read_bytes(), b.read_bytes()), before)
+
+    def test_invalid_sd_event_type_is_rejected_before_any_write(self):
+        event = dict(uid='first', itemid='x', et_utc=100, type=1)
+        ingest_events(self.queue, 'ucon:first', [event], routes=[self.first])
+        before = self.db.execute(
+            "SELECT metadata_json FROM events WHERE itemid='x'").fetchone()[0]
+        path = self.root / 'x.jpg'
+        path.write_bytes(original()[0])
+        details = digest_file(path, validate_original)
+        for value in (True, 4.0, '4', -1, 128):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    record_download(self.queue, 'ucon:first', 'x', 100, 99, path, details,
+                                    sd_event_type=value)
+                self.assertEqual(self.db.execute(
+                    "SELECT metadata_json FROM events WHERE itemid='x'").fetchone()[0], before)
+                self.assertIsNone(self.db.execute('SELECT 1 FROM downloads').fetchone())
 
     def test_latest_observation_wins_without_reusing_an_older_code_or_another_camera(self):
         self.add('a', 100, 15)
@@ -136,9 +160,9 @@ class FooterDeliveryTests(unittest.TestCase):
         self.assertEqual(self.route(self.first, profile, observations=current), 0)
         self.assertEqual(self.sent.call_count, 2)
         a, b = [call.args[0].get_body().get_content() for call in self.sent.call_args_list]
-        self.assertIn('Fußzeile: Wald_1 | BAT 15% | SIG 2 | ', a)
+        self.assertIn('Fußzeile: Wald_1 | - | BAT 15% | SIG 2 | ', a)
         self.assertIn('Empfang: UBIA-Signalwert 2 · Stand 01.01.1970, 00:11:40 UTC', a)
-        self.assertIn('Fußzeile: Wald_2 | BAT - | SIG - | ', b)
+        self.assertIn('Fußzeile: Wald_2 | - | BAT - | SIG - | ', b)
         self.assertIn('Empfang: unbekannt', b)
         for ident, code, observed in (('a', 2, 700), ('b', None, None)):
             entry, = self.receipt(ident)['image_footer']['attachments']
@@ -158,8 +182,8 @@ class FooterDeliveryTests(unittest.TestCase):
         body = msg.get_body().get_content()
         lines = [FooterLine('Wald_1', 0, 0, '01.01.1970 01:01:40 MEZ'),
                  FooterLine('Wald_1', None, 0, '01.01.1970 01:03:20 MEZ')]
-        expected = ['Wald_1 | BAT 0% | SIG 0 | 01.01.1970 01:01:40 MEZ',
-                    'Wald_1 | BAT - | SIG 0 | 01.01.1970 01:03:20 MEZ']
+        expected = ['Wald_1 | - | BAT 0% | SIG 0 | 01.01.1970 01:01:40 MEZ',
+                    'Wald_1 | - | BAT - | SIG 0 | 01.01.1970 01:03:20 MEZ']
         self.assertEqual([line.removeprefix('Fußzeile: ') for line in body.splitlines()
                           if line.startswith('Fußzeile: ')], expected)
         self.assertIn('Akku bei Aufnahme: -', body)
@@ -252,7 +276,7 @@ class FooterDeliveryTests(unittest.TestCase):
         body = message.get_body().get_content()
         attachment, = message.iter_attachments()
         data = attachment.get_payload(decode=True)
-        footer = 'Wald_1 | BAT 87% | SIG 3 | 1970-01-01 01:01:40 CET'
+        footer = 'Wald_1 | - | BAT 87% | SIG 3 | 1970-01-01 01:01:40 CET'
         self.assertIn('Capture (UBIA): 1970-01-01 00:01:40 UTC', body)
         self.assertIn('Image source: Labelled copy of the SD original', body)
         self.assertIn('Footer: ' + footer, body)

@@ -33,6 +33,11 @@ class Reason(StrEnum):
     FAILED = 'failed'
 
 
+# SD event code for a network wake. Excluded from automatic media selection so the
+# bridge's own P4P connections cannot trigger an endless delivery loop.
+NETWORK_WAKE_EVENT = 3
+
+
 class CameraError(Exception):
     """Stable diagnostics without provider text, identifiers or media."""
 

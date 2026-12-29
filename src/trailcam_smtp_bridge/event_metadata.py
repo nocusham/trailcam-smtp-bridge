@@ -14,6 +14,26 @@ def event_battery(item):
     return value if type(value) is int and 0 <= value <= 100 else None
 
 
+def sd_event_code(event):
+    """Return the stored SD trigger code 0..127, or None when absent or invalid."""
+    if not isinstance(event, dict):
+        return None
+    code = event.get('sd_event_type')
+    return code if type(code) is int and 0 <= code <= 127 else None
+
+
+def trigger_label(event):
+    """Short footer label for the SD trigger; never guess unknown code meanings."""
+    code = sd_event_code(event)
+    if code is None:
+        return '-'
+    if code == 4:
+        return 'PIR'
+    if code == 3:
+        return 'WAKE'
+    return str(code)
+
+
 def event_metadata(item):
     if not isinstance(item, dict):
         raise ValueError('Event metadata must be an object')

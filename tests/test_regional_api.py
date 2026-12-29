@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import io
 import ipaddress
+import json
 import socket
 import ssl
 import sys
@@ -12,10 +13,12 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import httpcore
 
+from trailcam_smtp_bridge.camera import ucon_protocol
 from trailcam_smtp_bridge.cloud_api import (
     ApiError,
     ProviderSession,
     configure_regional_client,
+    list_cloud_events,
     list_devices,
     open_session as _open_session,
     post_json,
@@ -25,6 +28,7 @@ from trailcam_smtp_bridge.cloud_providers import (
     REGIONAL_API_RULES,
     RegionalApiRule,
     UBOX_PROVIDER,
+    UCON_PROVIDER,
     resolve_api_origin,
 )
 from trailcam_smtp_bridge.cloud_transport import (
@@ -182,8 +186,12 @@ class RecordingNetworkBackend:
 
 
 class RegionalPolicyTests(unittest.IsolatedAsyncioTestCase):
-    async def test_production_registry_is_empty_and_unknown_host_still_fails(self):
-        self.assertEqual(REGIONAL_API_RULES, frozenset())
+    async def test_production_registry_covers_portal_subdomains_only_and_unknown_host_fails(self):
+        self.assertEqual(
+            {(rule.provider, rule.domain_family, rule.label_count) for rule in REGIONAL_API_RULES},
+            {(provider, family, 3)
+             for provider in ('ubox', 'ucon') for family in ('ubianet.com', 'ubiam.com')},
+        )
         calls = []
         warning = io.StringIO()
         with patch('trailcam_smtp_bridge.cloud_transport.socket.getaddrinfo',
@@ -1107,6 +1115,92 @@ class RegionalReviewRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(err.getvalue().splitlines().count(UNVERIFIED_REGIONAL_API_WARNING), 1)
         self.assertNotIn('synthetic transport secret', err.getvalue())
         self.assertNotIn(UNVERIFIED_REGIONAL_API_WARNING, background.getvalue())
+
+
+class ProductionPortalRuleTests(unittest.IsolatedAsyncioTestCase):
+    """Lean end-to-end checks against the production REGIONAL_API_RULES."""
+
+    def handler_for_provider(self, calls, provider, assignment):
+        spec = UBOX_PROVIDER if provider == 'ubox' else UCON_PROVIDER
+
+        def handler(request):
+            calls.append(request)
+            if request.url.path == spec.login_path:
+                return httpx.Response(200, json={'code': 0, 'data': login_data(assignment)})
+            if request.url.path == spec.devices_path:
+                return httpx.Response(200, json={'code': 0, 'data': {'infos': []}})
+            if request.url.path == ucon_protocol.EVENTS:
+                return httpx.Response(200, json={'code': 0, 'data': {'items': []}})
+            raise AssertionError('unexpected request path')
+        return handler
+
+    async def test_portal_assignment_works_for_both_providers_including_event_list(self):
+        for provider in ('ubox', 'ucon'):
+            spec = UBOX_PROVIDER if provider == 'ubox' else UCON_PROVIDER
+            for host in ('portal-us.ubianet.com', 'portal-eu-acc.ubiam.com'):
+                with self.subTest(provider=provider, host=host), simulated_dns():
+                    calls = []
+                    warning = io.StringIO()
+                    assignment = f'https://{host}'
+                    with contextlib.redirect_stderr(warning):
+                        async with httpx.AsyncClient(
+                                transport=httpx.MockTransport(
+                                    self.handler_for_provider(calls, provider, assignment)),
+                                follow_redirects=True, trust_env=False) as client:
+                            session, devices = await open_session(
+                                client, 'fixture@example.invalid', 'synthetic', provider=provider)
+                            self.assertEqual(devices, [])
+                            self.assertEqual(await list_devices(client, session, provider=provider), [])
+                            self.assertEqual(
+                                await list_cloud_events(client, session, 'synthetic-a', 100, 200),
+                                {'items': []})
+                    self.assertEqual(session.api_origin, assignment)
+                    self.assertTrue(session.origin_decision.is_regional)
+                    self.assertEqual(session.origin_decision.rule.provider, provider)
+                    self.assertEqual(session.origin_decision.rule.domain_family,
+                                     host.split('.', 1)[1])
+                    self.assertEqual([request.url.path for request in calls], [
+                        spec.login_path, spec.devices_path, spec.devices_path, ucon_protocol.EVENTS,
+                    ])
+                    for request in calls[1:]:
+                        self.assertEqual(request.url.host, SYNTHETIC_PUBLIC_IPV4)
+                        self.assertEqual(request.headers['Host'], host)
+                        self.assertEqual(request.extensions['sni_hostname'], host)
+                        self.assertEqual(request.headers['X-Ubia-Auth-UserToken'], 'synthetic-token')
+                    event_request = calls[-1]
+                    self.assertEqual(json.loads(event_request.content),
+                                     {'device_uids': ['synthetic-a'], 'begin': 100, 'end': 200})
+                    self.assertEqual(warning.getvalue().splitlines(),
+                                     [UNVERIFIED_REGIONAL_API_WARNING] * 3)
+
+    async def test_non_portal_hosts_stay_blocked_for_both_providers(self):
+        hosts = (
+            'log.ubianet.com',
+            'pay.ubiam.com',
+            'm1.ubianet.com',
+            'evil.example.invalid',
+            'portal-us.ubianet.com.evil.example.invalid',
+        )
+        for provider in ('ubox', 'ucon'):
+            spec = UBOX_PROVIDER if provider == 'ubox' else UCON_PROVIDER
+            for host in hosts:
+                with self.subTest(provider=provider, host=host):
+                    calls = []
+                    warning = io.StringIO()
+                    with patch('trailcam_smtp_bridge.cloud_transport.socket.getaddrinfo',
+                               side_effect=AssertionError('unexpected DNS')), \
+                            contextlib.redirect_stderr(warning):
+                        async with httpx.AsyncClient(
+                                transport=httpx.MockTransport(
+                                    self.handler_for_provider(calls, provider, f'https://{host}'))
+                                ) as client:
+                            with self.assertRaises(ApiError) as caught:
+                                await open_session(
+                                    client, 'fixture@example.invalid', 'synthetic', provider=provider)
+                    self.assertEqual((caught.exception.stage, caught.exception.diagnostic_kind),
+                                     ('login', 'disallowed_host'))
+                    self.assertEqual([request.url.path for request in calls], [spec.login_path])
+                    self.assertEqual(warning.getvalue(), '')
 
 
 if __name__ == '__main__':

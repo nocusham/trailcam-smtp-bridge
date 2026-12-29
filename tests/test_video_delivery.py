@@ -324,7 +324,7 @@ class VideoDeliveryTests(unittest.TestCase):
         self.assertEqual(str(message['Subject']), 'Trail camera Cam_Video_1 - 1970-01-01 00:01:40 UTC')
         self.assertEqual(message['X-Trailcam-Source-Kind'], 'video-derived')
         body = message.get_body().get_content()
-        footer = 'Cam_Video_1 | BAT 87% | SIG - | 1970-01-01 01:01:40 CET'
+        footer = 'Cam_Video_1 | - | BAT 87% | SIG - | 1970-01-01 01:01:40 CET'
         self.assertIn('Event: Video recording (JPEG derived from video)', body)
         self.assertIn('Image source: Video-derived JPEG with footer (not an SD original photo)', body)
         self.assertIn('Video selection: Global disturbance', body)

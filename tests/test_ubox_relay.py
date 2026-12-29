@@ -174,6 +174,20 @@ class UBoxReaderTests(unittest.TestCase):
         self.assertAlmostEqual(self.clock() - start, 45, places=2)
 
 
+class UniqueVideoTests(unittest.TestCase):
+    def test_non_pir_videos_are_candidates_and_network_wake_is_excluded(self):
+        wake = Recording(STAMP, 12, 3, 3, 1)
+        high_bit_wake = Recording(STAMP + 1, 12, 3, 0x83, 1)
+        code_five = Recording(STAMP + 2, 12, 5, 5, 0)
+        high_bit = Recording(STAMP + 3, 12, 4, 0x84, 0)
+        high_bit_code_five = Recording(STAMP + 4, 12, 5, 0x85, 255)
+        photo = Recording(STAMP + 5, 65535, 4, 4, 1)
+        records = (wake, high_bit_wake, code_five, high_bit, high_bit_code_five, photo)
+        self.assertEqual(relay.unique_videos(records, STAMP, STAMP + 10),
+                         (code_five, high_bit, high_bit_code_five))
+        self.assertEqual(relay.unique_videos(records, STAMP + 5, STAMP + 10), ())
+
+
 class ClipValidationTests(unittest.TestCase):
     def test_offer_rejections(self):
         for body in (b'', offer(name=b''), offer(name=b'../clip'), offer(name=b'a/b'),

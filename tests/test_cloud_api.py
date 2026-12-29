@@ -432,12 +432,16 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(cloud_fields(caught.exception),
                                      'stage=device_discovery category=disallowed_host')
 
-    async def test_ucon_ignores_valid_and_invalid_foreign_login_assignment(self):
+    async def test_ucon_assigned_host_requires_matching_rule_and_regional_channel(self):
         cases = (
-            ('valid_for_other_provider', UBOX_PROVIDER.login_origin),
-            ('invalid_value', None),
+            ('exact_allowed', UCON_PROVIDER.login_origin, True),
+            ('regional_portal', 'https://portal-us.ubianet.com', False),
+            ('other_provider_login', UBOX_PROVIDER.login_origin, False),
+            ('non_portal_subdomain', 'https://log.ubianet.com', False),
+            ('foreign_domain', 'https://evil.example.invalid', False),
+            ('invalid_value', None, False),
         )
-        for label, assignment in cases:
+        for label, assignment, succeeds in cases:
             with self.subTest(label=label):
                 urls = []
 
@@ -457,17 +461,26 @@ class CloudApiTests(unittest.IsolatedAsyncioTestCase):
 
                 async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
                                              follow_redirects=True, trust_env=False) as client:
-                    headers, found = await discover_devices(
-                        client, 'ucon@example.invalid', 'fixture-password', provider='ucon',
-                    )
-                    self.assertEqual(found, [])
-                    self.assertEqual(await list_cloud_events(client, headers, 'synthetic-a', 100, 200),
-                                     {'items': []})
-                self.assertEqual(urls, [
-                    UCON_PROVIDER.login_origin + ucon_protocol.LOGIN,
-                    UCON_PROVIDER.login_origin + ucon_protocol.DEVICES,
-                    UCON_PROVIDER.login_origin + ucon_protocol.EVENTS,
-                ])
+                    if succeeds:
+                        headers, found = await discover_devices(
+                            client, 'ucon@example.invalid', 'fixture-password', provider='ucon',
+                        )
+                        self.assertEqual(found, [])
+                        self.assertEqual(await list_cloud_events(client, headers, 'synthetic-a', 100, 200),
+                                         {'items': []})
+                        self.assertEqual(urls, [
+                            UCON_PROVIDER.login_origin + ucon_protocol.LOGIN,
+                            assignment + ucon_protocol.DEVICES,
+                            assignment + ucon_protocol.EVENTS,
+                        ])
+                    else:
+                        with self.assertRaises(ApiError) as caught:
+                            await discover_devices(
+                                client, 'ucon@example.invalid', 'fixture-password', provider='ucon',
+                            )
+                        self.assertEqual(cloud_fields(caught.exception),
+                                         'stage=login category=disallowed_host')
+                        self.assertEqual(urls, [UCON_PROVIDER.login_origin + ucon_protocol.LOGIN])
 
     async def test_redirects_are_not_followed_for_login_devices_or_ucon_events(self):
         operations = (

@@ -433,8 +433,6 @@ class DL04Reader:
         return result
 
     def _original(self, recording: Recording) -> Transfer:
-        expected_second = (dl04_original.motion_second(recording, self._camera_zone)
-                           if self._camera_zone is not None else None)
         self._batch(dl04_original.metadata_request(recording))
         blocks = None
         deadline = monotonic() + 15
@@ -450,10 +448,15 @@ class DL04Reader:
         if blocks is None or monotonic() >= deadline:
             raise CameraError(Stage.DOWNLOAD, Reason.TIMEOUT)
 
-        # OriginalBlocks has already required an exact ASCII motion HD name with optional
-        # milliseconds and a case-insensitive JPEG extension. The card reference remains exact.
-        if expected_second is not None:
-            if blocks.name[:15] != expected_second:
+        # OriginalBlocks accepts any safe ASCII JPEG name. The card reference remains
+        # an exact comparison. A camera zone only compares names that actually start
+        # with a valid local timestamp prefix outside a DST fold; other safe names
+        # are not rejected here.
+        if self._camera_zone is not None:
+            prefix = dl04_original.timestamp_prefix(blocks.name)
+            if (prefix is not None
+                    and not dl04_original.ambiguous_local_second(recording, self._camera_zone)
+                    and prefix != dl04_original.motion_second(recording, self._camera_zone)):
                 self.download.reject('capture_second', Reason.IDENTITY)
         elif blocks.name != self._expected_original:
             self.download.reject('card_filename', Reason.IDENTITY)

@@ -5,7 +5,9 @@ from collections.abc import Iterable
 
 from trailcam_smtp_bridge.event_match import match_events
 
-from .contracts import CameraError, Original, Reason, Recording, Stage, Transfer
+from .contracts import (
+    NETWORK_WAKE_EVENT, CameraError, Original, Reason, Recording, Stage, Transfer,
+)
 
 TOLERANCE = 2
 ORIGINAL_FILE_TYPE = 3
@@ -15,7 +17,7 @@ def _photo_error(record: Recording) -> Reason | None:
     if (not isinstance(record, Recording) or not record.valid()
             or record.start_time > 0xffffffff):
         return Reason.IDENTITY
-    if record.length != 65535 or record.event_type != 4 or record.src_status != 1:
+    if record.length != 65535 or record.event_type == NETWORK_WAKE_EVENT:
         return Reason.NOT_ORIGINAL
     if record.src_event & 0x7f != record.event_type:
         return Reason.IDENTITY
@@ -40,7 +42,7 @@ def match_photo(begin: int, end: int, records: tuple[Recording, ...], capture_ut
     if status != 'matched':
         raise CameraError(Stage.MATCH, Reason(status))
     record, = (r for r in records if r.start_time == sd_time
-               and r.event_type == 4 and r.length == 65535)
+               and r.event_type != NETWORK_WAKE_EVENT and r.length == 65535)
     return record
 
 

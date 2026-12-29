@@ -115,44 +115,44 @@ def _warn_regional():
     stream.flush()
 
 
-def _validate_provider_session(session, spec):
+def _validate_provider_session(session, spec, stage='device discovery'):
     target_origin = session.api_origin
     decision = session.origin_decision
     binding = session._session_binding
     if type(target_origin) is not str:
-        raise _disallowed('device discovery')
+        raise _disallowed(stage)
     if binding is None:
         if decision is not None or target_origin not in spec.allowed_origins:
-            raise _disallowed('device discovery')
+            raise _disallowed(stage)
         return target_origin, decision
     if (binding.provider != spec.name or binding.api_origin != target_origin
             or binding.origin_decision is not decision
             or session.headers is not binding.headers
             or session.regional_transport_factory is not binding.regional_transport_factory
             or session.regional_resolver is not binding.regional_resolver):
-        raise _disallowed('device discovery')
+        raise _disallowed(stage)
     if (not isinstance(decision, ApiOriginDecision)
             or decision.provider != spec.name or decision.origin != target_origin):
-        raise _disallowed('device discovery')
+        raise _disallowed(stage)
     if decision.is_regional:
-        if (spec.name != 'ubox' or decision.rule is None
+        if (decision.rule is None
                 or not target_origin.startswith('https://')
                 or session.regional_transport_factory is None
                 or session.regional_resolver is None):
-            raise _disallowed('device discovery')
+            raise _disallowed(stage)
         try:
             matched = match_regional_api_rule(spec.name, target_origin[len('https://'):])
         except DisallowedApiHostError:
-            raise _disallowed('device discovery') from None
+            raise _disallowed(stage) from None
         if matched != decision.rule:
-            raise _disallowed('device discovery')
+            raise _disallowed(stage)
     elif target_origin not in spec.allowed_origins:
-        raise _disallowed('device discovery')
+        raise _disallowed(stage)
     return target_origin, decision
 
 
-async def _post_regional(client, session, spec, origin, decision):
-    logical_url = httpx.URL(origin + spec.devices_path)
+async def _post_regional(client, session, spec, origin, path, body, stage):
+    logical_url = httpx.URL(origin + path)
     host = logical_url.raw_host.decode('ascii')
     resolver = session.regional_resolver
     factory = session.regional_transport_factory
@@ -160,24 +160,24 @@ async def _post_regional(client, session, spec, origin, decision):
         addresses = await resolver(host, 443)
         addresses = cloud_transport.validate_public_addresses(addresses)
     except cloud_transport.RegionalTargetError:
-        raise _disallowed('device discovery') from None
+        raise _disallowed(stage) from None
     except cloud_transport.RegionalResolutionError as exc:
-        raise _transport_error('device discovery', exc.diagnostic_kind) from None
+        raise _transport_error(stage, exc.diagnostic_kind) from None
     except TimeoutError:
-        raise _transport_error('device discovery', 'timeout') from None
+        raise _transport_error(stage, 'timeout') from None
     except OSError:
-        raise _transport_error('device discovery', 'connect_error') from None
+        raise _transport_error(stage, 'connect_error') from None
     except (TypeError, ValueError):
-        raise _disallowed('device discovery') from None
+        raise _disallowed(stage) from None
     try:
         target = logical_url.copy_with(host=str(addresses[0]))
     except (ValueError, TypeError, httpx.InvalidURL):
-        raise _disallowed('device discovery') from None
+        raise _disallowed(stage) from None
     request_headers = {key: value for key, value in session.headers.items() if key.lower() != 'cookie'}
     request_headers['Host'] = host
     request_headers['Connection'] = 'close'
     request = httpx.Request(
-        'POST', target, headers=request_headers, json={},
+        'POST', target, headers=request_headers, json=body,
         extensions={'sni_hostname': host},
     )
     async with httpx.AsyncClient(
@@ -207,19 +207,24 @@ def _decode_json_response(response, stage):
     return data
 
 
-async def _post_regional_devices(client, session, spec):
-    origin, decision = _validate_provider_session(session, spec)
-    if spec.name != 'ubox' or decision is None or not decision.is_regional:
-        raise _disallowed('device discovery')
+async def _post_regional_checked(client, session, spec, path, body, stage):
+    origin, decision = _validate_provider_session(session, spec, stage)
+    if decision is None or not decision.is_regional:
+        raise _disallowed(stage)
     try:
-        response = await _post_regional(client, session, spec, origin, decision)
+        response = await _post_regional(client, session, spec, origin, path, body, stage)
     except httpx.HTTPError as exc:
-        raise _transport_error('device discovery', error_kind(exc)) from None
+        raise _transport_error(stage, error_kind(exc)) from None
     except OSError as exc:
-        raise _transport_error('device discovery', error_kind(exc)) from None
+        raise _transport_error(stage, error_kind(exc)) from None
     except (TypeError, ValueError):
-        raise _disallowed('device discovery') from None
-    return _decode_json_response(response, 'device discovery')
+        raise _disallowed(stage) from None
+    return _decode_json_response(response, stage)
+
+
+async def _post_regional_devices(client, session, spec):
+    return await _post_regional_checked(
+        client, session, spec, spec.devices_path, {}, 'device discovery')
 
 
 async def post_json(client, path, headers, body, stage, *, origin=None, decision=None,
@@ -345,9 +350,23 @@ async def authenticate(client, account, password, index, *, camera_uid=None):
 
 
 async def list_cloud_events(client, headers, uid, begin, end):
-    result = await post_json(client, protocol.EVENTS, headers,
-                             {'device_uids': [uid], 'begin': begin, 'end': end},
-                             'cloud event list')
+    body = {'device_uids': [uid], 'begin': begin, 'end': end}
+    if isinstance(headers, ProviderSession):
+        try:
+            spec = get_provider(headers.provider)
+        except ValueError:
+            raise _disallowed('cloud event list') from None
+        target_origin, decision = _validate_provider_session(headers, spec, 'cloud event list')
+        if decision is not None and decision.is_regional:
+            result = await _post_regional_checked(
+                client, headers, spec, protocol.EVENTS, body, 'cloud event list')
+        else:
+            result = await _post_provider(
+                client, protocol.EVENTS, headers.headers, body, 'cloud event list',
+                origin=target_origin,
+            )
+    else:
+        result = await post_json(client, protocol.EVENTS, headers, body, 'cloud event list')
     items = result.get('items')
     if not isinstance(items, list):
         raise ApiError('cloud event list: missing items array', stage='cloud event list', diagnostic_kind='invalid_schema')

@@ -132,7 +132,8 @@ async def download_pending(db, args, profile, device, ident, stamp, failed, *, m
         print(f'Camera {profile.name}: native read stopped at {error.stage} ({error.reason}).')
         return 1
     store_download(args.queue_db, key, ident, stamp, original.recording.start_time, args.output_dir,
-                   lambda folder: write_native(original, folder), validate_original, expected=receipt(original))
+                   lambda folder: write_native(original, folder), validate_original, expected=receipt(original),
+                   sd_event_type=original.recording.event_type)
     if evidence is not None:
         evidence.observe_original(
             profile, device, original, source='native_original', observed_utc=int(time.time()),

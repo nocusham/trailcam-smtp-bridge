@@ -16,6 +16,9 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(match_events([100, 200, 300],
                          [photo(100), photo(199), photo(300, 3), photo(301, length=10)]),
                          [(100, 'matched', 100), (200, 'matched', 199), (300, 'missing', None)])
+        self.assertEqual(match_events([400, 500, 600],
+                         [photo(400, 5), photo(500, 3), photo(600, 0)]),
+                         [(400, 'matched', 400), (500, 'missing', None), (600, 'matched', 600)])
 
     def test_multiple_candidates_even_with_exact(self):
         self.assertEqual(match_events([100], [photo(100), photo(101)]),

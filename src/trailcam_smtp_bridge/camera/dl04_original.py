@@ -12,7 +12,8 @@ from .dl04 import ORIGINAL_FILE_TYPE, _photo_error
 
 _CHUNK = 1200
 _BLOCK = struct.Struct('<4xI2xBxHHII')
-_NAME = re.compile(r'\d{8}_\d{6}_(?:\d{3}_)?65535_PH\.(?i:jpg|jpeg)', re.ASCII)
+_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*\.(?i:jpg|jpeg)', re.ASCII)
+_TIMESTAMP_PREFIX = re.compile(r'\d{8}_\d{6}', re.ASCII)
 
 
 @dataclass
@@ -32,13 +33,28 @@ class DownloadEvidence:
         raise CameraError(Stage.DOWNLOAD, reason)
 
 
+def ambiguous_local_second(record: Recording, zone: ZoneInfo) -> bool:
+    """True when one UTC second maps to a repeated local time (a DST fold)."""
+    local = datetime.fromtimestamp(record.start_time, zone)
+    return local.replace(fold=0).utcoffset() != local.replace(fold=1).utcoffset()
+
+
 def motion_second(record: Recording, zone: ZoneInfo) -> str:
     """The live list has UTC seconds but no milliseconds. Refuse either fold of a repeated local time."""
-    local = datetime.fromtimestamp(record.start_time, zone)
-    if (record.src_event != 4 or record.src_status != 1
-            or local.replace(fold=0).utcoffset() != local.replace(fold=1).utcoffset()):
+    if ambiguous_local_second(record, zone):
         raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
-    return local.strftime('%Y%m%d_%H%M%S')
+    return datetime.fromtimestamp(record.start_time, zone).strftime('%Y%m%d_%H%M%S')
+
+
+def timestamp_prefix(name: str) -> str | None:
+    """Return a leading valid YYYYMMDD_HHMMSS second; other safe names return None."""
+    if not isinstance(name, str) or _TIMESTAMP_PREFIX.fullmatch(name[:15]) is None:
+        return None
+    try:
+        datetime.strptime(name[:15], '%Y%m%d_%H%M%S')
+    except ValueError:
+        return None
+    return name[:15]
 
 
 def metadata_request(record: Recording) -> bytes:
@@ -69,11 +85,11 @@ class OriginalBlocks:
             evidence.reject('metadata_digest', Reason.CHECKSUM)
         try:
             self.name = body[28:].decode('ascii')
-            if not _NAME.fullmatch(self.name):
-                evidence.reject('metadata_name', Reason.NOT_ORIGINAL)
-            datetime.strptime(self.name[:15], '%Y%m%d_%H%M%S')
         except ValueError:
-            evidence.reject('metadata_encoding_or_date')
+            evidence.reject('metadata_encoding')
+        if (len(self.name) > 128 or '..' in self.name
+                or not _NAME.fullmatch(self.name)):
+            evidence.reject('metadata_name', Reason.NOT_ORIGINAL)
         self.total = (self.size + _CHUNK - 1) // _CHUNK
         evidence.expected_blocks = self.total
         self._parts: dict[int, bytes] = {}

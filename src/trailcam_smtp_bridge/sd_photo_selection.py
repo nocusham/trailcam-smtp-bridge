@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from enum import StrEnum
 from itertools import islice
 
-from .camera.contracts import CameraError, Recording, SDPage
+from .camera.contracts import NETWORK_WAKE_EVENT, CameraError, Recording, SDPage
 from .camera.dl04_sd import query_bounds
 
 MAX_SD_TIME = 0xffffffff
@@ -12,8 +12,6 @@ MAX_INVENTORY_TOTAL = 0xffff
 MAX_PAGE_RECORDS = 0xff
 MAX_PAGES = 1024
 PHOTO_LENGTH = 65535
-PHOTO_EVENT = 4
-PHOTO_STATUS = 1
 
 
 class InventoryFailure(StrEnum):
@@ -46,9 +44,7 @@ def _valid_wire_record(record: object) -> bool:
 def _is_photo_candidate(record: object) -> bool:
     return (_valid_wire_record(record)
             and record.length == PHOTO_LENGTH
-            and record.event_type == PHOTO_EVENT
-            and record.src_event == PHOTO_EVENT
-            and record.src_status == PHOTO_STATUS)
+            and record.event_type != NETWORK_WAKE_EVENT)
 
 
 def select_photo_candidates(pages: Iterable[SDPage], begin: int, end: int) -> tuple[Recording, ...]:
