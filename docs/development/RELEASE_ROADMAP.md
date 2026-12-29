@@ -7,7 +7,7 @@
 | Issue | Next step |
 | --- | --- |
 | [#74 · Pillow](https://github.com/nocusham/trailcam-smtp-bridge/issues/74) | Once 13.1.0 is on PyPI, verify wheel availability and advisory status, update all three pins and repeat the full package and OSV checks. |
-| [#85 · UBIA compatibility](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) | Code and targeted hardware verification are complete, including the 130 s 4G echo guard and representative live checks of all four schema-5 media paths. A sustained idle run after the 130 s fix remains open; additional models are tracked in #89. |
+| [#85 · UBIA compatibility](https://github.com/nocusham/trailcam-smtp-bridge/issues/85) | Code and targeted hardware verification are complete, including the 130 s 4G echo guard and schema-5 live checks for Ucon `video_jpeg`, UBox `video_jpeg` and UBox `photo` (complementing prior live DL04 Ucon `photo` acceptance). A fresh schema-5 Ucon `photo` check and a sustained idle run after the 130 s fix remain open; additional models are tracked in #89. |
 | [#87 · Grouped SMTP](https://github.com/nocusham/trailcam-smtp-bridge/issues/87) | Send three originals with a two-image limit. Check both messages in the inbox, all three receipts and restart deduplication. |
 | [#88 · Power loss](https://github.com/nocusham/trailcam-smtp-bridge/issues/88) | Verify interrupted update and rollback recovery on isolated equipment. Record physical power loss separately from VM and process interruptions. |
 | [#89 · Additional camera models](https://github.com/nocusham/trailcam-smtp-bridge/issues/89) | Validate another model on hardware and report results by firmware, provider and capture mode. Track runtime changes under #85. |
