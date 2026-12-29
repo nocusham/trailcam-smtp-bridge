@@ -318,6 +318,26 @@ was contacted.
 | `bash deploy/check-update.sh "$REF_PY" --uninstall` | Passed; keep-data, both purge paths and external backup preservation verified. |
 | `git diff --check origin/main...HEAD` | Clean. |
 
+### Round 5 verification on clean commit `13babde`
+
+The checks used Linux x86-64, CPython 3.12.16, the unchanged project pins, FFmpeg
+n9.0.2 with `libx265`, and a private mode-700 `TMPDIR` outside the checkout. Every
+final command exited 0 with no skips. All counterparts were synthetic.
+
+| Run | Measured result |
+| --- | --- |
+| Exact appendix import | Exit 1 with the documented missing-comma `SyntaxError`; only `False 58` was corrected to `False, 58`. |
+| Intended eight completion tests before the fix | 4 failures and 4 green controls on `e326fa3`. Each successful-refresh follow-up had 2 sessions, 1 download and 1 delivery instead of 3/2/2. Each identical-hint 59 case had 3 sessions instead of 1, with 1 download and 1 delivery. |
+| Eight completion tests after the fix | 8 tests, OK. Both follow-ups now have 3 sessions, 2 downloads and 2 deliveries; both failed-refresh controls remain green at 3/2/2. Identical-hint 59 and boundary 60 cases have 1 session, 1 download and 1 delivery. |
+| Additional completion controls | 10 tests, OK: T+60, refresh timeout, restart/telemetry, two cameras, two routes with 4 accepted deliveries per mode, and newer-media/older-hint separation. |
+| Prescribed 24-module selection | 366 tests, OK, 0 skips. Together with the separate control module: 376 tests, OK, 0 skips. |
+| `python3 -B -m unittest discover -s tests -t .` | 1,328 tests, OK, 0 skips. |
+| `python3 -B -m unittest discover -s archive/research/xg23/tests -t .` | 25 tests, OK, 0 skips. |
+| `bash deploy/check-package.sh "$REF_PY"` | 1,328 tests, OK, 0 skips; wheel, bundle, installed imports, pins, `SDK_ABSENT=OK` and explicit HEVC+AAC passed. |
+| `bash deploy/check-install.sh "$REF_PY"` | Passed, including the installed synthetic worker/SMTP restart check. |
+| Update, `--rollback-rotation`, `--recover`, `--uninstall` | All passed; latest receipts, protected backups and external files were preserved. |
+| `git diff --check origin/main...HEAD` | Clean. |
+
 ## Reference runs L1-L3
 
 | Historical checkpoint | Recorded evidence |
