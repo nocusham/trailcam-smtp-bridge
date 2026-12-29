@@ -12,7 +12,9 @@ from trailcam_smtp_bridge.camera_telemetry import observed_signal
 from trailcam_smtp_bridge.cloud_image import (
     MAX_FOOTER_PIXELS, MAX_PIXELS, MAX_SD_PIXELS, validate_footer_copy, validate_video_jpeg,
 )
-from trailcam_smtp_bridge.event_metadata import event_battery, valid_event_timestamp
+from trailcam_smtp_bridge.event_metadata import (
+    event_battery, trigger_label, valid_event_timestamp,
+)
 from trailcam_smtp_bridge.mail_i18n import DEFAULT_MAIL_LANGUAGE
 from trailcam_smtp_bridge.mail_subject import capture_time
 from trailcam_smtp_bridge.safe_diagnostics import (
@@ -26,6 +28,7 @@ class FooterLine:
     battery: int | None
     signal: int | None
     when: str
+    trigger: str = '-'
 
     @property
     def charge(self):
@@ -38,7 +41,8 @@ class FooterLine:
     @property
     def text(self):
         """Accessible equivalents of the two icons for plain mail and receipts."""
-        return f'{self.alias} | BAT {self.charge} | SIG {self.reception} | {self.when}'
+        return (f'{self.alias} | {self.trigger} | BAT {self.charge}'
+                f' | SIG {self.reception} | {self.when}')
 
 
 def footer_line(camera_name, event, timezone, observation=None, *,
@@ -46,7 +50,8 @@ def footer_line(camera_name, event, timezone, observation=None, *,
     if not camera_name or not valid_event_timestamp(event.get('et_utc')):
         raise FooterRenderError
     return FooterLine(camera_name, event_battery(event), observed_signal(observation),
-                      capture_time(event['et_utc'], timezone=timezone, mail_language=mail_language))
+                      capture_time(event['et_utc'], timezone=timezone, mail_language=mail_language),
+                      trigger=trigger_label(event))
 
 
 def _battery(height, percent):
@@ -113,14 +118,14 @@ def _strip(width, height, line, *, max_pixels=MAX_PIXELS):
         return mask
 
     name = label(line.alias)
-    details = [label(s) for s in (line.charge, line.reception, line.when)]
+    details = [label(s) for s in (line.trigger, line.charge, line.reception, line.when)]
     divider = Image.new('L', (round(.80 * h), h))
     ImageDraw.Draw(divider).line((divider.width // 2, 0, divider.width // 2, h - 1), 255, round(.06 * h))
     gap = Image.new('L', (round(.22 * h), h))
     symbols = (divider, gap, _battery(h, line.battery), _antenna(h))
 
     def symbol_width(divider, gap, battery, antenna):
-        return 3 * divider.width + 2 * gap.width + battery.width + antenna.width
+        return 4 * divider.width + 2 * gap.width + battery.width + antenna.width
 
     detail_width = sum(part.width for part in details)
     total = name.width + detail_width + symbol_width(*symbols)
@@ -131,15 +136,16 @@ def _strip(width, height, line, *, max_pixels=MAX_PIXELS):
         return part.resize((new_width, line_height), Image.Resampling.LANCZOS)
 
     scaled = tuple(resize(p, round(p.width * scale)) for p in symbols)
-    # Reserve at least a third of the text area for the readings and date when
-    # even proportional compression would give most of the row to a wide alias.
+    # Reserve at least a third of the text area for the trigger, readings and date
+    # when even proportional compression would give most of the row to a wide alias.
     budget = available - symbol_width(*scaled)
     detail_scale = min(scale, max(budget / (name.width + detail_width), budget / (3 * detail_width)))
-    charge, signal, when = (resize(p, int(p.width * detail_scale)) for p in details)
-    remaining = budget - charge.width - signal.width - when.width
+    trigger, charge, signal, when = (resize(p, int(p.width * detail_scale)) for p in details)
+    remaining = budget - trigger.width - charge.width - signal.width - when.width
     name = resize(name, min(round(name.width * scale), remaining))
     divider, gap, battery, antenna = scaled
-    parts = (name, divider, battery, gap, charge, divider, antenna, gap, signal, divider, when)
+    parts = (name, divider, trigger, divider, battery, gap, charge, divider,
+             antenna, gap, signal, divider, when)
     strip = Image.new('L', (width, strip_height), 0)
     x = (width - sum(p.width for p in parts)) // 2
     for part in parts:

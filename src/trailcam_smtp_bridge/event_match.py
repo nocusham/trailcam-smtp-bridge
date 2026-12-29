@@ -3,6 +3,11 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+# Mirror of camera.contracts.NETWORK_WAKE_EVENT. Defined here instead of imported
+# because camera.dl04 imports this module, so importing the camera package would
+# create a circular import.
+NETWORK_WAKE_EVENT = 3
+
 
 def queued_times(path, uid, begin, end):
     uri = Path(path).resolve().as_uri() + '?mode=ro'
@@ -15,7 +20,8 @@ def queued_times(path, uid, begin, end):
 
 def match_events(stamps, events, tolerance=2):
     """Only unique, mutually exclusive candidates; do not prefer exact matches."""
-    photos = [e for e in events if e.event_type == 4 and e.length == 65535]
+    photos = [e for e in events
+              if e.length == 65535 and e.event_type != NETWORK_WAKE_EVENT]
     candidates = [[i for i, e in enumerate(photos)
                    if abs(e.start_time - stamp) <= tolerance] for stamp in stamps]
     counts = {}

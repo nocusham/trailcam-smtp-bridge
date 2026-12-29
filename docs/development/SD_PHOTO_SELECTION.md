@@ -1,6 +1,6 @@
 # Offline SD photo selection and deduplication
 
-Scope: #85.6a, based on `9f73e98f90f5699ab403566275dee575be51b7b0`. This slice is offline and synthetic-only. It does not wake a camera, read media, contact a cloud or SMTP service, advance a cursor, or change camera capabilities. It provides no hardware or production approval.
+Scope: #85.6a, based on `9f73e98f90f5699ab403566275dee575be51b7b0`. This slice is offline and synthetic-only. It does not wake a camera, read media, contact a cloud or SMTP service, advance a cursor, or change camera capabilities. It provides no hardware or production approval. A later update relaxed the candidate rule in step 6 below: every event code except network wake (3) is now eligible instead of PIR-only.
 
 ## Interfaces
 
@@ -30,7 +30,7 @@ The selector consumes and validates the entire inventory before returning anythi
 3. Every row must be a `Recording` with actual integers, not booleans or floats. The `<IHBB` bounds are enforced for start second, length, source event, and status. The decoded type is at most `0x7f` and must equal `src_event & 0x7f`.
 4. Page structure is checked before deduplication. Distinct raw identities are then counted before window or media-type filtering. Only fully identical repeats collapse, including repeats within row-count limits and across valid pages. Reusing `Recording.key` with different decoded data invalidates the inventory. Missing identities are `incomplete`; excess identities and invalid rows are `invalid`.
 5. All different rows are grouped by SD second before selection. A video, another source or status, or any second distinct row makes that second ambiguous. Other conflict-free seconds remain eligible; there is no first-hit rule.
-6. A candidate must satisfy all of `length == 65535`, `event_type == 4`, `src_event == 4`, and `src_status == 1`. A high source bit therefore cannot bypass the strict rule. Results retain the original `Recording` and are sorted by SD second.
+6. A candidate must satisfy `length == 65535` and must not be a network wake (`event_type != 3`). Every other decoded event code `0..127` is eligible, including a high source bit in `src_event` and any source status `0..255`; the wire consistency rule from step 3 still applies. Network wake remains excluded so the bridge's own P4P connections cannot trigger a delivery loop. Results retain the original `Recording` and are sorted by SD second.
 
 `InventoryError.reason` is fixed to `invalid` or `incomplete`, and its message contains no inventory values. A valid empty result is distinguishable from both errors.
 

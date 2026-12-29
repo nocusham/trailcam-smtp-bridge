@@ -21,8 +21,8 @@ UBOX_LOGIN_PATH = '/api/pub/account/login/v3'
 UBOX_DEVICES_PATH = '/api/user/qry/device/list/v2'
 UBOX_VERSION = '1.1.372'
 
-# Exact verified HTTPS portal hosts for server-assigned UBox svcloc.api_dn values.
-# Investigating additional regional UBIA portal hosts is tracked separately under #85.
+# Exact verified HTTPS portal hosts for server-assigned svcloc.api_dn values.
+# Additional regional UBIA portal subdomains are matched by REGIONAL_API_RULES below.
 UBOX_ALLOWED_API_HOSTS = frozenset((
     'portal-uni.ubianet.com',
     'portal-uni-acc.ubiam.com',
@@ -50,7 +50,17 @@ class RegionalApiRule:
     excluded_hosts: frozenset[str] = frozenset()
 
 
-REGIONAL_API_RULES: frozenset[RegionalApiRule] = frozenset()
+# Regional UBIA portal subdomains that a login response may assign via svcloc.api_dn.
+# The fixed label count and host pattern admit portal subdomains only; non-API hosts
+# such as log.ubianet.com or pay.ubiam.com never match and stay blocked.
+REGIONAL_API_RULES: frozenset[RegionalApiRule] = frozenset(
+    RegionalApiRule(provider, family, 3, pattern)
+    for provider in PROVIDERS
+    for family, pattern in (
+        ('ubianet.com', r'portal(?:-[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)?\.ubianet\.com'),
+        ('ubiam.com', r'portal(?:-[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)?\.ubiam\.com'),
+    )
+)
 
 _DECISION_KEY = object()
 
@@ -134,7 +144,7 @@ UCON_PROVIDER = CloudProvider(
     login_path=ucon_protocol.LOGIN,
     devices_path=ucon_protocol.DEVICES,
     allowed_api_hosts=frozenset(('portal-uni-acc.ubiam.com',)),
-    allows_assigned_host=False,
+    allows_assigned_host=True,
     headers_builder=ucon_protocol.headers,
     login_body_builder=ucon_protocol.login_body,
 )

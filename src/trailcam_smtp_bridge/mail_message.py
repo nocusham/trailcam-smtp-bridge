@@ -12,7 +12,9 @@ from trailcam_smtp_bridge.cloud_image import (
     ImageError, MAX_IMAGE_BYTES, MAX_ORIGINAL_BYTES, validate_image, validate_original,
     validate_video_jpeg,
 )
-from trailcam_smtp_bridge.event_metadata import event_battery, valid_event_timestamp
+from trailcam_smtp_bridge.event_metadata import (
+    event_battery, sd_event_code, trigger_label, valid_event_timestamp,
+)
 from trailcam_smtp_bridge.mail_i18n import DEFAULT_MAIL_LANGUAGE, DEFAULT_TIMEZONE, mail_catalog
 from trailcam_smtp_bridge.smtp_transport import transmit
 
@@ -68,6 +70,17 @@ def readable_time(stamp, timezone, *, mail_language=DEFAULT_MAIL_LANGUAGE):
     return catalog.capture_time(stamp, timezone=timezone, readable=True)
 
 
+def trigger_text(event, *, mail_language=DEFAULT_MAIL_LANGUAGE):
+    """Localized mail line for a stored SD trigger code; None when it is unknown."""
+    code = sd_event_code(event)
+    if code is None:
+        return None
+    catalog = mail_catalog(mail_language)
+    value = (trigger_label(event) if code in (3, 4)
+             else catalog.text('value.trigger_code', code=code))
+    return catalog.text('line.trigger', value=value)
+
+
 def tag_text(value, *, mail_language=DEFAULT_MAIL_LANGUAGE):
     catalog = mail_catalog(mail_language)
 
@@ -114,6 +127,9 @@ def photo_details(image, event, camera_name, observation, sd_original, timezone,
             else:
                 value = catalog.text('value.event_type', kind=kind)
             lines.append(catalog.text('line.event', value=value))
+        trigger = trigger_text(event, mail_language=mail_language)
+        if trigger is not None:
+            lines.append(trigger)
     lines.extend((catalog.text('line.image', width=width, height=height),
                   catalog.text('line.file_size', size=size),
                   catalog.text('line.filename', filename=one_line(filename))))

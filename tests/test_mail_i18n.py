@@ -165,6 +165,24 @@ class MessageTests(unittest.TestCase):
                 self.assertEqual(attachment.get_payload(decode=True), self.data)
                 self.assertNotIn('X-Trailcam-Source-Kind', message)
 
+    def test_trigger_line_reflects_the_stored_sd_event_code(self):
+        for code, german, english in ((4, 'Auslöser: PIR', 'Trigger: PIR'),
+                                      (3, 'Auslöser: WAKE', 'Trigger: WAKE'),
+                                      (5, 'Auslöser: Code 5', 'Trigger: Code 5'),
+                                      (0, 'Auslöser: Code 0', 'Trigger: Code 0')):
+            with self.subTest(code=code):
+                event = dict(self.event, sd_event_type=code)
+                for language, expected in (('de', german), ('en', english)):
+                    body = decoded(self.build(language, event=event)).get_body().get_content()
+                    self.assertIn(expected, body)
+        for event in (self.event, dict(self.event, sd_event_type=None),
+                      dict(self.event, sd_event_type=128), dict(self.event, sd_event_type=-1),
+                      dict(self.event, sd_event_type=True), dict(self.event, sd_event_type='4')):
+            with self.subTest(event=event):
+                for language, absent in (('de', 'Auslöser:'), ('en', 'Trigger:')):
+                    body = decoded(self.build(language, event=event)).get_body().get_content()
+                    self.assertNotIn(absent, body)
+
     def test_missing_values_nested_booleans_and_sanitizing(self):
         self.assertEqual(tag_text({'outer': [True, {'inner': False}]}, mail_language='de'),
                          'outer: ja, inner: nein')

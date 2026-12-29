@@ -84,11 +84,16 @@ def event_folder(root,uid,ident):
     return folder
 
 
-def record_export(manifest,root,uid,ident,stamp,state,raw,sd,dest,details,source):
+def record_export(manifest,root,uid,ident,stamp,state,raw,sd,dest,details,source,*,sd_event_type=None):
     digest,size,width,height = details
     metadata = json.loads(raw)
     if not isinstance(metadata,dict) or metadata.get('itemid')!=ident or metadata.get('et_utc')!=stamp or metadata.get('type')!=1:
         raise ValueError('Invalid export metadata')
+    if sd_event_type is not None:
+        if type(sd_event_type) is not int or not 0 <= sd_event_type <= 127:
+            raise ValueError('Invalid SD event type')
+        # Only the export manifest gains the trigger code; the queue event stays unchanged.
+        metadata = {**metadata,'sd_event_type':sd_event_type}
     record = {'camera_uid':uid,'itemid':ident,'et_utc':stamp,'prior_state':state,
               'metadata':metadata,'sd_time':sd,'file':dest.relative_to(root).as_posix(),
               'sha256':digest,'size':size,'width':width,'height':height,'source':source}
@@ -179,7 +184,8 @@ async def export_history(db, uid, local, remote, parent, limit, *, native_read,
             if details != receipt(original):
                 raise ValueError('Export copy differs from the verified original')
             claimed[sd] = ident
-            record_export(manifest, root, uid, ident, stamp, state, raw, sd, dest, details, 'sd')
+            record_export(manifest, root, uid, ident, stamp, state, raw, sd, dest, details, 'sd',
+                          sd_event_type=original.recording.event_type)
             exported += 1
     emit(f'History export complete: verified={exported}, skipped={skipped}, excluded={excluded}; no SMTP or queue changes during export.')
     if on_complete is not None and exported:

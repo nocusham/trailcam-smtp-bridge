@@ -12,6 +12,7 @@ import tempfile
 import tomllib
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -23,6 +24,7 @@ from tests.test_video_jpeg import _base_frame, _encode_mp4, _fast_codec, _with_b
 from tests.test_regional_api import (
     REGIONAL_HOST,
     REGIONAL_ORIGIN,
+    TEST_RULE,
     configure_simulated_regional_client,
     regional_rule,
     simulated_dns,
@@ -1003,7 +1005,7 @@ class MultiProviderSessionAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
                 }})
             if request.url.path == '/api/v3/login':
                 return httpx.Response(200, json={'code': 0, 'data': {
-                    'Token': 'tok-ucon-fixed', 'uuid': 'sess-ucon',
+                    'Token': 'tok-ucon-regional', 'uuid': 'sess-ucon',
                     'svcloc': {'api_dn': REGIONAL_ORIGIN},
                 }})
             return httpx.Response(200, json={'code': 0, 'data': {
@@ -1011,7 +1013,9 @@ class MultiProviderSessionAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
             }})
 
         warning = io.StringIO()
-        with regional_rule(), simulated_dns(), redirect_stderr(warning):
+        rules = (TEST_RULE, replace(TEST_RULE, provider='ucon'))
+        with patch('trailcam_smtp_bridge.cloud_providers.REGIONAL_API_RULES', rules), \
+                simulated_dns(), redirect_stderr(warning):
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
                 configure_simulated_regional_client(client)
                 ubox, _ = await cloud_api.open_session(
@@ -1020,17 +1024,17 @@ class MultiProviderSessionAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
                     client, 'a@example.invalid', 'pw', provider='ucon')
                 await cloud_api.list_devices(client, ucon, provider='ucon')
                 await cloud_api.list_devices(client, ubox, provider='ubox')
-        self.assertEqual(ucon.api_origin, UCON_ORIGIN)
+        self.assertEqual(ucon.api_origin, REGIONAL_ORIGIN)
         self.assertEqual(ubox.api_origin, REGIONAL_ORIGIN)
         self.assertEqual([request.headers.get('X-Ubia-Auth-UserToken') for request in requests], [
-            None, 'tok-ubox-regional', None, 'tok-ucon-fixed', 'tok-ucon-fixed',
+            None, 'tok-ubox-regional', None, 'tok-ucon-regional', 'tok-ucon-regional',
             'tok-ubox-regional',
         ])
-        self.assertEqual(str(requests[3].url), UCON_ORIGIN + '/api/v2/user/device_list')
-        self.assertEqual(str(requests[4].url), UCON_ORIGIN + '/api/v2/user/device_list')
-        self.assertEqual(requests[5].url.host, '192.0.2.10')
-        self.assertEqual(requests[5].headers['Host'], REGIONAL_HOST)
-        self.assertEqual(warning.getvalue().splitlines(), [UNVERIFIED_REGIONAL_API_WARNING] * 2)
+        for request in (requests[1], *requests[3:]):
+            self.assertEqual(request.url.host, '192.0.2.10')
+            self.assertEqual(request.headers['Host'], REGIONAL_HOST)
+            self.assertEqual(request.extensions['sni_hostname'], REGIONAL_HOST)
+        self.assertEqual(warning.getvalue().splitlines(), [UNVERIFIED_REGIONAL_API_WARNING] * 4)
 
     def test_numeric_online_state_validation_in_telemetry(self):
         with closing(sqlite3.connect(':memory:')) as db:
@@ -1169,7 +1173,7 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
               patch('time.time', return_value=BASE_NOW + 120),
               patch('httpx.AsyncClient'),
               patch('trailcam_smtp_bridge.ucon_auth.read_credentials', return_value=('u', 'pw-ucon')) as creds,
-              patch('trailcam_smtp_bridge.cloud_api.discover_devices', return_value=({}, [{'device_uid': SHARED_UID}])),
+              patch('trailcam_smtp_bridge.cloud_api.open_session', return_value=({}, [{'device_uid': SHARED_UID}])),
               patch('trailcam_smtp_bridge.cloud_api.list_cloud_events', return_value={'items': []})):
             rc_ucon = history.main([
                 '--config', str(self.config), '--queue-db', str(self.queue),

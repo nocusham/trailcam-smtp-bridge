@@ -146,6 +146,7 @@ def _store_clip(args, profile, routes, device, clip):
 
     meta = {
         'itemid': ident, 'et_utc': stamp, 'type': 4, 'source_kind': 'video_derived',
+        'sd_event_type': clip.recording.event_type,
         'battery': event_battery(device_info(device, profile.uid) or {}),
         'video_derived': {
             **diagnostics.to_metadata_dict(quality=cfg.initial_quality, jpeg_bytes=len(data)),

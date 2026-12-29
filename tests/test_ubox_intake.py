@@ -332,11 +332,13 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(message['X-Trailcam-Source-Kind'], 'video-derived')
         body = message.get_body().get_content()
         self.assertIn('Image source: Video-derived JPEG with footer (not an SD original photo)', body)
-        self.assertIn('Footer: ubox_shared | BAT 82% | SIG 5 | ', body)
+        self.assertIn('Trigger: PIR', body)
+        self.assertIn('Footer: ubox_shared | PIR | BAT 82% | SIG 5 | ', body)
         self.assertNotIn('Bildquelle:', body)
         (raw,), = self.rows('SELECT metadata_json FROM events')
         metadata = json.loads(raw)
         self.assertEqual(metadata['source_kind'], 'video_derived')
+        self.assertEqual(metadata['sd_event_type'], 4)
         self.assertIn(metadata['video_derived']['classification'], ('motion', 'no motion', 'global disturbance'))
 
     def test_burst_drains_by_epoch_and_only_refreshes_after_last_clip(self):

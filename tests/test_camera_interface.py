@@ -229,15 +229,14 @@ class SnapshotContractTests(unittest.TestCase):
                 self.assertEqual(verify_original(record, self.reader.offer).recording, record)
 
     def test_ineligible_matching_photo_stops_before_original(self):
-        for row, reason in (
-            (replace(PHOTO, src_event=4, src_status=0), Reason.NOT_ORIGINAL),
-            (replace(PHOTO, src_event=4, src_status=2), Reason.NOT_ORIGINAL),
-            (replace(PHOTO, src_event=3), Reason.IDENTITY),
+        for row, stage, reason in (
+            (replace(PHOTO, src_event=3), Stage.DOWNLOAD, Reason.IDENTITY),
+            (replace(PHOTO, event_type=3, src_event=3), Stage.MATCH, Reason.MISSING),
         ):
             with self.subTest(reason=reason, row=row):
                 self.reader.records = (row,)
                 self.reader.offer = replace(self.reader.offer, recording=row)
-                with self.failure(Stage.DOWNLOAD, reason):
+                with self.failure(stage, reason):
                     self.read()
                 self.assertEqual(self.reader.calls, ['open', ('list', 90, 110), 'close'])
 
@@ -326,8 +325,7 @@ class SnapshotContractTests(unittest.TestCase):
 
     def test_direct_verification_checks_matching_fields_before_chunks(self):
         for row, reason in (
-            (replace(PHOTO, src_status=0), Reason.NOT_ORIGINAL),
-            (replace(PHOTO, src_status=2), Reason.NOT_ORIGINAL),
+            (replace(PHOTO, event_type=3, src_event=3), Reason.NOT_ORIGINAL),
             (replace(PHOTO, src_event=3), Reason.IDENTITY),
             (replace(PHOTO, start_time=2**32), Reason.IDENTITY),
             (replace(PHOTO, length=10), Reason.NOT_ORIGINAL),

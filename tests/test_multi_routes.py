@@ -460,7 +460,7 @@ class MultiRouteTests(unittest.TestCase):
         with (redirect_stdout(log), patch('httpx.AsyncClient'),
               patch('trailcam_smtp_bridge.local_credentials.read_secret_values', return_value=secrets),
               patch('trailcam_smtp_bridge.ucon_auth.read_credentials', return_value=('fixture','fixture')) as login,
-              patch('trailcam_smtp_bridge.cloud_api.discover_devices', return_value=({}, [{'device_uid':UID}])),
+              patch('trailcam_smtp_bridge.cloud_api.open_session', return_value=({}, [{'device_uid':UID}])),
               patch('trailcam_smtp_bridge.cloud_api.list_cloud_events', return_value={'items':[]}),
               patch('trailcam_smtp_bridge.mail_message.send_message', self.mail),
               patch('trailcam_smtp_bridge.native_download.read_native', side_effect=AssertionError('unexpected read')) as native,

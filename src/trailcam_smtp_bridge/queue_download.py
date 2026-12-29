@@ -56,7 +56,8 @@ def sync_directories(directory, through):
             break
 
 
-def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None, new_event=None):
+def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None, new_event=None,
+                    sd_event_type=None):
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
         validate(db)
         db.execute('PRAGMA synchronous=FULL')
@@ -71,6 +72,11 @@ def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None,
         if db.execute('SELECT et_utc FROM events WHERE camera_uid=? AND itemid=?',
                       (uid, ident)).fetchone() != (stamp,):
             raise ValueError('Queue entry changed during download')
+        if sd_event_type is not None:
+            if type(sd_event_type) is not int or not 0 <= sd_event_type <= 127:
+                raise ValueError('Invalid SD event type')
+            db.execute("UPDATE events SET metadata_json=json_set(metadata_json,'$.sd_event_type',?) "
+                       "WHERE camera_uid=? AND itemid=?", (sd_event_type, uid, ident))
         db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
                    (uid, ident, sd, str(dest.resolve()), *details))
         refresh(db, uid, ident)
@@ -83,7 +89,8 @@ def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None,
                 raise ValueError('Missing registered download attempt')
 
 
-def store_download(path, uid, ident, stamp, sd, output, write, validate, *, expected, new_event=None):
+def store_download(path, uid, ident, stamp, sd, output, write, validate, *, expected, new_event=None,
+                   sd_event_type=None):
     """Commit the receipt only after synchronizing and rechecking the verified bytes."""
     root = Path(output).resolve()
     anchor = root.parent
@@ -107,5 +114,6 @@ def store_download(path, uid, ident, stamp, sd, output, write, validate, *, expe
     if details != expected:
         raise ValueError('Stored bytes differ from the verified original')
     sync_directories(attempt, anchor)
-    record_download(path, uid, ident, stamp, sd, dest, details, attempt=attempt, new_event=new_event)
+    record_download(path, uid, ident, stamp, sd, dest, details, attempt=attempt, new_event=new_event,
+                    sd_event_type=sd_event_type)
     return details

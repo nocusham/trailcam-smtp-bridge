@@ -11,7 +11,7 @@ from ..h4_compat import matches_requested_conv
 from ..video_jpeg import MAX_CLIP_BYTES
 from . import _p4p as wire
 from . import dl04_sd, p4p_relay
-from .contracts import CameraError, Reason, Recording, SDPage, Stage
+from .contracts import NETWORK_WAKE_EVENT, CameraError, Reason, Recording, SDPage, Stage
 from .dl04_relay import CaptureMode, _frames, parse_capture_mode
 
 UBOX_WAKE_ROUNDS = 30
@@ -85,7 +85,9 @@ def unique_videos(records, begin, end):
     """Select one full wire identity per SD second, longest first on collisions."""
     by_time = {}
     for row in records:
-        if (row.valid() and 0 < row.length < 65535 and begin <= row.start_time < end
+        if (row.valid() and 0 < row.length < 65535
+                and row.event_type != NETWORK_WAKE_EVENT
+                and begin <= row.start_time < end
                 and (row.start_time not in by_time or row.key > by_time[row.start_time].key)):
             by_time[row.start_time] = row
     return tuple(by_time[t] for t in sorted(by_time))

@@ -411,7 +411,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_invalid_candidates_and_duplicate_seconds_are_rejected(self):
         db = self.read()
-        invalid = (object(), photo(T, length=1), photo(T, src_event=132),
+        invalid = (object(), photo(T, length=1), photo(T, event_type=3, src_event=3),
                    photo(True), Recording(T, 10, 4, 4, 1))
         for candidate in invalid:
             with self.subTest(candidate=type(candidate).__name__), self.assertRaises(ValueError):

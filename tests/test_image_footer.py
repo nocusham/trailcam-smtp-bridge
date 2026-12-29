@@ -178,7 +178,8 @@ class FooterTests(unittest.TestCase):
         ):
             event = dict(et_utc=int(datetime.fromisoformat(utc + 'Z').timestamp()), battery=87)
             with self.subTest(utc=utc, zone=zone):
-                self.assertEqual(footer_line('Cam_1', event, zone).text, f'Cam_1 | BAT 87% | SIG - | {expected}')
+                self.assertEqual(footer_line('Cam_1', event, zone).text,
+                                 f'Cam_1 | - | BAT 87% | SIG - | {expected}')
 
     def test_only_integer_event_battery_and_capture_time(self):
         for value in (0, 1, 100, -1, 101, False, True, 83.0, '83', None, [], {}):
@@ -186,11 +187,22 @@ class FooterTests(unittest.TestCase):
             expected = f'{value}%' if type(value) is int and value in (0, 1, 100) else '-'
             with self.subTest(value=value):
                 self.assertEqual(footer_line('Test', event, 'UTC').text,
-                                 f'Test | BAT {expected} | SIG - | 01.01.1970 00:00:01 UTC')
-        self.assertIn(' | BAT - | ', footer_line('Test', {'et_utc': 1}, 'UTC').text)
+                                 f'Test | - | BAT {expected} | SIG - | 01.01.1970 00:00:01 UTC')
+        self.assertIn(' | - | BAT - | ', footer_line('Test', {'et_utc': 1}, 'UTC').text)
         for stamp in (None, 0, True, '1', 4102444801):
             with self.assertRaises(FooterRenderError):
                 footer_line('Test', {'et_utc': stamp}, 'UTC')
+
+    def test_trigger_label_comes_from_the_stored_sd_event_code(self):
+        stamp = int(datetime.fromisoformat('2026-01-15T13:52:05Z').timestamp())
+        for code, expected in ((4, 'PIR'), (3, 'WAKE'), (5, '5'), (0, '0'), (127, '127'),
+                               (None, '-'), (128, '-'), (-1, '-'), (True, '-'), ('4', '-'), (4.0, '-')):
+            with self.subTest(code=code):
+                line = footer_line('Cam_1', {'et_utc': stamp, 'sd_event_type': code}, 'UTC')
+                self.assertEqual(line.trigger, expected)
+                self.assertEqual(line.text,
+                                 f'Cam_1 | {expected} | BAT - | SIG - | 15.01.2026 13:52:05 UTC')
+        self.assertEqual(footer_line('Cam_1', {'et_utc': stamp}, 'UTC').trigger, '-')
 
     def test_device_signal_is_a_dated_raw_code_independent_of_photo_time_and_battery(self):
         event = dict(et_utc=1, battery=56, signal=4)
@@ -199,7 +211,7 @@ class FooterTests(unittest.TestCase):
                 reading = CameraObservation('Cloud name', value, 3600)
                 line = footer_line('Test', event, 'UTC', reading)
                 code = str(value) if type(value) is int and 0 <= value <= 255 else '-'
-                self.assertEqual(line.text, f'Test | BAT 56% | SIG {code} | 01.01.1970 00:00:01 UTC')
+                self.assertEqual(line.text, f'Test | - | BAT 56% | SIG {code} | 01.01.1970 00:00:01 UTC')
         for reading in (None, CameraObservation(None, 3, 0), CameraObservation(None, 3, True)):
             self.assertIsNone(footer_line('Test', event, 'UTC', reading).signal)
 
@@ -529,9 +541,9 @@ class FooterTests(unittest.TestCase):
         event = {'et_utc': int(datetime.fromisoformat('2026-01-15T13:52:05Z').timestamp()), 'battery': 87}
         observation = CameraObservation('Cloud name', 3, event['et_utc'] + 60)
         line = footer_line('Cam_1', event, 'Europe/Berlin', observation, mail_language='en')
-        self.assertEqual(line.text, 'Cam_1 | BAT 87% | SIG 3 | 2026-01-15 14:52:05 CET')
+        self.assertEqual(line.text, 'Cam_1 | - | BAT 87% | SIG 3 | 2026-01-15 14:52:05 CET')
         summer = dict(event, et_utc=int(datetime.fromisoformat('2026-07-15T13:52:05Z').timestamp()))
         self.assertTrue(footer_line('Cam_1', summer, 'Europe/Berlin', mail_language='en').text.endswith(
             '2026-07-15 15:52:05 CEST'))
         missing = footer_line('Cam_1', {'et_utc': event['et_utc']}, 'UTC', mail_language='en')
-        self.assertEqual(missing.text, 'Cam_1 | BAT - | SIG - | 2026-01-15 13:52:05 UTC')
+        self.assertEqual(missing.text, 'Cam_1 | - | BAT - | SIG - | 2026-01-15 13:52:05 UTC')

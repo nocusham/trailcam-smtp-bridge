@@ -118,7 +118,9 @@ async def run(args):
     # Lazy imports keep --help offline and independent of live credentials.
     import httpx
 
-    from trailcam_smtp_bridge.cloud_api import discover_devices, list_cloud_events
+    from trailcam_smtp_bridge.cloud_api import (
+        configure_regional_client, list_cloud_events, open_session,
+    )
     from trailcam_smtp_bridge.ucon_auth import read_credentials
     profiles = load_profiles(args.config)
     matches = [p for p in profiles if p.name == args.camera and p.enabled]
@@ -161,14 +163,15 @@ async def run(args):
             pacer = Pacer(db,interval)
         account,password = read_credentials(interactive=False, provider='ucon')
         async with httpx.AsyncClient(timeout=30,follow_redirects=False) as client:
-            headers,devices = await discover_devices(client,account,password,provider='ucon')
+            configure_regional_client(client, allow_default=True)
+            session,devices = await open_session(client,account,password,provider='ucon')
             device = select_device(devices,uid=raw_uid)
             observation = camera_observation(device, int(time.time())) if args.send else None
             # A cloud identity up to four seconds outside the date range may
             # compete for the same SD record. Never include it in the export.
             first, last = (max(0, begin - 4), min(now + 1, end + 4)) if args.download else (begin, end)
             result = await collect_preview(db, camera_key, first, last,
-                lambda u,b,e: list_cloud_events(client,headers,u,b,e), include_events=args.download)
+                lambda u,b,e: list_cloud_events(client,session,u,b,e), include_events=args.download)
         if args.download:
             from trailcam_smtp_bridge.history_download import export_history
             from trailcam_smtp_bridge.native_download import read_native

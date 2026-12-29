@@ -390,7 +390,7 @@ class ServiceTests(unittest.TestCase):
         self.lookup.assert_awaited_once()
         route, = self.sql('SELECT route_json FROM delivery_routes')
         entry, = json.loads(route[0])['image_footer']['attachments']
-        self.assertEqual(entry['text'], 'fixture | BAT 42% | SIG 3 | 01.01.2026 00:00:22 UTC')
+        self.assertEqual(entry['text'], 'fixture | PIR | BAT 42% | SIG 3 | 01.01.2026 00:00:22 UTC')
         self.assertEqual(entry['signal'], 3)
         self.assertGreater(entry['signal_observed_utc'], STAMP + 2)
         self.assertEqual(entry['sha256'], hashlib.sha256(self.sent[-1][1][0]).hexdigest())
@@ -412,11 +412,12 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(rows[0][2], rows[1][2])
         evidence = json.loads(rows[0][2])['image_footer']
         self.assertEqual(evidence['timezone'], 'Europe/Berlin')
-        labels = ('fixture | BAT - | SIG 2 | 01.01.2026 01:00:20 MEZ',
-                  'fixture | BAT 64% | SIG 2 | 01.01.2026 01:00:30 MEZ')
+        labels = ('fixture | PIR | BAT - | SIG 2 | 01.01.2026 01:00:20 MEZ',
+                  'fixture | PIR | BAT 64% | SIG 2 | 01.01.2026 01:00:30 MEZ')
         for data, rec, row, payload, entry, label in zip(
                 (HD, SECOND), records, rows, self.sent[0][1], evidence['attachments'], labels, strict=True):
             self.assertEqual((manifest.parent / rec['file']).read_bytes(), data)
+            self.assertEqual(rec['metadata']['sd_event_type'], 4)
             self.assertEqual(row[:2], (hashlib.sha256(data).hexdigest(), len(data)))
             self.assertEqual(entry['text'], label)
             self.assertEqual((entry['signal'], entry['signal_observed_utc']), (2, self.now))
@@ -530,15 +531,29 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual((manifest.parent / record['file']).read_bytes(), HD)
         self.assertFalse(self.sent)
 
-    def test_wrong_status_rejects_both_paths_then_allows_valid_photo(self):
-        self.check_ineligible_photo_then_valid_paths(
-            lambda peer: setattr(peer, 'pages', [page(1, (STAMP, 65535, 4, 2))]),
-            'not_original')
+    def check_trigger_row_completes_service(self, row):
+        peer = self.peer()
+        peer.pages = [page(1, row)]
+        self.invoke('--send')
+        self.assertEqual(peer.operations[-2:], [260, 262])
+        self.assertEqual(self.states(), {'first': 'downloaded'})
+        metadata = json.loads(self.sql(
+            "SELECT metadata_json FROM events WHERE itemid='first'")[0][0])
+        self.assertEqual(metadata['sd_event_type'], row[2] & 0x7f)
+        self.assertEqual(metadata['type'], 1)
+        self.now += 60
+        self.invoke('--send')
+        self.check_message([HD])
+        self.assertEqual(self.states(), {'first': 'sent'})
 
-    def test_flagged_source_rejects_service_paths_then_allows_valid_photo(self):
-        self.check_ineligible_photo_then_valid_paths(
-            lambda peer: setattr(peer, 'pages', [page(1, (STAMP, 65535, 132, 1))]),
-            'download_identity')
+    def test_any_source_status_completes_the_service_path(self):
+        self.check_trigger_row_completes_service((STAMP, 65535, 4, 2))
+
+    def test_flagged_source_completes_the_service_path(self):
+        self.check_trigger_row_completes_service((STAMP, 65535, 132, 1))
+
+    def test_non_pir_event_code_completes_the_service_path(self):
+        self.check_trigger_row_completes_service((STAMP, 65535, 5, 0))
 
     def test_collision_rejects_both_paths_then_allows_valid_photo(self):
         self.check_ineligible_photo_then_valid_paths(
@@ -550,6 +565,7 @@ class ServiceTests(unittest.TestCase):
             peer.files = data_frames(HD[:100] + bytes([HD[100] ^ 1]) + HD[101:])
         for reason, fault in (
             ('missing', lambda p: setattr(p, 'pages', [page(0)])),
+            ('missing', lambda p: setattr(p, 'pages', [page(1, (STAMP, 65535, 3, 1))])),
             ('ambiguous', lambda p: setattr(p, 'pages', [page(2, ROW, (STAMP + 1, 65535, 4, 1))])),
             ('list_incomplete', lambda p: setattr(p, 'pages', [page(2, ROW)])),
             ('list_timeout', lambda p: setattr(p, 'pages', [])),

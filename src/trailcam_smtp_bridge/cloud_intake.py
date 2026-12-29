@@ -208,7 +208,6 @@ class Intake:
                 fresh_devices = True
             if not isinstance(devices, list):
                 raise self.api_error('device discovery: invalid list', stage='device discovery', diagnostic_kind='invalid_schema')
-            auth_headers = session_ref.headers if hasattr(session_ref, 'headers') else session_ref
             selected = self._selected(devices)
             if fresh_devices:
                 self._history(selected, now)
@@ -219,7 +218,7 @@ class Intake:
                         raise self.api_error('Configured camera missing or ambiguous', stage='device discovery',
                                              diagnostic_kind='camera_selection')
                     if self.query is not None:
-                        if await self.poll_camera(auth_headers, key, selected[key]['device_uid'], now):
+                        if await self.poll_camera(session_ref, key, selected[key]['device_uid'], now):
                             covered.add(key)
                 except self.api_error as exc:
                     if getattr(exc, 'http_status', None) == 401 or getattr(exc, 'stage', None) == 'login':

@@ -41,7 +41,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertIs(result[0], last)
                 self.assertIs(result[1], first)
 
-    def test_video_other_triggers_high_source_bits_and_statuses_are_not_photos(self):
+    def test_non_pir_triggers_high_source_bits_and_statuses_are_photo_candidates(self):
         rows = (
             video(T),
             photo(T + 1, length=65534),
@@ -49,10 +49,11 @@ class SelectionTests(unittest.TestCase):
             photo(T + 3, event_type=4, src_event=132),
             photo(T + 4, src_status=2),
             photo(T + 5, src_event=5, event_type=5),
-            photo(T + 6),
+            photo(T + 6, event_type=5, src_event=0x85, src_status=0),
+            photo(T + 7),
         )
-        self.assertEqual(select_photo_candidates([page(len(rows), *rows)], T, T + 7),
-                         (rows[-1],))
+        self.assertEqual(select_photo_candidates([page(len(rows), *rows)], T, T + 8),
+                         (rows[3], rows[4], rows[5], rows[6], rows[7]))
 
     def test_pure_video_inventory_is_a_valid_empty_selection(self):
         rows = (video(T), video(T + 1), video(T + 2))
