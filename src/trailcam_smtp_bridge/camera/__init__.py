@@ -1,4 +1,4 @@
-"""Internal camera interface. The DL04 reader provides original downloads."""
+"""Internal camera interface. The DL04 reader provides original and clip downloads."""
 from .contracts import (
     Account,
     CameraError,

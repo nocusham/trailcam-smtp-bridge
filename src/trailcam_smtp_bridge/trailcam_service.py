@@ -379,7 +379,7 @@ def main(argv=None):
     parser.add_argument('--interval', type=int, default=60)
     parser.add_argument('--batch-limit', type=int, default=None,
                         help='Compatibility option (1–100). Read at most one item per camera per cycle.')
-    parser.add_argument('--download', action='store_true', help='Read DL04 originals or render UBox SD clips as JPEGs.')
+    parser.add_argument('--download', action='store_true', help='Read DL04 originals or render Ucon/UBox SD clips as JPEGs.')
     parser.add_argument('--send', action='store_true')
     parser.add_argument('--send-alerts', action='store_true')
     parser.add_argument('--resume-login', action='append', choices=PROVIDERS, default=None,
